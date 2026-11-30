@@ -253,7 +253,7 @@ const ROUTES: RouteDoc[] = [
       },
     ],
     bodyExample: {
-      proofToken: '<reauth-link-proof>',
+      reauthenticationToken: '<reauth-link-proof>',
       challengeId: '00000000-0000-4000-8000-000000000001',
       idToken: '<provider-token>',
     },
@@ -265,7 +265,7 @@ const ROUTES: RouteDoc[] = [
     tag: '01. Authentication',
     summary: 'Request permanent account deletion',
     auth: 'bearer',
-    bodyExample: { proofToken: '<reauth-delete-proof>' },
+    bodyExample: { reauthenticationToken: '<reauth-delete-proof>' },
   },
   {
     method: 'get',
