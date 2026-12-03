@@ -27,7 +27,10 @@ export class ProgramController {
   @Get()
   list(@Query() query: unknown) {
     const page = parse(dto.programList, query);
-    return this.programs.list(page.limit, page.offset, page.status);
+    return this.programs.list(page.limit, page.offset, {
+      status: page.status,
+      search: page.search,
+    });
   }
 
   @Post()
@@ -84,6 +87,20 @@ export class ProgramController {
   ) {
     const input = parse(dto.hintDraft, body);
     return this.programs.addHint(req.principal, parse(uuid, id), input);
+  }
+
+  @Post(':id/hints/rewrite')
+  rewriteHint(
+    @Req() req: ApiRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const input = parse(dto.hintRewriteInput, body);
+    return this.programs.rewriteHint(
+      req.principal,
+      parse(uuid, id),
+      input.originalText,
+    );
   }
 
   @Post(':id/hints/:hintId/approve')

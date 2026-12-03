@@ -8,6 +8,19 @@ import { ApiError } from '../../common/http';
 import * as dto from './profile.dto';
 import { assertAgeEligible } from './profile.policy';
 
+// The matching profile includes age calculated in the user's timezone.
+const matchingProfileFields = [
+  'gender',
+  'date_of_birth',
+  'timezone',
+  'height_cm',
+  'weight_kg',
+  'target_weight_kg',
+  'primary_goal',
+  'fitness_level',
+  'training_days_per_week',
+] as const satisfies ReadonlyArray<keyof typeof dto.profileFields>;
+
 @Injectable()
 export class ProfileService {
   constructor(
@@ -76,6 +89,7 @@ export class ProfileService {
     m: EntityManager,
     id: string,
     input: Record<string, unknown>,
+    weightSource: 'ONBOARDING' | 'PROFILE' = 'PROFILE',
   ) {
     if (input.gender) {
       const [gender] = await query(
@@ -158,14 +172,26 @@ export class ProfileService {
       [id, ...values],
     );
     if (!p) throw new ApiError('NOT_FOUND', 404);
+    if (input.weight_kg !== undefined && p.weight_kg !== null) {
+      await query(
+        m,
+        `INSERT INTO weight_logs(id,user_id,local_date,weight_kg,source)
+         VALUES($1,$2,(now() AT TIME ZONE COALESCE($3,'UTC'))::date,$4,$5)
+         ON CONFLICT (user_id,local_date) DO UPDATE
+           SET weight_kg=EXCLUDED.weight_kg,source=EXCLUDED.source,created_at=now()`,
+        [randomUUID(), id, p.timezone, p.weight_kg, weightSource],
+      );
+    }
     await this.event(m, id, 'PROFILE_UPDATED', p.profile_revision);
     return this.profileResponse(p);
   }
   async patch(id: string, input: z.infer<typeof dto.profilePatch>) {
     return this.db.transaction(async (m) => {
       await this.lock(m, id);
-      const profile = await this.updateProfile(m, id, input);
-      await this.matching.triggerUser(id, false, m);
+      const profile = await this.updateProfile(m, id, input, 'PROFILE');
+      if (matchingProfileFields.some((field) => input[field] !== undefined)) {
+        await this.matching.triggerUser(id, false, m);
+      }
       return profile;
     });
   }
@@ -174,7 +200,7 @@ export class ProfileService {
     return this.db.transaction(async (m) => {
       await this.lock(m, id);
       const { food_preferences, ...profile } = input;
-      await this.updateProfile(m, id, profile);
+      await this.updateProfile(m, id, profile, 'ONBOARDING');
       await this.savePreferences(m, id, food_preferences);
       await query(
         m,
@@ -258,19 +284,27 @@ export class ProfileService {
       [id],
     );
     if (!p) throw new ApiError('NOT_FOUND', 404);
-    for (const code of new Set(input.allergen_codes)) {
-      const [a] = await query(
+    const allergenCodes = [...new Set(input.allergen_codes)];
+    if (allergenCodes.length) {
+      const validAllergens = await query(
         m,
-        `SELECT code FROM allergens WHERE code=$1 AND active`,
-        [code],
+        `SELECT code FROM allergens WHERE code = ANY($1::text[]) AND active`,
+        [allergenCodes],
       );
-      if (!a)
+      const knownAllergens = new Set(
+        validAllergens.map((row: { code: string }) => row.code),
+      );
+      const invalidCode = allergenCodes.find(
+        (code) => !knownAllergens.has(code),
+      );
+      if (invalidCode) {
         throw new ApiError(
           'ALLERGEN_CODE_NOT_FOUND',
           422,
-          `Allergen value "${code}" is unavailable or inactive. Fetch GET /references/allergens for currently available values.`,
-          { allergen_code: code },
+          `Allergen value "${invalidCode}" is unavailable or inactive. Fetch GET /references/allergens for currently available values.`,
+          { allergen_code: invalidCode },
         );
+      }
     }
     const all = [...new Set(input.disliked_food_ids)];
     if (all.length) {
@@ -291,18 +325,22 @@ export class ProfileService {
     }
     await query(m, `DELETE FROM user_allergies WHERE user_id=$1`, [id]);
     await query(m, `DELETE FROM user_disliked_foods WHERE user_id=$1`, [id]);
-    for (const code of new Set(input.allergen_codes))
+    if (allergenCodes.length) {
       await query(
         m,
-        `INSERT INTO user_allergies(user_id,allergen_code) VALUES($1,$2)`,
-        [id, code],
+        `INSERT INTO user_allergies(user_id,allergen_code)
+         SELECT $1, code FROM unnest($2::text[]) AS code`,
+        [id, allergenCodes],
       );
-    for (const food of new Set(input.disliked_food_ids))
+    }
+    if (all.length) {
       await query(
         m,
-        `INSERT INTO user_disliked_foods(user_id,food_id) VALUES($1,$2)`,
-        [id, food],
+        `INSERT INTO user_disliked_foods(user_id,food_id)
+         SELECT $1, food_id FROM unnest($2::uuid[]) AS food_id`,
+        [id, all],
       );
+    }
     await this.event(m, id, 'FOOD_PREFERENCES_UPDATED', p.revision);
     return this.getPreferences(id, m);
   }
@@ -335,6 +373,17 @@ export class ProfileService {
     const [s] = await query(
       m,
       `UPDATE user_restriction_states SET injury_revision=injury_revision+1 WHERE user_id=$1 RETURNING injury_revision`,
+      [id],
+    );
+    await query(
+      m,
+      `UPDATE scheduled_days sd
+       SET status='SCHEDULED',resolved_at=NULL,exemption_fitting_run_id=NULL
+       FROM program_enrollments e,plan_days d,plan_weeks w
+       WHERE e.id=sd.enrollment_id AND e.user_id=$1 AND e.ended_at IS NULL
+         AND d.id=sd.plan_day_id AND w.id=d.week_id AND sd.status='EXEMPT'
+         AND NOT EXISTS(SELECT 1 FROM completed_training_months cm
+           WHERE cm.enrollment_id=e.id AND cm.monthly_plan_id=w.monthly_plan_id)`,
       [id],
     );
     await this.event(m, id, 'INJURIES_UPDATED', s.injury_revision);

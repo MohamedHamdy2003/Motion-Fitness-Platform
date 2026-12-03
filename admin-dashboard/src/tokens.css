@@ -1,0 +1,340 @@
+/* =========================================================
+   STAGE 1: CLASSIC (AKEELA FRESH KITCHEN LIGHT — UNTOUCHED)
+   ========================================================= */
+:root {
+  color-scheme: light;
+  --brand-primary: #008657;
+  --brand-primary-hover: #006d46;
+  --on-primary: #ffffff;
+  --brand-primary-ink: #008657;
+  --brand-secondary: #e7faf0;
+  --brand-background: #fffdf9;
+  --brand-surface: #ffffff;
+  --surface-solid: #ffffff;
+  --surface-elevated: #f5fbf7;
+  --surface-tint: #f1fcf6;
+  --surface-hover: #f3fcf7;
+  --surface-subtle: #f8fcf9;
+  --surface-seg: #f3f8f5;
+  --surface-seg-active: #ffffff;
+  --surface-input: #ffffff;
+  --surface-sidebar: #ffffff;
+  --surface-glass-blur: 0px;
+  --brand-text: #17332b;
+  --brand-muted: #596c64;
+  --placeholder-ink: #7c8d85;
+  --brand-border: #e4eae5;
+  --brand-border-soft: #c7efda;
+  --brand-border-accent: #bcebd3;
+  --brand-accent: #c74713;
+  --brand-success: #007b4e;
+  --brand-success-bg: #dbf8e9;
+  --brand-success-border: #a7f3d0;
+  --brand-warning: #914800;
+  --brand-warning-bg: #fff0d2;
+  --brand-warning-border: #fde68a;
+  --brand-error: #c3343f;
+  --brand-error-bg: #fff0f1;
+  --brand-error-border: #fecdd3;
+  --brand-info: #205fb8;
+  --brand-info-bg: #eaf3ff;
+  --brand-info-border: #bfdbfe;
+  --brand-orange-ink: #b43a06;
+  --brand-orange-bg: #fff0e6;
+  --brand-orange-border: #ffd4bc;
+  --brand-disabled: #eef2ef;
+  --brand-focus: #00a66b;
+  --focus-ring: 0 0 0 4px #00a66b18;
+  --brand-font: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
+  --dashboard-type-body: 16px;
+  --dashboard-type-page: 26px;
+  --dashboard-type-page-mobile: 22px;
+  --dashboard-type-section: 19px;
+  --dashboard-type-label: 14px;
+  --dashboard-type-table: 14px;
+  --dashboard-type-navigation: 15px;
+  --dashboard-type-button: 15px;
+  --dashboard-type-control: 16px;
+  --dashboard-type-caption: 13px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 64px;
+  --radius-control: 12px;
+  --radius-panel: 16px;
+  --shadow-dialog: 0 24px 80px #17332b26;
+  --shadow-panel: 0 4px 24px #17332b06;
+  --shadow-sidebar: -8px 0 24px rgb(13 34 28 / 3%);
+  --backdrop-overlay: rgb(25 57 46 / 36%);
+  --brand-action: #cf480d;
+  --brand-action-hover: #b43a06;
+  --on-action: #ffffff;
+  --nav-active-mark: #ff9b58;
+  --primary-shadow: 0 4px 14px rgb(0 134 87 / 22%);
+  --primary-shadow-hover: 0 7px 20px rgb(16 185 129 / 28%);
+  --action-shadow: 0 4px 14px rgb(207 72 13 / 24%);
+  --action-shadow-hover: 0 7px 20px rgb(232 93 26 / 32%);
+  --nav-active-shadow: 0 6px 18px rgb(0 134 87 / 28%);
+  --brand-badge-bg: linear-gradient(145deg, #008657 0%, #006643 100%);
+  --brand-badge-border: transparent;
+  --brand-badge-ink: #c5f52f;
+  --brand-badge-shadow: 0 2px 8px rgb(0 134 87 / 18%);
+  --select-menu-bg: #ffffff;
+  --select-menu-shadow:
+    0 18px 42px rgb(23 51 43 / 14%), 0 2px 6px rgb(23 51 43 / 6%);
+  --code-bg: #f1fcf6;
+  --code-border: #d5eee0;
+  --code-block-bg: #17332b;
+  --code-block-ink: #e7faf0;
+  --spinner-track: #d5eee0;
+  --shimmer-a: #e7f2ec;
+  --shimmer-b: #f5fbf7;
+  --bar-track: #edf3ef;
+  --share-track: #dfe9e3;
+  --chart-grid: #e4eae5;
+  --chart-track: #edf3ef;
+  --chart-line: #008657;
+  --chart-accent: #cf480d;
+  --chart-blue: #205fb8;
+  --chart-amber: #d97706;
+  --chart-teal: #0a8991;
+  --chart-error: #c3343f;
+  --chart-dot-fill: #ffffff;
+  --chart-dot-active-stroke: #17332b;
+  --chart-bar-hover: #17332b;
+  --chart-tooltip-bg: #17332b;
+  --chart-tooltip-ink: #f4fcf8;
+  --chart-tooltip-title: #ff9b58;
+  --chart-tooltip-border: transparent;
+  --auth-brand-gradient: linear-gradient(145deg, #009b65, #007750 55%, #005d40);
+  --auth-brand-ink: #ffffff;
+  --auth-brand-sub: #d4ffea;
+  --body-bg-glow: none;
+  --motion-fast: 150ms;
+  --motion-component: 240ms;
+  --motion-feedback: 180ms;
+  --motion-dialog: 280ms;
+  --motion-view: 440ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* =========================================================
+   STAGE 2: MOTION LIME LIGHT (BRIGHT PORCELAIN + NEON LIME)
+   ========================================================= */
+:root[data-theme='lime'] {
+  color-scheme: light;
+  --brand-primary: #a8ec17;
+  --brand-primary-hover: #97da0a;
+  --on-primary: #111a05;
+  --brand-primary-ink: #477f00;
+  --brand-secondary: #effcd2;
+  --brand-background: #f6f8f7;
+  --brand-surface: #ffffff;
+  --surface-solid: #ffffff;
+  --surface-elevated: #f5f9f2;
+  --surface-tint: #f3fce0;
+  --surface-hover: #f5fde6;
+  --surface-subtle: #f8faf8;
+  --surface-seg: #eef3ee;
+  --surface-seg-active: #ffffff;
+  --surface-input: #ffffff;
+  --surface-sidebar: #ffffff;
+  --surface-glass-blur: 0px;
+  --brand-text: #111613;
+  --brand-muted: #616d66;
+  --placeholder-ink: #8a968f;
+  --brand-border: #e6ece8;
+  --brand-border-soft: #d5f496;
+  --brand-border-accent: #b8ee46;
+  --brand-accent: #477f00;
+  --brand-success: #2f7d12;
+  --brand-success-bg: #eafbd6;
+  --brand-success-border: #c5ef97;
+  --brand-warning: #924b00;
+  --brand-warning-bg: #fff4d6;
+  --brand-warning-border: #fde08d;
+  --brand-error: #c92a37;
+  --brand-error-bg: #fff1f2;
+  --brand-error-border: #fecdd3;
+  --brand-info: #1d5ec4;
+  --brand-info-bg: #edf4ff;
+  --brand-info-border: #c3dcfe;
+  --brand-orange-ink: #3c6b00;
+  --brand-orange-bg: #effcd2;
+  --brand-orange-border: #ccef7e;
+  --brand-disabled: #eef2ee;
+  --brand-focus: #84cc00;
+  --focus-ring: 0 0 0 3px rgb(132 204 0 / 18%);
+  --shadow-dialog: 0 14px 36px rgb(17 26 5 / 11%);
+  --shadow-panel: 0 1px 3px rgb(17 26 5 / 4%), 0 2px 8px rgb(17 26 5 / 3%);
+  --shadow-sidebar: -2px 0 10px rgb(17 26 5 / 3%);
+  --backdrop-overlay: rgb(17 26 5 / 32%);
+  --brand-action: #141c13;
+  --brand-action-hover: #222e1f;
+  --on-action: #c4f135;
+  --nav-active-mark: #111a05;
+  --primary-shadow: 0 1px 2px rgb(17 26 5 / 7%), 0 2px 6px rgb(132 204 0 / 13%);
+  --primary-shadow-hover: 0 3px 10px rgb(132 204 0 / 18%);
+  --action-shadow: 0 2px 6px rgb(20 28 19 / 11%);
+  --action-shadow-hover: 0 4px 10px rgb(20 28 19 / 16%);
+  --nav-active-shadow: 0 1px 4px rgb(132 204 0 / 15%);
+  --brand-badge-bg: linear-gradient(145deg, #ffffff 0%, #effbd4 100%);
+  --brand-badge-border: #cce98c;
+  --brand-badge-ink: #5c9e00;
+  --brand-badge-shadow: 0 1px 4px rgb(17 26 5 / 6%);
+  --select-menu-bg: #ffffff;
+  --select-menu-shadow:
+    0 10px 24px rgb(17 26 5 / 8%), 0 2px 5px rgb(17 26 5 / 4%);
+  --code-bg: #f3fce0;
+  --code-border: #d5f496;
+  --code-block-bg: #141c13;
+  --code-block-ink: #e5fcb5;
+  --spinner-track: #dcf7a2;
+  --shimmer-a: #ebf2e9;
+  --shimmer-b: #f6faf4;
+  --bar-track: #ebf1ec;
+  --share-track: #e1eae3;
+  --chart-grid: #e6ece8;
+  --chart-track: #ebf1ec;
+  --chart-line: #76ba00;
+  --chart-accent: #141c13;
+  --chart-blue: #2563eb;
+  --chart-amber: #d97706;
+  --chart-teal: #0d9488;
+  --chart-error: #dc2626;
+  --chart-dot-fill: #ffffff;
+  --chart-dot-active-stroke: #111a05;
+  --chart-bar-hover: #141c13;
+  --chart-tooltip-bg: #141c13;
+  --chart-tooltip-ink: #f6faf4;
+  --chart-tooltip-title: #c4f135;
+  --chart-tooltip-border: rgb(196 241 53 / 24%);
+  --auth-brand-gradient: linear-gradient(
+    145deg,
+    #1c2a11 0%,
+    #141d0d 55%,
+    #0d1309 100%
+  );
+  --auth-brand-ink: #ffffff;
+  --auth-brand-sub: #d7f890;
+  --body-bg-glow: none;
+}
+
+/* =========================================================
+   STAGE 3: MOTION FIGMA DARK (EXACT MOTION DESIGN SYSTEM)
+   ========================================================= */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --brand-primary: #c4f135;
+  --brand-primary-hover: #a3cc1a;
+  --on-primary: #0f1019;
+  --brand-primary-ink: #c4f135;
+  --brand-secondary: rgb(196 241 53 / 12%);
+  --brand-background: #0f1019;
+  --brand-surface: #1c1d30;
+  --surface-solid: #1c1d30;
+  --surface-elevated: rgb(255 255 255 / 7%);
+  --surface-tint: rgb(196 241 53 / 8%);
+  --surface-hover: rgb(255 255 255 / 6%);
+  --surface-subtle: rgb(255 255 255 / 4%);
+  --surface-seg: #080912;
+  --surface-seg-active: #1c1d30;
+  --surface-input: #141526;
+  --surface-sidebar: #161726;
+  --surface-glass-blur: 8px;
+  --brand-text: rgb(255 255 255 / 92%);
+  --brand-muted: #8b95a9;
+  --placeholder-ink: #667085;
+  --brand-border: rgb(255 255 255 / 8%);
+  --brand-border-soft: rgb(196 241 53 / 24%);
+  --brand-border-accent: rgb(196 241 53 / 44%);
+  --brand-accent: #8b5cf6;
+  --brand-success: #22c55e;
+  --brand-success-bg: rgb(34 197 94 / 12%);
+  --brand-success-border: rgb(34 197 94 / 28%);
+  --brand-warning: #f59e0b;
+  --brand-warning-bg: rgb(245 158 11 / 12%);
+  --brand-warning-border: rgb(245 158 11 / 28%);
+  --brand-error: #ef4444;
+  --brand-error-bg: rgb(239 68 68 / 12%);
+  --brand-error-border: rgb(239 68 68 / 28%);
+  --brand-info: #3b82f6;
+  --brand-info-bg: rgb(59 130 246 / 10%);
+  --brand-info-border: rgb(59 130 246 / 28%);
+  --brand-orange-ink: #c4b5fd;
+  --brand-orange-bg: rgb(139 92 246 / 15%);
+  --brand-orange-border: rgb(139 92 246 / 30%);
+  --brand-disabled: rgb(255 255 255 / 8%);
+  --brand-focus: #c4f135;
+  --focus-ring: 0 0 0 3px rgb(196 241 53 / 24%);
+  --shadow-dialog: 0 20px 60px rgb(0 0 0 / 55%);
+  --shadow-panel:
+    0 12px 36px rgb(0 0 0 / 34%), inset 0 1px 0 rgb(255 255 255 / 5%);
+  --shadow-sidebar: -12px 0 36px rgb(0 0 0 / 45%);
+  --backdrop-overlay: rgb(0 0 0 / 58%);
+  --brand-action: #8b5cf6;
+  --brand-action-hover: #7c3aed;
+  --on-action: #ffffff;
+  --nav-active-mark: #0f1019;
+  --primary-shadow: 0 8px 24px rgb(196 241 53 / 34%);
+  --primary-shadow-hover: 0 10px 28px rgb(196 241 53 / 46%);
+  --action-shadow: 0 8px 22px rgb(139 92 246 / 34%);
+  --action-shadow-hover: 0 10px 26px rgb(139 92 246 / 46%);
+  --nav-active-shadow: 0 8px 24px rgb(196 241 53 / 34%);
+  --brand-badge-bg: #000000;
+  --brand-badge-border: rgb(197 245 47 / 22%);
+  --brand-badge-ink: #c5f52f;
+  --brand-badge-shadow: 0 4px 12px rgb(0 0 0 / 45%);
+  --select-menu-bg: #161726;
+  --select-menu-shadow: 0 20px 60px rgb(0 0 0 / 58%);
+  --code-bg: rgb(196 241 53 / 10%);
+  --code-border: rgb(196 241 53 / 22%);
+  --code-block-bg: #080912;
+  --code-block-ink: #e2e8f0;
+  --spinner-track: rgb(196 241 53 / 18%);
+  --shimmer-a: #161726;
+  --shimmer-b: #23253d;
+  --bar-track: rgb(255 255 255 / 9%);
+  --share-track: rgb(255 255 255 / 9%);
+  --chart-grid: rgb(255 255 255 / 7%);
+  --chart-track: rgb(255 255 255 / 8%);
+  --chart-line: #c4f135;
+  --chart-accent: #8b5cf6;
+  --chart-blue: #3b82f6;
+  --chart-amber: #f59e0b;
+  --chart-teal: #06b6d4;
+  --chart-error: #ef4444;
+  --chart-dot-fill: #0f1019;
+  --chart-dot-active-stroke: #ffffff;
+  --chart-bar-hover: #c4f135;
+  --chart-tooltip-bg: #080912;
+  --chart-tooltip-ink: #ffffff;
+  --chart-tooltip-title: #c4f135;
+  --chart-tooltip-border: rgb(196 241 53 / 28%);
+  --auth-brand-gradient: linear-gradient(
+    155deg,
+    #1c1d30 0%,
+    #161726 52%,
+    #080912 100%
+  );
+  --auth-brand-ink: #ffffff;
+  --auth-brand-sub: #8b95a9;
+  --body-bg-glow:
+    radial-gradient(
+      ellipse 75% 48% at 15% -10%,
+      rgb(196 241 53 / 7%),
+      transparent 60%
+    ),
+    radial-gradient(
+      ellipse 55% 45% at 88% 106%,
+      rgb(139 92 246 / 9%),
+      transparent 58%
+    );
+}
