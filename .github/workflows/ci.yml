@@ -45,19 +45,53 @@ jobs:
       - run: npm run bruno:check
       - run: npm test
       - run: npm run build
-      - name: Validate AWS deployment assets
+      - name: Validate Hostinger deployment assets
         run: |
-          bash -n deployment/deploy-aws.sh
-          bash -n deployment/update-aws.sh
-          python3 -B -m unittest discover -s deployment -p 'test_*.py'
-          cp deployment/aws.env.example .env.aws
-          MOTION_IMAGE=motion-api:ci docker compose --env-file .env.aws -f deployment/compose.aws.yaml config --quiet
-          rm .env.aws
-          docker run --rm -v "$PWD/deployment/Caddy.aws:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          bash -n deployment/deploy-hostinger.sh
+          bash -n deployment/update-hostinger.sh
+          bash -n deployment/backup-postgres.sh
+          cp deployment/hostinger.env.example .env.hostinger
+          MOTION_IMAGE=motion-api:ci docker compose --env-file .env.hostinger -f deployment/compose.hostinger.yaml config --quiet
+          rm .env.hostinger
+          docker run --rm -v "$PWD/deployment/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Build and verify deployment image
         run: |
           docker build -t motion-api:ci .
           docker run --rm motion-api:ci node -e "require('argon2'); require('@aws-sdk/client-s3'); require('pg'); require('sharp'); console.log('Deployment runtime dependencies ready')"
+      - name: Smoke-test RustFS S3-compatible storage image
+        run: |
+          docker run -d --name ci-rustfs -p 19000:9000 \
+            -e RUSTFS_VOLUMES=/data \
+            -e RUSTFS_ADDRESS=0.0.0.0:9000 \
+            -e RUSTFS_CONSOLE_ENABLE=false \
+            -e RUSTFS_ACCESS_KEY=motionci \
+            -e RUSTFS_SECRET_KEY=motioncisecret123 \
+            rustfs/rustfs:1.0.7
+          trap 'docker rm -f ci-rustfs >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:19000/health; then break; fi
+            sleep 1
+          done
+          node -e '
+            const { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
+            (async () => {
+              const s3 = new S3Client({
+                endpoint: "http://127.0.0.1:19000",
+                region: "us-east-1",
+                forcePathStyle: true,
+                requestChecksumCalculation: "WHEN_REQUIRED",
+                responseChecksumValidation: "WHEN_REQUIRED",
+                credentials: { accessKeyId: "motionci", secretAccessKey: "motioncisecret123" },
+              });
+              await s3.send(new CreateBucketCommand({ Bucket: "motion-media" }));
+              await s3.send(new PutObjectCommand({ Bucket: "motion-media", Key: "smoke.txt", Body: "ok", ContentType: "text/plain" }));
+              const got = await s3.send(new GetObjectCommand({ Bucket: "motion-media", Key: "smoke.txt" }));
+              const txt = await got.Body.transformToString();
+              if (txt !== "ok") throw new Error("Unexpected S3 object body");
+              await s3.send(new DeleteObjectCommand({ Bucket: "motion-media", Key: "smoke.txt" }));
+              console.log("RustFS S3 smoke test passed");
+            })();
+          '
       - run: npm run migration:run
       - run: npm run seed:lookups && npm run seed:lookups && npm run seed:content && npm run seed:exercises && npm run seed:exercises
       - run: npm run test:integration
@@ -87,9 +121,9 @@ jobs:
       - run: npm test
       - run: npm run build
   deploy-production:
-    name: Deploy EC2
+    name: Deploy Hostinger
     needs: [backend-checks, private-ai-checks]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 35
@@ -100,16 +134,24 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
-      - name: Authenticate with the dedicated deployment IAM user
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION }}
-          allowed-account-ids: '290181458132'
-      - name: Deploy the tested commit through SSM
+      - name: Deploy the tested commit to Hostinger VPS over SSH
         env:
-          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
-          EC2_USER: ${{ vars.EC2_USER }}
-          EC2_PROJECT_PATH: ${{ vars.EC2_PROJECT_PATH }}
-        run: python3 deployment/send-ssm.py
+          HOSTINGER_HOST: ${{ secrets.HOSTINGER_HOST }}
+          HOSTINGER_USER: ${{ secrets.HOSTINGER_USER }}
+          HOSTINGER_SSH_KEY: ${{ secrets.HOSTINGER_SSH_KEY }}
+          HOSTINGER_PROJECT_PATH: ${{ secrets.HOSTINGER_PROJECT_PATH }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if [[ -z "$HOSTINGER_HOST" || -z "$HOSTINGER_SSH_KEY" ]]; then
+            echo "Hostinger SSH secrets (HOSTINGER_HOST / HOSTINGER_SSH_KEY) are not configured yet; skipping remote deploy."
+            exit 0
+          fi
+          user="${HOSTINGER_USER:-deploy}"
+          project_path="${HOSTINGER_PROJECT_PATH:-/opt/motion}"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$HOSTINGER_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$HOSTINGER_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          encoded=$(base64 -w0 deployment/update-hostinger.sh)
+          ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=15 "${user}@${HOSTINGER_HOST}" \
+            "set -Eeuo pipefail; printf %s '${encoded}' | base64 --decode | bash -s -- '${TARGET_SHA}' '${project_path}'"

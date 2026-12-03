@@ -42,6 +42,7 @@ const schema = z.object({
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
   S3_AUTH_MODE: z.enum(['static', 'iam']).default('static'),
   S3_ENDPOINT: z.string().default(''),
+  S3_PUBLIC_ENDPOINT: z.string().default(''),
   S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),
   S3_REGION: z.string().default('auto'),
   S3_BUCKET: z.string().default(''),
@@ -53,6 +54,22 @@ const schema = z.object({
   FCM_PRIVATE_KEY: z.string().default(''),
 });
 export type Environment = z.infer<typeof schema>;
+
+function isInternalDatabaseHost(databaseUrl: string): boolean {
+  try {
+    const host = new URL(databaseUrl).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === 'postgres' ||
+      host === 'db'
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function environment(): Environment {
   const result = schema.safeParse(process.env);
   if (!result.success)
@@ -64,7 +81,8 @@ export function environment(): Environment {
     env.NODE_ENV === 'production' &&
     (env.MAIL_MODE === 'capture' ||
       env.JWT_SECRET.includes('replace-with') ||
-      env.DATABASE_SSL !== 'true')
+      (env.DATABASE_SSL !== 'true' &&
+        !isInternalDatabaseHost(env.DATABASE_URL)))
   )
     throw new Error('Unsafe production configuration');
   for (const name of ['MAIL_ENCRYPTION_KEY', 'APPLE_ENCRYPTION_KEY'] as const)
