@@ -1,4 +1,56 @@
 services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-motion}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.hostinger}
+      POSTGRES_DB: ${POSTGRES_DB:-motion}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'pg_isready -U "${POSTGRES_USER:-motion}" -d "${POSTGRES_DB:-motion}"',
+        ]
+      interval: 5s
+      timeout: 5s
+      start_period: 15s
+      retries: 12
+
+  storage:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ENABLE: 'false'
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:?Set S3_ACCESS_KEY_ID in .env.hostinger}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY in .env.hostinger}
+    volumes:
+      - storage_data:/data
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+    healthcheck:
+      test: ['CMD', 'sh', '-c', 'curl -fsS http://127.0.0.1:9000/health']
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 8
+
   ai:
     image: ${MOTION_AI_IMAGE:-motion-ai:local}
     profiles: ['ai']
@@ -6,7 +58,7 @@ services:
       NODE_ENV: production
       AI_SERVICE_HOST: 0.0.0.0
       AI_SERVICE_PORT: 3001
-      AI_MODEL: ${AI_MODEL:-google/gemini-3.5-flash-lite}
+      AI_MODEL: ${AI_MODEL:-google/gemini-2.5-flash}
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
       AI_RETENTION_APPROVED: ${AI_RETENTION_APPROVED:-false}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -37,16 +89,17 @@ services:
       retries: 6
 
   api:
-    image: ${MOTION_IMAGE:?Run deployment/deploy-aws.sh}
-    env_file: ../.env.aws
+    image: ${MOTION_IMAGE:?Run deployment/deploy-hostinger.sh}
+    env_file: ../.env.hostinger
     environment:
       NODE_ENV: production
       PORT: 3100
-      DATABASE_SSL: 'true'
-      DATABASE_CA_CERT_PATH: /run/certs/rds-ca.pem
       TRUST_PROXY: 'true'
-    volumes:
-      - ../.local/rds-ca.pem:/run/certs/rds-ca.pem:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
@@ -100,16 +153,19 @@ services:
   caddy:
     image: caddy:2-alpine
     environment:
-      API_DOMAIN: ${API_DOMAIN:-13.49.114.20}
+      API_DOMAIN: ${API_DOMAIN:-motionkw.tech}
+      STORAGE_DOMAIN: ${STORAGE_DOMAIN:-storage.motionkw.tech}
     ports: ['80:80', '443:443', '443:443/udp']
     volumes:
-      - ./Caddy.aws:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
       api:
         condition: service_healthy
       admin:
+        condition: service_healthy
+      storage:
         condition: service_healthy
     restart: unless-stopped
     logging:
@@ -119,5 +175,7 @@ services:
         max-file: '3'
 
 volumes:
+  postgres_data:
+  storage_data:
   caddy_data:
   caddy_config:

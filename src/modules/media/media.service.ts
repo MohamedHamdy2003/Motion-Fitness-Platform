@@ -62,7 +62,7 @@ function matchesMagicBytes(mime: string, bytes: Buffer): boolean {
 @Injectable()
 export class MediaService {
   constructor(@Inject(DataSource) private db: DataSource) {}
-  client() {
+  private buildClient(endpoint: string) {
     const e = environment();
     if (
       !e.S3_BUCKET ||
@@ -72,9 +72,11 @@ export class MediaService {
     )
       throw new ApiError('STORAGE_NOT_CONFIGURED', 503);
     return new S3Client({
-      ...(e.S3_ENDPOINT ? { endpoint: e.S3_ENDPOINT } : {}),
+      ...(endpoint ? { endpoint } : {}),
       region: e.S3_REGION,
       forcePathStyle: e.S3_FORCE_PATH_STYLE === 'true',
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED',
       ...(e.S3_AUTH_MODE === 'static'
         ? {
             credentials: {
@@ -86,8 +88,17 @@ export class MediaService {
     });
   }
 
+  client() {
+    return this.buildClient(environment().S3_ENDPOINT);
+  }
+
+  presignClient() {
+    const e = environment();
+    return this.buildClient(e.S3_PUBLIC_ENDPOINT || e.S3_ENDPOINT);
+  }
+
   async intent(id: string, mime: string, size: number, library = false) {
-    const client = this.client();
+    const client = this.presignClient();
     const mediaId = randomUUID();
     const key = `uploads/${library ? 'library' : 'avatars'}/${id}/${mediaId}`;
     const url = await getSignedUrl(
@@ -267,7 +278,7 @@ export class MediaService {
       ...(m.status === 'READY'
         ? {
             downloadUrl: await getSignedUrl(
-              this.client(),
+              this.presignClient(),
               new GetObjectCommand({
                 Bucket: environment().S3_BUCKET,
                 Key: storage_key,

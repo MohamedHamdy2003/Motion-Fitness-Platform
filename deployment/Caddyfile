@@ -1,0 +1,43 @@
+{$API_DOMAIN:motionkw.tech} {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy api:3100
+	}
+
+	handle {
+		reverse_proxy admin:8080
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}
+
+{$STORAGE_DOMAIN:storage.motionkw.tech} {
+	request_body {
+		max_size 150MB
+	}
+
+	@cors_preflight method OPTIONS
+	handle @cors_preflight {
+		header Access-Control-Allow-Origin "https://{$API_DOMAIN:motionkw.tech}"
+		header Access-Control-Allow-Methods "GET, PUT, HEAD, OPTIONS"
+		header Access-Control-Allow-Headers "Content-Type, Content-Length, Authorization, x-amz-date, x-amz-content-sha256, x-amz-security-token"
+		header Access-Control-Max-Age "3600"
+		respond 204
+	}
+
+	header {
+		-Server
+		Access-Control-Allow-Origin "https://{$API_DOMAIN:motionkw.tech}"
+		Access-Control-Expose-Headers "ETag, Content-Length, Content-Type"
+		X-Content-Type-Options nosniff
+	}
+
+	reverse_proxy storage:9000
+}
