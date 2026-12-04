@@ -137,7 +137,7 @@ export class JobsService
           messageId: `<${job.id}@${fromDomain}>`,
         });
       } finally {
-        transport.close();
+        if (typeof transport.close === 'function') transport.close();
       }
       return;
     }
