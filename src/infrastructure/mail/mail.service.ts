@@ -1,6 +1,6 @@
 import { query } from '../database/query';
-import { Inject, Injectable } from '@nestjs/common';
-import { EntityManager, DataSource } from 'typeorm';
+import { Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { environment } from '../../config/environment';
 import { ApiError } from '../../common/http';
@@ -8,7 +8,6 @@ import { encrypt } from '../../common/crypto';
 import { OtpEmailPurpose, renderOtpEmail } from './otp-email.template';
 @Injectable()
 export class MailService {
-  constructor(@Inject(DataSource) private db: DataSource) {}
   assertConfigured() {
     if (environment().MAIL_MODE === 'disabled')
       throw new ApiError('EMAIL_NOT_CONFIGURED', 503);

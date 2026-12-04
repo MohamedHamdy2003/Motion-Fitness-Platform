@@ -34,12 +34,7 @@ const THEME_STAGES = [
   { key: 'dark', label: 'داكن', title: 'الوضع الداكن (Figma)', Icon: Moon },
 ];
 
-export function ThemeToggle({
-  theme,
-  onSelectTheme,
-  collapsed = false,
-  floating = false,
-}) {
+export function ThemeToggle({ theme, onSelectTheme, collapsed = false }) {
   const stageIndex = Math.max(
     0,
     THEME_STAGES.findIndex((stage) => stage.key === theme),
@@ -47,7 +42,7 @@ export function ThemeToggle({
   const activeStage = THEME_STAGES[stageIndex] || THEME_STAGES[0];
   const nextStage = THEME_STAGES[(stageIndex + 1) % THEME_STAGES.length];
 
-  if (collapsed && !floating) {
+  if (collapsed) {
     const ActiveIcon = activeStage.Icon;
     return (
       <button
@@ -66,7 +61,7 @@ export function ThemeToggle({
 
   return (
     <div
-      className={'theme-switcher' + (floating ? ' is-floating' : '')}
+      className="theme-switcher"
       role="radiogroup"
       aria-label="اختيار مظهر لوحة التحكم"
       data-stage={stageIndex}
@@ -493,18 +488,16 @@ export function MotionLogo() {
   );
 }
 
-export function Brand({ compact = false }) {
+export function Brand() {
   return (
     <div className="brand">
       <span className="brand-badge" aria-hidden="true">
         <MotionLogo />
       </span>
-      {!compact && (
-        <span className="brand-copy">
-          <strong>MOTION</strong>
-          <small>بوابة الإدارة</small>
-        </span>
-      )}
+      <span className="brand-copy">
+        <strong>MOTION</strong>
+        <small>بوابة الإدارة</small>
+      </span>
     </div>
   );
 }

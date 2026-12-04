@@ -39,11 +39,6 @@ import { AvatarUploadKeys1793318401000 } from './migrations/1793318401000-Avatar
 import { RemoveBodyFat1793404800000 } from './migrations/1793404800000-RemoveBodyFat';
 import { CurrentProfileWeight1793404801000 } from './migrations/1793404801000-CurrentProfileWeight';
 import { UserSchema } from '../../modules/auth/user.entity';
-import {
-  ProfileSchema,
-  InjurySchema,
-} from '../../modules/profiles/profile.entity';
-import { MediaSchema } from '../../modules/media/media.entity';
 export function databaseOptions(): DataSourceOptions {
   const env = environment();
   const url = new URL(env.DATABASE_URL);
@@ -62,7 +57,7 @@ export function databaseOptions(): DataSourceOptions {
               : {}),
           }
         : false,
-    entities: [UserSchema, ProfileSchema, InjurySchema, MediaSchema],
+    entities: [UserSchema],
     migrations: [
       Initial1793318400000,
       AvatarUploadKeys1793318401000,

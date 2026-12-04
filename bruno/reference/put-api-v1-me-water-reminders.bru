@@ -13,3 +13,13 @@ put {
 auth:bearer {
   token: {{accessToken}}
 }
+
+body:json {
+  {
+    "enabled": true,
+    "intervalMinutes": 60,
+    "windowStart": "08:00",
+    "windowEnd": "22:00",
+    "stopWhenGoalReached": true
+  }
+}

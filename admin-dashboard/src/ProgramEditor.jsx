@@ -382,12 +382,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
           key={tab}
         >
           {tab === 'details' ? (
-            <ProgramDetails
-              form={form}
-              update={update}
-              options={options}
-              slugLocked={Boolean(loaded)}
-            />
+            <ProgramDetails form={form} update={update} options={options} />
           ) : tab === 'schedule' ? (
             <Schedule
               form={form}

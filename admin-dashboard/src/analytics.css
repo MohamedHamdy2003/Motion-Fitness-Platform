@@ -142,11 +142,6 @@
     box-shadow 160ms var(--ease-out);
 }
 
-button.rst-alert-pill:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 12%);
-}
-
 .rst-alert-pill.is-danger {
   background: var(--brand-error-bg);
   color: var(--brand-error);
@@ -627,12 +622,6 @@ button.rst-kpi:hover {
   background: var(--brand-success-bg);
   border-color: var(--brand-success-border);
   color: var(--brand-success);
-}
-
-.rst-pill.is-orange {
-  background: var(--brand-orange-bg);
-  border-color: var(--brand-orange-border);
-  color: var(--brand-orange-ink);
 }
 
 .rst-pill.is-amber {

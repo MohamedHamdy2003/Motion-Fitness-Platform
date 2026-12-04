@@ -1,19 +1,17 @@
 ## Change
 
-Describe the problem and resulting behavior. Link F00/F01/F02 scope.
+Describe the problem, root cause, and resulting behavior.
 
 ## Validation
 
-Commands and actual results, including PostgreSQL and Bruno. Link latest CI run.
+Commands and actual results (CI checks, unit/integration tests, Bruno, Admin/AI builds).
 
-## Configuration and rollout
+## Rollout
 
-Migrations, lookup seeds, new environment keys, external blockers, and rollback.
-For releases: included features, staging verification and migration order.
+Migrations, seeds, new environment keys, and rollback notes (if any).
 
 ## Review
 
-- [ ] Latest merge candidate checks passed
-- [ ] Ownership, privacy, concurrency and failure behavior reviewed
-- [ ] No secrets or false integration-completion claims
-- [ ] Independent approval, or explicitly recorded solo self-review
+- [ ] CI checks green (`format:check`, `lint`, `typecheck`, `bruno:check`, tests, builds)
+- [ ] Security, ownership, concurrency, and failure paths reviewed
+- [ ] No secrets or tracked environment files included
