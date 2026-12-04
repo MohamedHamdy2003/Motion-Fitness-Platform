@@ -61,12 +61,19 @@ export class ReferenceController {
       listQuery.extend({ search: z.string().max(100).default('') }),
       input,
     );
+    const term = q.search.trim();
     const [items, status] = await Promise.all([
-      query(
-        this.db,
-        `SELECT id,name,kind,description FROM available_food_references WHERE (name ILIKE $1 OR description ILIKE $1) ORDER BY name,id LIMIT $2 OFFSET $3`,
-        ['%' + q.search + '%', q.limit, q.offset],
-      ),
+      term
+        ? query(
+            this.db,
+            `SELECT id,name,kind,description FROM available_food_references WHERE (name ILIKE $1 OR description ILIKE $1) ORDER BY name,id LIMIT $2 OFFSET $3`,
+            [`%${term}%`, q.limit, q.offset],
+          )
+        : query(
+            this.db,
+            `SELECT id,name,kind,description FROM available_food_references ORDER BY name,id LIMIT $1 OFFSET $2`,
+            [q.limit, q.offset],
+          ),
       query(
         this.db,
         `SELECT EXISTS(SELECT 1 FROM foods f JOIN food_versions v ON v.food_id=f.id WHERE NOT f.archived AND v.status='PUBLISHED') AS seeded`,
@@ -84,17 +91,29 @@ export class ReferenceController {
       listQuery.extend({ search: z.string().max(100).default('') }),
       input,
     );
+    const term = q.search.trim();
     const [items, count] = await Promise.all([
-      query(
-        this.db,
-        `SELECT i.id,i.slug,i.title,(SELECT description FROM food_reference_items WHERE id=i.id) AS description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes FROM ingredients i WHERE NOT i.archived AND i.title ILIKE $1 ORDER BY i.title,i.id LIMIT $2 OFFSET $3`,
-        [`%${q.search}%`, q.limit, q.offset],
-      ),
-      query(
-        this.db,
-        `SELECT count(*)::integer AS total FROM ingredients i WHERE NOT i.archived AND i.title ILIKE $1`,
-        [`%${q.search}%`],
-      ),
+      term
+        ? query(
+            this.db,
+            `SELECT i.id,i.slug,i.title,(SELECT description FROM food_reference_items WHERE id=i.id) AS description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes FROM ingredients i WHERE NOT i.archived AND i.title ILIKE $1 ORDER BY i.title,i.id LIMIT $2 OFFSET $3`,
+            [`%${term}%`, q.limit, q.offset],
+          )
+        : query(
+            this.db,
+            `SELECT i.id,i.slug,i.title,(SELECT description FROM food_reference_items WHERE id=i.id) AS description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes FROM ingredients i WHERE NOT i.archived ORDER BY i.title,i.id LIMIT $1 OFFSET $2`,
+            [q.limit, q.offset],
+          ),
+      term
+        ? query(
+            this.db,
+            `SELECT count(*)::integer AS total FROM ingredients i WHERE NOT i.archived AND i.title ILIKE $1`,
+            [`%${term}%`],
+          )
+        : query(
+            this.db,
+            `SELECT count(*)::integer AS total FROM ingredients i WHERE NOT i.archived`,
+          ),
     ]);
     return { items, total: count[0].total, limit: q.limit, offset: q.offset };
   }
@@ -141,21 +160,24 @@ export class ReferenceController {
     return { item: { ...meal, items } };
   }
   @Get('onboarding') async options() {
-    return {
-      primary_goals: await query(
+    const [primary_goals, genderRows, fitness_levels] = await Promise.all([
+      query(
         this.db,
         `SELECT code,label FROM primary_goals WHERE active ORDER BY display_order,code`,
       ),
-      genders: (
-        await query(
-          this.db,
-          `SELECT code FROM genders WHERE active ORDER BY display_order,code`,
-        )
-      ).map((row: { code: string }) => row.code),
-      fitness_levels: await query(
+      query(
+        this.db,
+        `SELECT code FROM genders WHERE active ORDER BY display_order,code`,
+      ),
+      query(
         this.db,
         `SELECT code,label FROM fitness_levels WHERE active ORDER BY display_order,code`,
       ),
+    ]);
+    return {
+      primary_goals,
+      genders: genderRows.map((row: { code: string }) => row.code),
+      fitness_levels,
       training_days_per_week: Object.values(TrainingWeekday),
       training_days_per_week_count: [2, 3, 4, 5, 6],
       minimum_age: minimumAge,

@@ -37,7 +37,18 @@ export async function createApp() {
     (req: ApiRequest, res: express.Response, next: express.NextFunction) => {
       req.requestId = randomUUID();
       res.setHeader('x-request-id', req.requestId);
-      if (!req.path.startsWith('/api/v1/docs/assets/')) {
+      const isPublicCacheable =
+        req.method === 'GET' &&
+        (req.path.startsWith('/api/v1/references/') ||
+          req.path === '/api/v1/faq' ||
+          req.path === '/api/v1/legal/terms' ||
+          req.path === '/api/v1/legal/privacy');
+      if (isPublicCacheable) {
+        res.setHeader(
+          'Cache-Control',
+          'public, max-age=60, stale-while-revalidate=300',
+        );
+      } else if (!req.path.startsWith('/api/v1/docs/assets/')) {
         res.setHeader('Cache-Control', 'no-store');
       }
 
@@ -120,8 +131,14 @@ export async function createApp() {
   if (origins.length)
     app.enableCors({
       origin: origins,
-      allowedHeaders: ['Authorization', 'Content-Type', 'X-Deletion-Token'],
+      allowedHeaders: [
+        'Authorization',
+        'Content-Type',
+        'If-None-Match',
+        'X-Deletion-Token',
+      ],
       exposedHeaders: [
+        'ETag',
         'X-Request-Id',
         'X-RateLimit-Limit',
         'X-RateLimit-Remaining',

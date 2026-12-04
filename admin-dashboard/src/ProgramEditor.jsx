@@ -28,6 +28,7 @@ import {
   Field,
   Notice,
   Status,
+  VersionSelect,
 } from './ui';
 
 function mapVersionOption(item, getTitle) {
@@ -73,7 +74,7 @@ async function initialChoices(api, path, getTitle, selectedIds = []) {
 export function ProgramEditor({ id, api, onBack, onDirty }) {
   const [loaded, setLoaded] = useState(null);
   const [form, setForm] = useState(emptyProgram);
-  const [initial, setInitial] = useState('');
+  const [dirtyState, setDirtyState] = useState(false);
   const [options, setOptions] = useState(null);
   const [tab, setTab] = useState('details');
   const [location, setLocation] = useState({ month: 0, week: 0, day: 0 });
@@ -84,7 +85,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
   const [success, setSuccess] = useState('');
   const [verify, setVerify] = useState(null);
   const [reload, setReload] = useState(0);
-  const dirty = Boolean(options && JSON.stringify(form) !== initial);
+  const dirty = Boolean(options && dirtyState);
 
   const searchExercises = useCallback(
     async (search) => {
@@ -171,7 +172,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         if (!alive) return;
         setLoaded(data);
         setForm(draft);
-        setInitial(JSON.stringify(draft));
+        setDirtyState(false);
         setOptions({
           goals: goals.items,
           levels: levels.items,
@@ -196,6 +197,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       change(copy);
       return copy;
     });
+    setDirtyState(true);
     setError(null);
     setSuccess('');
   }
@@ -247,7 +249,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       const next = fromProgram(data);
       setLoaded(data);
       setForm(next);
-      setInitial(JSON.stringify(next));
+      setDirtyState(false);
       setSuccess(
         action === 'publish' ? 'تم نشر البرنامج بنجاح.' : 'تم حفظ المسودة.',
       );
@@ -1124,42 +1126,6 @@ function Schedule({
         </ConfirmDialog>
       )}
     </div>
-  );
-}
-
-export function VersionSelect({ value, items = [], loadOptions, onChange }) {
-  const formatOption = useCallback(
-    (item) => ({
-      value: item.value,
-      label: `${item.label}${item.status === 'DRAFT' ? ' (مسودة)' : ''}`,
-    }),
-    [],
-  );
-
-  const selectOptions = [
-    ...(value && !items.some((item) => item.value === value)
-      ? [{ value, label: `إصدار محدد مسبقاً (${value.slice(0, 8)})` }]
-      : []),
-    ...items.map(formatOption),
-  ];
-
-  const asyncLoader = useCallback(
-    async (query) => {
-      if (!loadOptions) return selectOptions;
-      const loaded = await loadOptions(query);
-      return (loaded || []).map(formatOption);
-    },
-    [loadOptions, formatOption],
-  );
-
-  return (
-    <CustomSelect
-      value={value}
-      onChange={onChange}
-      placeholder="اختر عنصراً…"
-      options={selectOptions}
-      loadOptions={loadOptions ? asyncLoader : undefined}
-    />
   );
 }
 

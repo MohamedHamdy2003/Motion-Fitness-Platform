@@ -66,25 +66,36 @@ export class DashboardService {
     let todayNutrition = null;
 
     if (program.status === 'ASSIGNED') {
-      const [scheduled] = await query(
-        this.db,
-        `SELECT sd.id AS "scheduledDayId", sd.local_date::text AS date,
-                d.kind, sd.status, wr.title AS "workoutTitle",
-                (sd.local_date <= (now() AT TIME ZONE e.timezone)::date) AS "isDue",
-                ws.id AS "sessionId", ws.status AS "sessionStatus"
-         FROM program_enrollments e
-         JOIN scheduled_days sd ON sd.enrollment_id=e.id
-         JOIN plan_days d ON d.id=sd.plan_day_id
-         LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
-         LEFT JOIN workout_sessions ws ON ws.scheduled_day_id=sd.id
-         WHERE e.user_id=$1 AND e.ended_at IS NULL AND sd.local_date=$2::date`,
-        [userId, date],
-      );
-      if (scheduled) {
-        todayWorkout = scheduled;
+      const [scheduledRows, nutritionDay] = await Promise.all([
+        query(
+          this.db,
+          `SELECT sd.id AS "scheduledDayId", sd.local_date::text AS date,
+                  d.kind, sd.status, wr.title AS "workoutTitle",
+                  (sd.local_date <= (now() AT TIME ZONE e.timezone)::date) AS "isDue",
+                  ws.id AS "sessionId", ws.status AS "sessionStatus"
+           FROM program_enrollments e
+           JOIN scheduled_days sd ON sd.enrollment_id=e.id
+           JOIN plan_days d ON d.id=sd.plan_day_id
+           LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
+           LEFT JOIN workout_sessions ws ON ws.scheduled_day_id=sd.id
+           WHERE e.user_id=$1 AND e.ended_at IS NULL AND sd.local_date=$2::date`,
+          [userId, date],
+        ),
+        this.nutrition.day(userId, date).catch((error) => {
+          if (
+            error instanceof ApiError &&
+            (error.getStatus() === 404 ||
+              error.code === 'NUTRITION_PLAN_COMPLETED')
+          ) {
+            return null;
+          }
+          throw error;
+        }),
+      ]);
+      if (scheduledRows[0]) {
+        todayWorkout = scheduledRows[0];
       }
-      try {
-        const nutritionDay = await this.nutrition.day(userId, date);
+      if (nutritionDay) {
         todayNutrition = {
           id: nutritionDay.id,
           date: nutritionDay.date,
@@ -95,14 +106,6 @@ export class DashboardService {
           ).length,
           totals: nutritionDay.totals,
         };
-      } catch (error) {
-        if (!(
-          error instanceof ApiError &&
-          (error.getStatus() === 404 ||
-            error.code === 'NUTRITION_PLAN_COMPLETED')
-        )) {
-          throw error;
-        }
       }
     }
 
@@ -212,27 +215,23 @@ export class DashboardService {
 
       const [activityStats] = await query(
         manager,
-        `SELECT s.water_goal_ml AS "waterGoalMl", s.steps_goal AS "stepsGoal",
-                coalesce((
-                  SELECT sum(milliliters)::integer FROM water_logs
-                  WHERE user_id=$1 AND local_date BETWEEN $2::date AND $3::date
-                ), 0) AS "totalWaterMl",
-                coalesce((
-                  SELECT count(*)::integer FROM (
-                    SELECT local_date FROM water_logs
-                    WHERE user_id=$1 AND local_date BETWEEN $2::date AND $3::date
-                    GROUP BY local_date HAVING sum(milliliters) >= s.water_goal_ml
-                  ) w
-                ), 0) AS "waterGoalReachedDays",
-                coalesce((
-                  SELECT sum(steps)::integer FROM daily_steps
-                  WHERE user_id=$1 AND local_date BETWEEN $2::date AND $3::date
-                ), 0) AS "totalSteps",
-                coalesce((
-                  SELECT count(*)::integer FROM daily_steps
-                  WHERE user_id=$1 AND local_date BETWEEN $2::date AND $3::date
-                    AND (manually_completed OR steps >= s.steps_goal)
-                ), 0) AS "stepsGoalReachedDays"
+        `WITH water_by_day AS (
+           SELECT local_date, sum(milliliters)::integer AS daily_ml
+           FROM water_logs
+           WHERE user_id=$1 AND local_date BETWEEN $2::date AND $3::date
+           GROUP BY local_date
+         ),
+         step_agg AS (
+           SELECT coalesce(sum(steps), 0)::integer AS total_steps,
+                  count(*) FILTER (WHERE manually_completed OR steps >= (SELECT steps_goal FROM user_settings WHERE user_id=$1))::integer AS reached_days
+           FROM daily_steps
+           WHERE user_id=$1 AND local_date BETWEEN $2::date AND $3::date
+         )
+         SELECT s.water_goal_ml AS "waterGoalMl", s.steps_goal AS "stepsGoal",
+                coalesce((SELECT sum(daily_ml)::integer FROM water_by_day), 0) AS "totalWaterMl",
+                coalesce((SELECT count(*)::integer FROM water_by_day WHERE daily_ml >= s.water_goal_ml), 0) AS "waterGoalReachedDays",
+                (SELECT total_steps FROM step_agg) AS "totalSteps",
+                (SELECT reached_days FROM step_agg) AS "stepsGoalReachedDays"
          FROM user_settings s WHERE s.user_id=$1`,
         [userId, from, to],
       );

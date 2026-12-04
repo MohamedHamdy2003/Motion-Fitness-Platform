@@ -3,7 +3,6 @@ import { ArrowRight, Plus, Trash2, Upload } from 'lucide-react';
 import { fetchPage, listAll } from './api';
 import { compressImageFile, formatBytes } from './imageCompress';
 import { makeAutoSlug, splitList } from './program';
-import { VersionSelect } from './ProgramEditor';
 import {
   ConfirmDialog,
   CustomSelect,
@@ -11,6 +10,7 @@ import {
   Field,
   Notice,
   Status,
+  VersionSelect,
 } from './ui';
 
 const emptyMealItem = () => ({ memberId: '', exchangeUnits: 1 });
