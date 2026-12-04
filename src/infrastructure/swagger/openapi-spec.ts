@@ -1239,14 +1239,14 @@ const ROUTES: RouteDoc[] = [
   // =========================================================================
   // ADMIN ROUTES
   // =========================================================================
-  // 01. Admin — Analytics, Gemini Usage & Uptime
+  // 01. Admin — System Health, AI Usage & Uptime
   {
     method: 'get',
     path: '/admin/analytics/overview',
     audience: 'admin',
-    tag: '01. Admin — Analytics, Gemini Usage & Uptime',
+    tag: '01. Admin — System Health, AI Usage & Uptime',
     summary:
-      'Get platform KPIs, Gemini API token & cost analytics, uptime metrics, and integrations status',
+      'Get AI token/cost/latency analytics, server uptime, Hostinger VPS & renewal status, and live integration health',
     auth: 'bearer',
     params: [
       {
@@ -1262,9 +1262,9 @@ const ROUTES: RouteDoc[] = [
     method: 'post',
     path: '/admin/analytics/uptime-check',
     audience: 'admin',
-    tag: '01. Admin — Analytics, Gemini Usage & Uptime',
+    tag: '01. Admin — System Health, AI Usage & Uptime',
     summary:
-      'Trigger an immediate live DB & Gemini AI sidecar health probe and record it',
+      'Trigger an immediate live DB & AI sidecar health probe and record it',
     auth: 'bearer',
   },
 
@@ -2053,7 +2053,8 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/users',
     audience: 'admin',
     tag: '13. Admin — Trainees & Accounts',
-    summary: 'List non-admin trainees with enrollment and activity summaries',
+    summary:
+      'List non-admin trainees with conversion funnel, goal/level distributions, top programs, and engagement analytics',
     auth: 'bearer',
     params: [
       ...paginationParams(),
@@ -2071,6 +2072,14 @@ const ROUTES: RouteDoc[] = [
           type: 'string',
           enum: ['ACTIVE', 'SUSPENDED', 'DELETION_PENDING'],
         },
+      },
+      {
+        name: 'days',
+        in: 'query',
+        required: false,
+        description:
+          'Lookback period in days for trainee engagement and growth analytics (1–90, default 30)',
+        schema: { type: 'integer', minimum: 1, maximum: 90, default: 30 },
       },
     ],
   },

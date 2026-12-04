@@ -4,7 +4,8 @@
 
 - **Reverse Proxy:** Caddy (`motionkw.tech` → Admin SPA + `/api/*` → NestJS API، و`storage.motionkw.tech` → RustFS).
 - **Database:** PostgreSQL 17 على شبكة Docker خاصة (`DATABASE_SSL=false`).
-- **Object Storage:** RustFS `1.0.7` (داخلي `http://storage:9000`، عام `https://storage.motionkw.tech`، bucket: `motion-media`، `S3_AUTH_MODE=static`، `S3_FORCE_PATH_STYLE=true`).
+- **Object Storage:** RustFS `1.0.7` (داخلي `http://storage:9000`، عام `https://storage.motionkw.tech`، bucket: `motion-media`، `S3_FORCE_PATH_STYLE=true`).
+- **Hostinger Renewal Tracking (اختياري):** يمكن ضبط `HOSTINGER_API_TOKEN` (يجلب موعد التجديد تلقائياً من Hostinger Billing API) أو `HOSTINGER_RENEWAL_DATE` (`YYYY-MM-DD`) أو `HOSTINGER_BILLING_DAY` (`1..31`) داخل `.env.hostinger` لإظهار الأيام المتبقية على التجديد في صفحة «صحة النظام».
 - **AI Sidecar:** `ai-service` (`http://ai:3001`) معزول تماماً بدون `DATABASE_URL`؛ يعمل عند ضبط `AI_RETENTION_APPROVED=true` و`AI_SERVICE_TOKEN` (32+ حرفاً).
 - **Env File on VPS:** `/opt/motion/.env.hostinger` (بناءً على `deployment/hostinger.env.example`، غير متتبع في Git).
 

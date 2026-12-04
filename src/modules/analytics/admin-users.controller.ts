@@ -21,6 +21,7 @@ const listUsersQuery = z
     status: z.enum(['ACTIVE', 'SUSPENDED', 'DELETION_PENDING']).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(10),
     offset: z.coerce.number().int().min(0).max(100000).default(0),
+    days: z.coerce.number().int().min(1).max(90).default(30),
   })
   .strict();
 

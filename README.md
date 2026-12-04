@@ -58,6 +58,7 @@ test/               اختبارات الوحدة والتكامل
 ## الوثائق
 
 - [دليل النشر على Hostinger](docs/DEPLOYMENT.md)
+- [مخطط قاعدة البيانات ERD (DBML)](docs/DATABASE_ERD.dbml) · [مرجع العلاقات (SQL)](docs/DATABASE_RELATIONSHIPS.sql)
 - [خريطة Customer Endpoints مقابل Figma](docs/FIGMA_CUSTOMER_ENDPOINTS_MAP.md)
 - [حالات مطابقة البرنامج (Matching Statuses)](docs/MATCHING_STATUSES.md)
 - [تشغيل الموبايل محلياً](docs/MOBILE_LOCAL_SETUP_AR.md)

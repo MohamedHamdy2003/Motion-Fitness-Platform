@@ -145,13 +145,13 @@ export function MotionTrendChart({ series }) {
     <section className="panel rst-card">
       <div className="rst-card-head">
         <div>
-          <h2>منحنى استهلاك Gemini اليومي</h2>
+          <h2>منحنى استهلاك الذكاء الاصطناعي اليومي</h2>
           <p className="rst-card-sub">
             {metric === 'tokens'
               ? 'إجمالي التوكنز المستهلكة يومياً عبر جميع وكلاء الذكاء الاصطناعي'
               : metric === 'requests'
-                ? 'عدد الاستدعاءات اليومية المرسلة لخدمة Gemini'
-                : 'التكلفة التقديرية اليومية لـ Gemini بالدولار (USD)'}
+                ? 'عدد الاستدعاءات اليومية المرسلة لوكلاء الذكاء الاصطناعي'
+                : 'التكلفة التقديرية اليومية بالدولار (USD)'}
           </p>
         </div>
         <div
@@ -423,7 +423,7 @@ export function MotionAgentDonut({ operations }) {
     <section className="panel rst-card">
       <div className="rst-card-head">
         <div>
-          <h2>توزيع استخدام وكلاء Gemini</h2>
+          <h2>توزيع استخدام وكلاء الذكاء الاصطناعي</h2>
           <p className="rst-card-sub">حصة كل وكيل ذكاء اصطناعي خلال الفترة</p>
         </div>
         <div
@@ -593,8 +593,8 @@ export function MotionLatencyBarChart({ checks }) {
         <div>
           <h2>استجابة الخادم في آخر {ordered.length || 24} فحصاً</h2>
           <p className="rst-card-sub">
-            زمن الاستجابة بالملي ثانية (ms) لمراقبة ثبات قاعدة البيانات وحاوية
-            Gemini
+            زمن الاستجابة بالملي ثانية (ms) لمراقبة ثبات قاعدة البيانات وخدمة
+            الذكاء الاصطناعي
           </p>
         </div>
         <div className="rst-controls">

@@ -17,7 +17,6 @@ beforeEach(() => {
     DATABASE_CA_CERT_PATH: '',
     JWT_SECRET: 'fixture-signing-key-at-least-32-characters',
     MAIL_MODE: 'disabled',
-    S3_AUTH_MODE: 'static',
     S3_REGION: 'us-east-1',
     S3_BUCKET: 'motion-media',
     S3_ENDPOINT: 'http://storage:9000',
@@ -57,26 +56,11 @@ describe('Hostinger deployment configuration', () => {
     }
   });
 
-  it('rejects incomplete static S3 credentials and still supports optional IAM mode', async () => {
+  it('rejects incomplete S3 storage credentials for RustFS', () => {
     vi.stubEnv('S3_ACCESS_KEY_ID', '');
     vi.stubEnv('S3_SECRET_ACCESS_KEY', '');
     const service = new MediaService({} as DataSource);
     expect(() => service.client()).toThrow('STORAGE_NOT_CONFIGURED');
-
-    vi.stubEnv('S3_AUTH_MODE', 'iam');
-    vi.stubEnv('S3_ENDPOINT', '');
-    vi.stubEnv('S3_PUBLIC_ENDPOINT', '');
-    vi.stubEnv('AWS_ACCESS_KEY_ID', 'fixture-chain-key');
-    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'fixture-chain-secret');
-    const iamClient = service.client();
-    try {
-      expect((await iamClient.config.credentials()).accessKeyId).toBe(
-        'fixture-chain-key',
-      );
-      expect(await iamClient.config.region()).toBe('us-east-1');
-    } finally {
-      iamClient.destroy();
-    }
   });
 
   it('allows DATABASE_SSL=false in production only for internal Docker/local DB hosts', () => {
