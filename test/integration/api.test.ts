@@ -1835,7 +1835,6 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
     trainingDaysPerWeek: 2,
     editorialPriority: 0,
     description: 'Program aggregate integration fixture.',
-    requiredEquipment: [],
     intendedAudience: null,
     months: [{ title: 'Month one', weeks }],
   };
@@ -3466,8 +3465,8 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         new Response(
           JSON.stringify({
             structuredHints: {
-              summary: 'Joint-friendly 3-day metabolic fat loss program.',
-              intendedAudience: 'Beginners and intermediates with dumbbells',
+              summary: 'Joint-friendly 3-day gym metabolic fat loss program.',
+              intendedAudience: 'Beginner and intermediate gym trainees',
               suitabilityNotes: ['Low-impact lower body', '3 days per week'],
               ambiguities: [],
               unsupportedClaims: [],
@@ -3492,7 +3491,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       previewOnly: true,
       instructionVersion: 'program-hints-rewrite-v1',
       structuredHints: {
-        summary: 'Joint-friendly 3-day metabolic fat loss program.',
+        summary: 'Joint-friendly 3-day gym metabolic fat loss program.',
       },
     });
   });
@@ -3840,7 +3839,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .post(prefix + `/admin/programs/${prog.id}/hints/rewrite`)
       .set(adminHeaders)
       .send({
-        originalText: 'Great 3-day beginner fat loss program with dumbbells.',
+        originalText: 'Great 3-day beginner gym fat loss program.',
       })
       .expect(201);
 

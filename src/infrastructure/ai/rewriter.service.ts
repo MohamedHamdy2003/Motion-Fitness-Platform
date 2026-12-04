@@ -82,7 +82,6 @@ export type ProgramHintsSnapshot = {
   primaryGoal: string;
   supportedLevels: string[];
   trainingDaysPerWeek: number;
-  requiredEquipment: string[];
   intendedAudience: string | null;
   originalText: string;
 };

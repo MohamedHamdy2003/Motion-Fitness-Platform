@@ -447,7 +447,6 @@ Table program_versions {
   training_days_per_week integer [not null]
   editorial_priority integer [not null]
   description text [not null]
-  required_equipment text[] [not null]
   intended_audience text
   nutrition_plan_version_id uuid [unique, not null]
   approved_hint_version_id uuid
