@@ -15,6 +15,7 @@ import { UserSuspendedStatus1793448030000 } from './migrations/1793448030000-Use
 import { PerformanceIndexes1793448031000 } from './migrations/1793448031000-PerformanceIndexes';
 import { UserPushTokens1793448032000 } from './migrations/1793448032000-UserPushTokens';
 import { QueryIndexTuning1793448033000 } from './migrations/1793448033000-QueryIndexTuning';
+import { MatchingRulesRewriteUsageOp1793448034000 } from './migrations/1793448034000-MatchingRulesRewriteUsageOp';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -98,6 +99,7 @@ export function databaseOptions(): DataSourceOptions {
       PerformanceIndexes1793448031000,
       UserPushTokens1793448032000,
       QueryIndexTuning1793448033000,
+      MatchingRulesRewriteUsageOp1793448034000,
     ],
     synchronize: false,
     migrationsRun: false,

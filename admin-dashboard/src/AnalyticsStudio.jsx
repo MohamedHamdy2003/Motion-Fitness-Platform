@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import {
   AGENT_LABELS,
-  MotionAgentDonut,
+  MotionAgentsPanel,
   MotionLatencyBarChart,
   MotionTrendChart,
 } from './AnalyticsCharts';
@@ -234,11 +234,6 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
     ((summary?.totalInputTokens || 0) / totalTokensForBar) * 100,
   );
   const outputPct = Math.max(0, 100 - inputPct);
-
-  const maxOpTokens = Math.max(
-    1,
-    ...byOperation.map((row) => Number(row.totalTokens) || 0),
-  );
 
   const renewalBadge = formatRenewalBadge(hostinger?.renewal);
   const renewalDays =
@@ -614,13 +609,8 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
             </article>
           </section>
 
-          <div className="rst-grid-primary">
-            <MotionTrendChart series={dailySeries} />
-            <MotionAgentDonut operations={byOperation} />
-          </div>
-
           <div className="rst-grid-secondary">
-            <MotionLatencyBarChart checks={recentChecks} />
+            <MotionTrendChart series={dailySeries} />
 
             <section className="panel rst-card">
               <div className="rst-card-head">
@@ -746,76 +736,10 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
             </section>
           </div>
 
-          <section className="panel rst-card">
-            <div className="rst-card-head">
-              <div>
-                <h2>أداء وكلاء الذكاء الاصطناعي</h2>
-                <p className="rst-card-sub">
-                  ترتيب الوكلاء حسب استهلاك التوكنز وزمن الاستجابة ومعدل الأخطاء
-                  لتوجيه قرارات التحسين والتكلفة
-                </p>
-              </div>
-            </div>
-
-            {byOperation.length === 0 ? (
-              <div className="rst-chart-empty">
-                <p>لا توجد استدعاءات مسجلة للوكلاء خلال هذه الفترة.</p>
-              </div>
-            ) : (
-              <ol className="rst-rank-list">
-                {byOperation.map((row, idx) => {
-                  const pct = Math.max(
-                    8,
-                    Math.round(
-                      ((Number(row.totalTokens) || 0) / maxOpTokens) * 100,
-                    ),
-                  );
-                  return (
-                    <li key={row.operation} className="rst-rank-row">
-                      <span
-                        className={
-                          'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
-                        }
-                      >
-                        {idx + 1}
-                      </span>
-                      <div className="rst-rank-main">
-                        <span className="rst-rank-title">
-                          {AGENT_LABELS[row.operation] || row.operation}
-                        </span>
-                        <span className="rst-rank-sub numeric">
-                          <span>{formatNumber(row.requests)} استدعاء</span>
-                          <span>
-                            متوسط <bdi>{row.avgLatencyMs}ms</bdi>
-                          </span>
-                          {row.failed > 0 && (
-                            <span className="rst-pill is-red">
-                              {row.failed} فشل
-                            </span>
-                          )}
-                        </span>
-                        <div className="rst-share-bar" aria-hidden="true">
-                          <span
-                            style={{
-                              width: `${pct}%`,
-                              background:
-                                idx === 0
-                                  ? 'var(--chart-accent)'
-                                  : 'var(--chart-line)',
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <div className="rst-rank-end numeric" dir="ltr">
-                        <strong>{formatNumber(row.totalTokens)}</strong>
-                        <small>{formatUsd(row.estimatedCostUsd)}</small>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </section>
+          <div className="rst-grid-primary">
+            <MotionAgentsPanel operations={byOperation} />
+            <MotionLatencyBarChart checks={recentChecks} />
+          </div>
 
           <section className="panel rst-card">
             <div className="rst-card-head">

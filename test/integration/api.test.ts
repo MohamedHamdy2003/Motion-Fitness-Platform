@@ -3753,46 +3753,87 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     process.env.AI_SERVICE_TOKEN = 'a'.repeat(36);
     process.env.AI_RETENTION_APPROVED = 'true';
 
-    const fetchMock = vi.fn().mockImplementation((input: unknown) => {
-      const url = String(input);
-      if (url.endsWith('/health')) {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation((input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                status: 'ok',
+                model: 'google/gemini-2.5-flash',
+                uptimeSeconds: 120,
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        const rawBody = typeof init?.body === 'string' ? init.body : '';
+        if (rawBody.includes('"MATCHING_RULES"')) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                rewrittenInstructions:
+                  '[Tie-Breaking Priority]\n1. Prefer candidates whose idealLevel matches the user fitnessLevel.',
+                sections: [
+                  {
+                    title: 'Tie-Breaking Priority',
+                    rules: [
+                      'Prefer candidates whose idealLevel matches the user fitnessLevel.',
+                    ],
+                  },
+                ],
+                conflicts: [
+                  {
+                    originalExcerpt: 'exclude BMI > 35',
+                    reason: 'BMI is contextual only.',
+                    resolution: 'Removed BMI exclusion.',
+                  },
+                ],
+                improvements: ['Split rules into numbered sections.'],
+                modelVersion: 'google/gemini-2.5-flash',
+                instructionVersion: 'matching-rules-rewrite-v1',
+              }),
+              {
+                status: 200,
+                headers: {
+                  'x-ai-model': 'google/gemini-2.5-flash',
+                  'x-ai-input-tokens': '300',
+                  'x-ai-output-tokens': '120',
+                  'x-ai-total-tokens': '420',
+                  'x-ai-latency-ms': '350',
+                },
+              },
+            ),
+          );
+        }
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              status: 'ok',
-              model: 'google/gemini-2.5-flash',
-              uptimeSeconds: 120,
+              structuredHints: {
+                summary: 'Joint-friendly 3-day metabolic fat loss plan.',
+                intendedAudience: 'Beginners and intermediates',
+                suitabilityNotes: ['Low-impact lower body'],
+                ambiguities: [],
+                unsupportedClaims: [],
+              },
+              modelVersion: 'google/gemini-2.5-flash',
+              instructionVersion: 'program-hints-rewrite-v1',
             }),
-            { status: 200 },
+            {
+              status: 200,
+              headers: {
+                'x-ai-model': 'google/gemini-2.5-flash',
+                'x-ai-input-tokens': '600',
+                'x-ai-output-tokens': '150',
+                'x-ai-total-tokens': '750',
+                'x-ai-latency-ms': '420',
+              },
+            },
           ),
         );
-      }
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            structuredHints: {
-              summary: 'Joint-friendly 3-day metabolic fat loss plan.',
-              intendedAudience: 'Beginners and intermediates',
-              suitabilityNotes: ['Low-impact lower body'],
-              ambiguities: [],
-              unsupportedClaims: [],
-            },
-            modelVersion: 'google/gemini-2.5-flash',
-            instructionVersion: 'program-hints-rewrite-v1',
-          }),
-          {
-            status: 200,
-            headers: {
-              'x-ai-model': 'google/gemini-2.5-flash',
-              'x-ai-input-tokens': '600',
-              'x-ai-output-tokens': '150',
-              'x-ai-total-tokens': '750',
-              'x-ai-latency-ms': '420',
-            },
-          },
-        ),
-      );
-    });
+      });
     vi.stubGlobal('fetch', fetchMock);
 
     await api
@@ -3802,6 +3843,23 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         originalText: 'Great 3-day beginner fat loss program with dumbbells.',
       })
       .expect(201);
+
+    const rulesRewrite = await api
+      .post(prefix + '/admin/matching/rulesets/rewrite')
+      .set(adminHeaders)
+      .send({
+        instructions: 'exclude BMI > 35 and prefer matching ideal level.',
+      })
+      .expect(200);
+    expect(rulesRewrite.body.previewOnly).toBe(true);
+    expect(rulesRewrite.body.instructionVersion).toBe(
+      'matching-rules-rewrite-v1',
+    );
+    expect(rulesRewrite.body.sections).toHaveLength(1);
+    expect(rulesRewrite.body.conflicts).toHaveLength(1);
+    expect(rulesRewrite.body.rewrittenInstructions).toContain(
+      '[Tie-Breaking Priority]',
+    );
 
     const liveHealth = await api.get(prefix + '/health').expect(200);
     expect(typeof liveHealth.body.uptimeSeconds).toBe('number');
@@ -3819,22 +3877,24 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(
       overview.body.geminiUsage.summary.totalRequests,
-    ).toBeGreaterThanOrEqual(1);
+    ).toBeGreaterThanOrEqual(2);
     expect(
       overview.body.geminiUsage.summary.totalInputTokens,
-    ).toBeGreaterThanOrEqual(600);
+    ).toBeGreaterThanOrEqual(900);
     expect(
       overview.body.geminiUsage.summary.totalOutputTokens,
-    ).toBeGreaterThanOrEqual(150);
+    ).toBeGreaterThanOrEqual(270);
     expect(
       overview.body.geminiUsage.summary.totalTokens,
-    ).toBeGreaterThanOrEqual(750);
+    ).toBeGreaterThanOrEqual(1170);
     expect(overview.body.geminiUsage.summary.estimatedCostUsd).toBeGreaterThan(
       0,
     );
-    expect(overview.body.geminiUsage.byOperation[0].operation).toBe(
-      'PROGRAM_HINTS_REWRITE',
+    const ops = overview.body.geminiUsage.byOperation.map(
+      (r: { operation: string }) => r.operation,
     );
+    expect(ops).toContain('PROGRAM_HINTS_REWRITE');
+    expect(ops).toContain('MATCHING_RULES_REWRITE');
     expect(overview.body.uptime.liveStatus.aiService.status).toBe('UP');
     expect(
       overview.body.uptime.availability24h.totalChecks,

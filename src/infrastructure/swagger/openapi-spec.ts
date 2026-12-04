@@ -1857,6 +1857,20 @@ const ROUTES: RouteDoc[] = [
   },
   {
     method: 'post',
+    path: '/admin/matching/rulesets/rewrite',
+    audience: 'admin',
+    tag: '09. Admin — AI Matching Rulesets & Simulation',
+    summary:
+      'Review and rewrite draft matching rules into structured sections with conflict detection (preview only)',
+    auth: 'bearer',
+    successStatus: 200,
+    bodyExample: {
+      instructions:
+        'Prefer programs whose ideal level matches the user fitness level and align with current vs target weight delta.',
+    },
+  },
+  {
+    method: 'post',
     path: '/admin/matching/rulesets/:id/publish',
     audience: 'admin',
     tag: '09. Admin — AI Matching Rulesets & Simulation',

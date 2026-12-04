@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Inject,
   Param,
   Post,
@@ -13,6 +14,10 @@ import { AuthGuard } from '../../common/auth.guard';
 import { ContentGuard } from '../content/content.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
 import { RateLimit } from '../../common/rate-limit';
+import {
+  matchingRulesRewriteInput,
+  RewriterService,
+} from '../../infrastructure/ai/rewriter.service';
 import { listQuery } from '../profiles/profile.dto';
 import { z } from 'zod';
 import {
@@ -43,9 +48,25 @@ export class AdminMatchingController {
   constructor(
     @Inject(ProgramMatchingService) private matching: ProgramMatchingService,
     @Inject(RateLimit) private rate: RateLimit,
+    @Inject(RewriterService) private rewriter: RewriterService,
   ) {}
   @Post('rulesets') create(@Body() body: unknown) {
     return this.matching.createRuleset(parse(rulesetInput, body));
+  }
+  @Post('rulesets/rewrite')
+  @HttpCode(200)
+  async rewriteRules(@Body() body: unknown, @Req() req: ApiRequest) {
+    const parsed = parse(matchingRulesRewriteInput, body);
+    await this.rate.take(
+      'matching-rules-rewrite',
+      req.principal.userId,
+      20,
+      900,
+    );
+    return this.rewriter.previewMatchingRules(
+      req.principal.userId,
+      parsed.instructions,
+    );
   }
   @Get('rulesets') list(@Query() input: unknown) {
     const q = parse(listQuery, input);

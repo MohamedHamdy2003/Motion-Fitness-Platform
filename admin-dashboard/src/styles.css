@@ -1668,6 +1668,120 @@ tbody tr:hover {
   gap: 10px;
 }
 
+.rules-rewrite-preview {
+  display: grid;
+  gap: 14px;
+}
+
+.rules-rewrite-preview h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 15.5px;
+}
+
+.rewrite-subhead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand-text);
+  margin-bottom: 8px;
+}
+
+.rewrite-subhead.is-warning {
+  color: var(--brand-warning);
+}
+
+.rewrite-conflicts {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--brand-warning-bg);
+  border: 1px solid var(--brand-warning-border);
+}
+
+.rewrite-conflict-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.rewrite-conflict-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--brand-surface);
+  border: 1px solid var(--brand-warning-border);
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.rewrite-conflict-excerpt {
+  font-weight: 700;
+  color: var(--brand-warning);
+}
+
+.rewrite-conflict-detail {
+  color: var(--brand-text);
+  line-height: 1.5;
+}
+
+.rewrite-section-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.rewrite-section-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--brand-border);
+  text-align: left;
+}
+
+.rewrite-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand-primary-ink);
+  margin-bottom: 6px;
+}
+
+.rewrite-rule-list {
+  margin: 0;
+  padding-inline-start: 20px;
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--brand-text);
+}
+
+.rewrite-improvements ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.rewrite-improvements li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--brand-muted);
+}
+
+.rewrite-improvements li svg {
+  color: var(--brand-success);
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
 .inline-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

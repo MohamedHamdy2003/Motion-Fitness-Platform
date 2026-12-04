@@ -39,6 +39,43 @@ export const programHintsRewriteOutput = z
   })
   .strict();
 
+export const matchingRulesRewriteInput = z
+  .object({
+    instructions: z.string().trim().min(5).max(4000),
+  })
+  .strict();
+
+export const matchingRulesRewriteOutput = z
+  .object({
+    rewrittenInstructions: z.string().trim().min(20).max(4000),
+    sections: z
+      .array(
+        z
+          .object({
+            title: z.string().trim().min(1).max(120),
+            rules: z.array(z.string().trim().min(5).max(450)).min(1).max(10),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(8),
+    conflicts: z
+      .array(
+        z
+          .object({
+            originalExcerpt: z.string().trim().min(1).max(300),
+            reason: z.string().trim().min(1).max(500),
+            resolution: z.string().trim().min(1).max(500),
+          })
+          .strict(),
+      )
+      .max(15),
+    improvements: z.array(z.string().trim().min(1).max(400)).max(10),
+    modelVersion: z.string().min(1).max(200),
+    instructionVersion: z.literal('matching-rules-rewrite-v1'),
+  })
+  .strict();
+
 export type ProgramHintsSnapshot = {
   title: string;
   description: string;
@@ -242,6 +279,91 @@ export class RewriterService {
     return {
       originalText: snapshot.originalText,
       structuredHints: output!.structuredHints,
+      modelVersion: output!.modelVersion,
+      instructionVersion: output!.instructionVersion,
+      previewOnly: true,
+    };
+  }
+
+  async previewMatchingRules(userId: string, instructions: string) {
+    const { url, token } = this.endpointUrl();
+    const started = Date.now();
+    let failure: string | null = null;
+    let output: z.infer<typeof matchingRulesRewriteOutput> | null = null;
+    let tokenUsage = {
+      model: process.env.AI_MODEL || 'google/gemini-2.5-flash',
+      inputTokens: 0,
+      outputTokens: 0,
+      totalTokens: 0,
+    };
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          mode: 'MATCHING_RULES',
+          instructions,
+        }),
+        signal: AbortSignal.timeout(40000),
+      });
+      tokenUsage = extractUsageFromHeaders(response.headers, tokenUsage.model);
+      if (!response.ok) {
+        const errorBody = (await response.json().catch(() => null)) as {
+          code?: string;
+        } | null;
+        const diagnostic =
+          typeof errorBody?.code === 'string' && errorBody.code.length <= 64
+            ? errorBody.code
+            : 'AI_REWRITE_UNAVAILABLE';
+        throw new ApiError(diagnostic, 503);
+      }
+      const text = await response.text();
+      if (text.length > 32000)
+        throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+      const parsed = matchingRulesRewriteOutput.safeParse(JSON.parse(text));
+      if (!parsed.success) throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+      output = parsed.data;
+    } catch (error) {
+      failure =
+        error instanceof ApiError ? error.code : 'AI_REWRITE_UNAVAILABLE';
+    }
+    const latencyMs = Date.now() - started;
+    await query(
+      this.db,
+      `INSERT INTO ai_rewrite_runs(id,user_id,status,model_version,instruction_version,duration_ms,failure_code) VALUES($1,$2,$3,$4,'matching-rules-rewrite-v1',$5,$6)`,
+      [
+        randomUUID(),
+        userId,
+        failure ? 'FAILED' : 'SUCCEEDED',
+        output?.modelVersion || null,
+        latencyMs,
+        failure,
+      ],
+    );
+    await this.usage?.record({
+      operation: 'MATCHING_RULES_REWRITE',
+      model: output?.modelVersion || tokenUsage.model,
+      status: failure ? 'FAILED' : 'SUCCEEDED',
+      inputTokens: tokenUsage.inputTokens,
+      outputTokens: tokenUsage.outputTokens,
+      totalTokens: tokenUsage.totalTokens,
+      latencyMs,
+      failureCode: failure,
+    });
+    if (failure)
+      throw new ApiError(
+        failure,
+        failure === 'AI_REWRITE_INVALID_OUTPUT' ? 502 : 503,
+      );
+    return {
+      originalInstructions: instructions,
+      rewrittenInstructions: output!.rewrittenInstructions,
+      sections: output!.sections,
+      conflicts: output!.conflicts,
+      improvements: output!.improvements,
       modelVersion: output!.modelVersion,
       instructionVersion: output!.instructionVersion,
       previewOnly: true,

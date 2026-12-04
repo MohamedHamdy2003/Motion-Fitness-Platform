@@ -8,7 +8,8 @@ export type AiOperation =
   | 'PROGRAM_MATCHING'
   | 'EXERCISE_FITTING'
   | 'INJURY_REWRITE'
-  | 'PROGRAM_HINTS_REWRITE';
+  | 'PROGRAM_HINTS_REWRITE'
+  | 'MATCHING_RULES_REWRITE';
 
 export interface AiUsageRecord {
   operation: AiOperation;

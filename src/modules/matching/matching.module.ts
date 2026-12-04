@@ -14,6 +14,7 @@ import {
 } from './matching.controller';
 import { ContentGuard } from '../content/content.guard';
 import { ProgramEnrollmentsModule } from '../enrollments/program-enrollments.module';
+import { RewriterService } from '../../infrastructure/ai/rewriter.service';
 import { environment } from '../../config/environment';
 @Injectable()
 class MatchingWorker implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -46,6 +47,7 @@ class MatchingWorker implements OnApplicationBootstrap, OnApplicationShutdown {
   providers: [
     ProgramMatchingService,
     { provide: PROGRAM_MATCHER, useClass: AiAssistedMatcher },
+    RewriterService,
     MatchingWorker,
     ContentGuard,
   ],

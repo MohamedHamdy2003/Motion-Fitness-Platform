@@ -5,6 +5,7 @@ export const AGENT_LABELS = {
   EXERCISE_FITTING: 'ملاءمة التمارين',
   INJURY_REWRITE: 'تحسين وصف الإصابات',
   PROGRAM_HINTS_REWRITE: 'صياغة تلميحات البرامج',
+  MATCHING_RULES_REWRITE: 'صياغة قواعد المطابقة',
 };
 
 const AGENT_COLORS = {
@@ -12,6 +13,7 @@ const AGENT_COLORS = {
   EXERCISE_FITTING: 'var(--chart-accent)',
   INJURY_REWRITE: 'var(--chart-blue)',
   PROGRAM_HINTS_REWRITE: 'var(--chart-amber)',
+  MATCHING_RULES_REWRITE: 'var(--chart-teal)',
 };
 
 const FALLBACK_COLORS = [
@@ -368,28 +370,42 @@ export function MotionTrendChart({ series }) {
   );
 }
 
-export function MotionAgentDonut({ operations }) {
-  const [mode, setMode] = useState('requests');
+export function MotionAgentsPanel({ operations }) {
+  const [mode, setMode] = useState('tokens');
   const [hoveredKey, setHoveredKey] = useState(null);
 
   const items = useMemo(() => {
-    return (operations || []).map((row, idx) => ({
-      key: row.operation,
-      label: AGENT_LABELS[row.operation] || row.operation,
-      value:
-        mode === 'requests'
-          ? Number(row.requests) || 0
-          : Number(row.totalTokens) || 0,
-      requests: Number(row.requests) || 0,
-      tokens: Number(row.totalTokens) || 0,
-      color:
-        AGENT_COLORS[row.operation] ||
-        FALLBACK_COLORS[idx % FALLBACK_COLORS.length],
-    }));
+    const mapped = (operations || []).map((row, idx) => {
+      const requests = Number(row.requests) || 0;
+      const tokens = Number(row.totalTokens) || 0;
+      const cost = Number(row.estimatedCostUsd) || 0;
+      const failed = Number(row.failed) || 0;
+      const avgLatencyMs = Number(row.avgLatencyMs) || 0;
+      const value =
+        mode === 'requests' ? requests : mode === 'cost' ? cost : tokens;
+      return {
+        key: row.operation,
+        label: AGENT_LABELS[row.operation] || row.operation,
+        value,
+        requests,
+        tokens,
+        cost,
+        failed,
+        avgLatencyMs,
+        color:
+          AGENT_COLORS[row.operation] ||
+          FALLBACK_COLORS[idx % FALLBACK_COLORS.length],
+      };
+    });
+    return mapped.sort((a, b) => b.value - a.value || b.requests - a.requests);
   }, [operations, mode]);
 
   const total = useMemo(
     () => items.reduce((sum, item) => sum + item.value, 0),
+    [items],
+  );
+  const maxItemValue = useMemo(
+    () => Math.max(0, ...items.map((item) => item.value)),
     [items],
   );
 
@@ -419,18 +435,31 @@ export function MotionAgentDonut({ operations }) {
     ? segments.find((s) => s.key === hoveredKey) || null
     : null;
 
+  const formatMetric = (val) =>
+    mode === 'cost' ? formatUsd(val) : compactNumber(val);
+
   return (
     <section className="panel rst-card">
       <div className="rst-card-head">
         <div>
-          <h2>توزيع استخدام وكلاء الذكاء الاصطناعي</h2>
-          <p className="rst-card-sub">حصة كل وكيل ذكاء اصطناعي خلال الفترة</p>
+          <h2>استخدام وأداء وكلاء الذكاء الاصطناعي</h2>
+          <p className="rst-card-sub">
+            توزيع الاستهلاك ومؤشرات الأداء وزمن الاستجابة والتكلفة بين الوكلاء
+          </p>
         </div>
         <div
           className="rst-seg rst-seg-sm"
           role="group"
-          aria-label="نوع التوزيع"
+          aria-label="معيار مقارنة الوكلاء"
         >
+          <button
+            type="button"
+            className={mode === 'tokens' ? 'active' : ''}
+            aria-pressed={mode === 'tokens'}
+            onClick={() => setMode('tokens')}
+          >
+            التوكنز
+          </button>
           <button
             type="button"
             className={mode === 'requests' ? 'active' : ''}
@@ -441,27 +470,27 @@ export function MotionAgentDonut({ operations }) {
           </button>
           <button
             type="button"
-            className={mode === 'tokens' ? 'active' : ''}
-            aria-pressed={mode === 'tokens'}
-            onClick={() => setMode('tokens')}
+            className={mode === 'cost' ? 'active' : ''}
+            aria-pressed={mode === 'cost'}
+            onClick={() => setMode('cost')}
           >
-            التوكنز
+            التكلفة
           </button>
         </div>
       </div>
 
-      {!total ? (
+      {items.length === 0 || !total ? (
         <div className="rst-chart-empty">
-          <p>لا توجد بيانات توزيع للوكلاء خلال هذه الفترة بعد.</p>
+          <p>لا توجد استدعاءات مسجلة للوكلاء خلال هذه الفترة بعد.</p>
         </div>
       ) : (
-        <div className="rst-donut-layout">
+        <div className="rst-agent-unified">
           <div className="rst-donut-wrap">
             <svg
               viewBox="0 0 160 160"
               className="rst-donut-svg"
               role="img"
-              aria-label="توزيع استدعاءات وكلاء Gemini"
+              aria-label="توزيع استخدام وأداء وكلاء الذكاء الاصطناعي"
             >
               <circle
                 cx="80"
@@ -488,7 +517,7 @@ export function MotionAgentDonut({ operations }) {
                       className="rst-donut-seg"
                       tabIndex={0}
                       role="button"
-                      aria-label={`${seg.label}: ${formatNumber(seg.value)} (${seg.pct}%)`}
+                      aria-label={`${seg.label}: ${formatMetric(seg.value)} (${seg.pct}%)`}
                       onMouseEnter={() => setHoveredKey(seg.key)}
                       onMouseLeave={() => setHoveredKey(null)}
                       onFocus={() => setHoveredKey(seg.key)}
@@ -500,51 +529,92 @@ export function MotionAgentDonut({ operations }) {
             </svg>
             <div className="rst-donut-center">
               <strong className="numeric" dir="ltr">
-                {compactNumber(activeSeg ? activeSeg.value : total)}
+                {formatMetric(activeSeg ? activeSeg.value : total)}
               </strong>
               <span>
                 {activeSeg
                   ? `${activeSeg.label} (${activeSeg.pct}%)`
                   : mode === 'requests'
                     ? 'إجمالي الطلبات'
-                    : 'إجمالي التوكنز'}
+                    : mode === 'cost'
+                      ? 'إجمالي التكلفة'
+                      : 'إجمالي التوكنز'}
               </span>
             </div>
           </div>
 
-          <ul className="rst-legend">
-            {items.map((item) => {
-              const pct = total
+          <ol className="rst-rank-list">
+            {items.map((item, idx) => {
+              const sharePct = total
                 ? Math.round((item.value / total) * 1000) / 10
                 : 0;
-              const dimmed = hoveredKey !== null && hoveredKey !== item.key;
+              const barPct =
+                maxItemValue > 0
+                  ? Math.max(8, Math.round((item.value / maxItemValue) * 100))
+                  : 0;
+              const isActive = hoveredKey === item.key;
+              const dimmed = hoveredKey !== null && !isActive;
               return (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    className={'rst-legend-row' + (dimmed ? ' is-dimmed' : '')}
-                    onMouseEnter={() => setHoveredKey(item.key)}
-                    onMouseLeave={() => setHoveredKey(null)}
-                    onFocus={() => setHoveredKey(item.key)}
-                    onBlur={() => setHoveredKey(null)}
+                <li
+                  key={item.key}
+                  className={
+                    'rst-rank-row rst-agent-row' +
+                    (isActive ? ' is-active' : '') +
+                    (dimmed ? ' is-dimmed' : '')
+                  }
+                  tabIndex={0}
+                  onMouseEnter={() => setHoveredKey(item.key)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                  onFocus={() => setHoveredKey(item.key)}
+                  onBlur={() => setHoveredKey(null)}
+                >
+                  <span
+                    className={
+                      'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
+                    }
                   >
-                    <span className="rst-legend-label">
+                    {idx + 1}
+                  </span>
+                  <div className="rst-rank-main">
+                    <span className="rst-agent-title-row">
                       <span
                         className="rst-dot"
                         style={{ background: item.color }}
                         aria-hidden="true"
                       />
-                      {item.label}
+                      <span className="rst-rank-title">{item.label}</span>
+                      <span className="rst-pill numeric" dir="ltr">
+                        {sharePct}%
+                      </span>
                     </span>
-                    <span className="rst-legend-vals numeric" dir="ltr">
-                      <strong>{compactNumber(item.value)}</strong>
-                      <small>{pct}%</small>
+                    <span className="rst-rank-sub numeric">
+                      <span>{formatNumber(item.requests)} استدعاء</span>
+                      <span>
+                        متوسط <bdi>{item.avgLatencyMs}ms</bdi>
+                      </span>
+                      {item.failed > 0 && (
+                        <span className="rst-pill is-red">
+                          {item.failed} فشل
+                        </span>
+                      )}
                     </span>
-                  </button>
+                    <div className="rst-share-bar" aria-hidden="true">
+                      <span
+                        style={{
+                          width: `${barPct}%`,
+                          background: item.color,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="rst-rank-end numeric" dir="ltr">
+                    <strong>{formatNumber(item.tokens)}</strong>
+                    <small>{formatUsd(item.cost)}</small>
+                  </div>
                 </li>
               );
             })}
-          </ul>
+          </ol>
         </div>
       )}
     </section>
