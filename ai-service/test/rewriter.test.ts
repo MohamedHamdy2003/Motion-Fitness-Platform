@@ -76,6 +76,82 @@ describe('private injury and program-hints rewriter', () => {
     });
   });
 
+  it('structures matching rules into clean sections and reports conflicts in MATCHING_RULES mode', async () => {
+    generate.mockResolvedValueOnce({
+      object: {
+        sections: [
+          {
+            title: 'Tie-Breaking Priority',
+            rules: [
+              'Prefer candidates whose idealLevel matches the user fitnessLevel.',
+              'Align candidate description and approvedHints with the gap between weightKg and targetWeightKg.',
+            ],
+          },
+          {
+            title: 'BMI Context',
+            rules: [
+              'Use elevated metrics.bmi only as soft context to prefer joint-friendly candidates without excluding any user.',
+            ],
+          },
+        ],
+        conflicts: [
+          {
+            originalExcerpt: 'استبعد أي شخص BMI فوق 35',
+            reason:
+              'مؤشر كتلة الجسم BMI معلومة سياقية فقط ولا يجوز استخدامه للاستبعاد.',
+            resolution:
+              'تمت إعادة صياغته كتفضيل مرن للبرامج اللطيفة على المفاصل دون استبعاد.',
+          },
+        ],
+        improvements: [
+          'تقسيم التعليمات إلى أقسام واضحة وقاعدة واحدة محددة في كل سطر.',
+        ],
+      },
+    });
+    const result = await rewrite('google/gemini-2.5-flash', {
+      mode: 'MATCHING_RULES',
+      instructions:
+        'استبعد أي شخص BMI فوق 35 وفضّل البرامج القريبة من مستوى المتدرب وهدفه.',
+    });
+    expect(result).toEqual({
+      rewrittenInstructions:
+        '[Tie-Breaking Priority]\n' +
+        '1. Prefer candidates whose idealLevel matches the user fitnessLevel.\n' +
+        '2. Align candidate description and approvedHints with the gap between weightKg and targetWeightKg.\n\n' +
+        '[BMI Context]\n' +
+        '1. Use elevated metrics.bmi only as soft context to prefer joint-friendly candidates without excluding any user.',
+      sections: [
+        {
+          title: 'Tie-Breaking Priority',
+          rules: [
+            'Prefer candidates whose idealLevel matches the user fitnessLevel.',
+            'Align candidate description and approvedHints with the gap between weightKg and targetWeightKg.',
+          ],
+        },
+        {
+          title: 'BMI Context',
+          rules: [
+            'Use elevated metrics.bmi only as soft context to prefer joint-friendly candidates without excluding any user.',
+          ],
+        },
+      ],
+      conflicts: [
+        {
+          originalExcerpt: 'استبعد أي شخص BMI فوق 35',
+          reason:
+            'مؤشر كتلة الجسم BMI معلومة سياقية فقط ولا يجوز استخدامه للاستبعاد.',
+          resolution:
+            'تمت إعادة صياغته كتفضيل مرن للبرامج اللطيفة على المفاصل دون استبعاد.',
+        },
+      ],
+      improvements: [
+        'تقسيم التعليمات إلى أقسام واضحة وقاعدة واحدة محددة في كل سطر.',
+      ],
+      modelVersion: 'google/gemini-2.5-flash',
+      instructionVersion: 'matching-rules-rewrite-v1',
+    });
+  });
+
   it('rejects unchanged text and malformed outputs', async () => {
     const input = {
       mode: 'INJURY_DESCRIPTION' as const,

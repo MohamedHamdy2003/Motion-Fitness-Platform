@@ -615,18 +615,18 @@ button.rst-kpi:hover {
   font-size: 13.5px;
 }
 
-/* Donut */
-.rst-donut-layout {
+/* Unified AI Agents Usage & Performance */
+.rst-agent-unified {
   display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
+  grid-template-columns: 168px minmax(0, 1fr);
   align-items: center;
-  gap: 16px;
+  gap: 20px;
 }
 
 .rst-donut-wrap {
   position: relative;
-  width: 156px;
-  height: 156px;
+  width: 168px;
+  height: 168px;
   margin-inline: auto;
 }
 
@@ -649,12 +649,12 @@ button.rst-kpi:hover {
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 16px;
+  padding: 18px;
   pointer-events: none;
 }
 
 .rst-donut-center strong {
-  font-size: 20px;
+  font-size: 19px;
   line-height: 1.2;
   color: var(--brand-text);
 }
@@ -665,43 +665,37 @@ button.rst-kpi:hover {
   line-height: 1.35;
 }
 
-.rst-legend {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  gap: 4px;
-}
-
-.rst-legend-row {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  color: var(--brand-text);
+.rst-agent-row {
+  cursor: pointer;
+  outline: none;
   transition:
-    background-color 140ms var(--ease-out),
-    opacity 140ms var(--ease-out);
+    background-color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
 }
 
-.rst-legend-row:hover {
-  background: var(--surface-hover);
+.rst-agent-row:hover,
+.rst-agent-row:focus-visible,
+.rst-agent-row.is-active {
+  background: var(--brand-surface);
+  border-color: var(--brand-border-accent);
+  transform: translateY(-1px);
 }
 
-.rst-legend-row.is-dimmed {
-  opacity: 0.45;
+.rst-agent-row:focus-visible {
+  box-shadow: var(--focus-ring);
 }
 
-.rst-legend-label {
+.rst-agent-row.is-dimmed {
+  opacity: 0.48;
+}
+
+.rst-agent-title-row {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
 }
 
 .rst-dot {
@@ -709,19 +703,6 @@ button.rst-kpi:hover {
   height: 9px;
   border-radius: 999px;
   flex-shrink: 0;
-}
-
-.rst-legend-vals {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-
-.rst-legend-vals small {
-  min-width: 36px;
-  text-align: left;
-  font-size: 11px;
-  color: var(--brand-muted);
 }
 
 .rst-peak-pill {
@@ -1027,14 +1008,17 @@ button.rst-kpi:hover {
   }
 }
 
+@media (max-width: 720px) {
+  .rst-agent-unified {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 640px) {
   .rst-kpi-grid,
   .rst-kpi-grid-4,
   .rst-sk-grid,
   .rst-sk-grid-4 {
-    grid-template-columns: 1fr;
-  }
-  .rst-donut-layout {
     grid-template-columns: 1fr;
   }
   .rst-card {
@@ -1048,6 +1032,7 @@ button.rst-kpi:hover {
   .rst-alert-pill,
   .rst-status-chevron,
   .rst-health-popover,
+  .rst-agent-row,
   .rst-donut-seg,
   .rst-sk-card,
   .rst-sk-chart {
