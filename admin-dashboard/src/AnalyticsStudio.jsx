@@ -183,7 +183,7 @@ function AnalyticsSkeleton() {
   );
 }
 
-export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
+export function AnalyticsStudio({ api, realtimeTick = 0 }) {
   const [days, setDays] = useState(30);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -191,8 +191,31 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
   const [callsPage, setCallsPage] = useState(0);
   const [callsSearch, setCallsSearch] = useState('');
   const [reload, setReload] = useState(0);
+  const [statusOpen, setStatusOpen] = useState(false);
 
   const lastLoadedDaysRef = useRef(null);
+  const statusWrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!statusOpen) return;
+    function onPointerDown(event) {
+      if (
+        statusWrapRef.current &&
+        !statusWrapRef.current.contains(event.target)
+      ) {
+        setStatusOpen(false);
+      }
+    }
+    function onKeyDown(event) {
+      if (event.key === 'Escape') setStatusOpen(false);
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [statusOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -388,10 +411,17 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
             aria-label="حالة الخدمات والفترة الزمنية"
           >
             <div className="rst-status-start">
-              <div className="rst-status-hover-wrap" tabIndex={0}>
-                <div
+              <div
+                ref={statusWrapRef}
+                className="rst-status-hover-wrap"
+                data-open={statusOpen || undefined}
+              >
+                <button
+                  type="button"
                   className={`rst-alert-pill rst-status-trigger ${primaryTone}`}
-                  role="status"
+                  aria-expanded={statusOpen}
+                  aria-haspopup="true"
+                  onClick={() => setStatusOpen((prev) => !prev)}
                 >
                   {liveAlerts.length > 0 ? (
                     <AlertTriangle size={15} aria-hidden="true" />
@@ -410,7 +440,7 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                     className="rst-status-chevron"
                     aria-hidden="true"
                   />
-                </div>
+                </button>
 
                 <div
                   className="rst-health-popover"
@@ -722,16 +752,6 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                     </div>
                   );
                 })}
-              </div>
-
-              <div className="rst-quick">
-                <button
-                  type="button"
-                  className="button primary"
-                  onClick={() => onNavigate?.({ section: 'matching' })}
-                >
-                  إدارة قواعد المطابقة الذكية
-                </button>
               </div>
             </section>
           </div>

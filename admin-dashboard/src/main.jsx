@@ -141,11 +141,11 @@ const sections = [
   },
   {
     key: 'matching',
-    label: 'المطابقة الذكية',
+    label: 'قواعد المطابقة والمحاكي',
     singular: 'قاعدة مطابقة',
     Icon: Sparkles,
     intro:
-      'ضبط قواعد Gemini للمطابقة الآلية واختبار اختيار البرامج عبر المحاكي.',
+      'ضبط قواعد المطابقة ومراجعتها بالذكاء الاصطناعي واختبار اختيار البرامج عبر المحاكي التفاعلي.',
   },
   {
     key: 'support',
@@ -724,7 +724,6 @@ function App() {
               {section.key === 'analytics' ? (
                 <AnalyticsStudio
                   api={session.api}
-                  onNavigate={navigate}
                   realtimeTick={revisions.analytics || 0}
                 />
               ) : section.key === 'users' ? (
@@ -736,6 +735,7 @@ function App() {
               ) : section.key === 'matching' ? (
                 <MatchingStudio
                   api={session.api}
+                  onDirty={setDirty}
                   realtimeTick={revisions.matching || 0}
                 />
               ) : section.key === 'support' ? (

@@ -187,7 +187,7 @@ export async function rewrite(
       },
     );
     if (onUsage) {
-      onUsage(extractTokenUsage((response as { usage?: unknown }).usage));
+      onUsage(extractTokenUsage(response));
     }
     const parsed = matchingRulesAgentOutputSchema.parse(response.object);
     const rewrittenInstructions = formatMatchingRulesSections(parsed.sections);
@@ -217,7 +217,7 @@ export async function rewrite(
       },
     );
     if (onUsage) {
-      onUsage(extractTokenUsage((response as { usage?: unknown }).usage));
+      onUsage(extractTokenUsage(response));
     }
     const structuredHints = programHintsOutputSchema.parse(response.object);
     return {
@@ -236,7 +236,7 @@ export async function rewrite(
     },
   );
   if (onUsage) {
-    onUsage(extractTokenUsage((response as { usage?: unknown }).usage));
+    onUsage(extractTokenUsage(response));
   }
   const result = outputSchema.parse(response.object);
   if (result.description === input.description)

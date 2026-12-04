@@ -106,7 +106,7 @@ ${input.instructions}`,
       tracingOptions: { hideInput: true, hideOutput: true },
     });
   if (onUsage) {
-    onUsage(extractTokenUsage((response as { usage?: unknown }).usage));
+    onUsage(extractTokenUsage(response));
   }
   const result = matchingOutput.parse(response.object);
   if (

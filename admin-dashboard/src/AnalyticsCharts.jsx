@@ -479,7 +479,7 @@ export function MotionAgentsPanel({ operations }) {
         </div>
       </div>
 
-      {items.length === 0 || !total ? (
+      {items.length === 0 ? (
         <div className="rst-chart-empty">
           <p>لا توجد استدعاءات مسجلة للوكلاء خلال هذه الفترة بعد.</p>
         </div>
@@ -583,11 +583,11 @@ export function MotionAgentsPanel({ operations }) {
                         aria-hidden="true"
                       />
                       <span className="rst-rank-title">{item.label}</span>
-                      <span className="rst-pill numeric" dir="ltr">
-                        {sharePct}%
-                      </span>
                     </span>
                     <span className="rst-rank-sub numeric">
+                      <span className="rst-pill" dir="ltr">
+                        {sharePct}%
+                      </span>
                       <span>{formatNumber(item.requests)} استدعاء</span>
                       <span>
                         متوسط <bdi>{item.avgLatencyMs}ms</bdi>

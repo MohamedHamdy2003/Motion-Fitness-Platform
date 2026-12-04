@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Play,
+  RotateCcw,
   Sparkles,
   Wand2,
   X,
@@ -22,7 +23,7 @@ import {
 const DEFAULT_INSTRUCTIONS =
   'Compare all eligible candidate programs against the user profile and BMI context. When multiple candidates share the same primaryGoal, trainingDaysPerWeek, and supportedLevels, prefer candidates whose idealLevel, description, intendedAudience, and approvedHints best align with the user fitnessLevel, current weight vs target weight delta, and training focus.';
 
-const DEFAULT_MODEL = 'google/gemini-2.5-flash';
+const DEFAULT_MODEL = 'google/gemini-3.5-flash-lite';
 
 function generateInstructionVersion() {
   const now = new Date();
@@ -39,7 +40,7 @@ function simulationStatusMeta(status) {
   return { tone: 'INFO', label: 'قيد المعالجة…' };
 }
 
-export function MatchingStudio({ api, realtimeTick = 0 }) {
+export function MatchingStudio({ api, onDirty, realtimeTick = 0 }) {
   const [activeRuleset, setActiveRuleset] = useState(null);
   const [instructions, setInstructions] = useState(DEFAULT_INSTRUCTIONS);
   const [options, setOptions] = useState({
@@ -66,6 +67,8 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
   const [rewritePreview, setRewritePreview] = useState(null);
   const simAbortRef = useRef(null);
   const rewriteAbortRef = useRef(null);
+  const loadedRulesetIdRef = useRef(null);
+  const isDirtyRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -75,6 +78,15 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
   }, []);
   const [simResult, setSimResult] = useState(null);
   const [reload, setReload] = useState(0);
+
+  const isDirty =
+    instructions.trim() !== (activeRuleset?.instructions || '').trim();
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+    onDirty?.(isDirty);
+    return () => onDirty?.(false);
+  }, [isDirty, onDirty]);
 
   useEffect(() => {
     let alive = true;
@@ -88,12 +100,17 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
         if (!alive) return;
         const current =
           loadedRulesets.find((r) => r.active) || loadedRulesets[0] || null;
-        setActiveRuleset((prev) => {
-          if (current?.instructions && prev?.id !== current.id) {
-            setInstructions(current.instructions);
-          }
-          return current;
-        });
+        setActiveRuleset(current);
+        if (
+          current?.instructions &&
+          loadedRulesetIdRef.current !== current.id &&
+          (!isDirtyRef.current || loadedRulesetIdRef.current === null)
+        ) {
+          loadedRulesetIdRef.current = current.id;
+          setInstructions(current.instructions);
+        } else if (current?.id && loadedRulesetIdRef.current === null) {
+          loadedRulesetIdRef.current = current.id;
+        }
         setOptions({
           goals: goals.items || [],
           levels: levels.items || [],
@@ -115,7 +132,7 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
     event.preventDefault();
     const trimmed = instructions.trim();
     if (trimmed.length < 20) {
-      setError(new Error('يرجى كتابة تعليمات مطابقة لا تقل عن 20 حرفاً.'));
+      setError(new Error('يرجى كتابة قواعد مطابقة لا تقل عن 20 حرفاً.'));
       return;
     }
     setError(null);
@@ -137,6 +154,7 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
           evaluationReference: 'admin-portal-active-instructions',
         },
       });
+      loadedRulesetIdRef.current = created.id;
       setNotice('تم حفظ وتفعيل قواعد المطابقة بنجاح.');
       setRewritePreview(null);
       setReload((v) => v + 1);
@@ -191,7 +209,7 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
     event.preventDefault();
     if (!activeRuleset?.id) {
       setError(
-        new Error('يرجى حفظ وتفعيل تعليمات المطابقة أولاً قبل تشغيل المحاكاة.'),
+        new Error('يرجى حفظ وتفعيل قواعد المطابقة أولاً قبل تشغيل المحاكاة.'),
       );
       return;
     }
@@ -244,21 +262,18 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
   if (loading) {
     return (
       <div className="loading-list" role="status">
-        <span className="spinner" /> جارٍ تحميل إعدادات المطابقة الذكية…
+        <span className="spinner" /> جارٍ تحميل قواعد المطابقة والمحاكي…
       </div>
     );
   }
-
-  const isDirty =
-    instructions.trim() !== (activeRuleset?.instructions || '').trim();
 
   return (
     <>
       <header className="page-heading">
         <div>
-          <h1>المطابقة الذكية للبرامج (AI Matching)</h1>
+          <h1>قواعد المطابقة والمحاكي</h1>
           <p>
-            تعديل تعليمات اختيار البرامج النشطة وتجربة المطابقة على ملفات
+            تعديل ومراجعة قواعد اختيار البرامج النشطة وتجربة المطابقة على ملفات
             افتراضية دون التأثير على أي متدرب حقيقي.
           </p>
         </div>
@@ -266,7 +281,7 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
       <ErrorNotice error={error} />
       <Notice text={notice} />
 
-      <div className="matching-grid">
+      <div className="matching-stack">
         <section className="editor-panel">
           <div className="editor-body">
             <div className="section-heading">
@@ -329,6 +344,21 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
                     <span>مراجعة وصياغة بالذكاء الاصطناعي</span>
                   </ButtonContent>
                 </button>
+                {isDirty && activeRuleset?.instructions && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={saving || rewriting}
+                    onClick={() => {
+                      setInstructions(activeRuleset.instructions);
+                      setRewritePreview(null);
+                      setNotice('تم التراجع واستعادة قواعد المطابقة المفعّلة.');
+                    }}
+                  >
+                    <RotateCcw size={15} aria-hidden="true" />
+                    <span>التراجع للقواعد المفعّلة</span>
+                  </button>
+                )}
               </div>
             </form>
 
@@ -453,13 +483,23 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
                   محاكي المطابقة التفاعلي
                 </h2>
                 <p>
-                  اختبر ترشيح البرامج واختيار Gemini الفعلي باستخدام التعليمات
-                  النشطة الحالية.
+                  اختبر ترشيح البرامج واختيار الذكاء الاصطناعي الفعلي باستخدام
+                  قواعد المطابقة المفعّلة حالياً.
                 </p>
               </div>
             </div>
+            {isDirty && (
+              <div className="sim-dirty-notice" role="status">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span>
+                  لديك تعديلات غير محفوظة في «قواعد المطابقة» — المحاكي يختبر
+                  القواعد المفعّلة حالياً فقط. اضغط «حفظ وتفعيل القواعد» أعلاه
+                  أولاً لاختبار التعديلات الجديدة.
+                </span>
+              </div>
+            )}
             <form onSubmit={handleSimulate}>
-              <div className="field-grid">
+              <div className="field-grid sim-field-grid">
                 <Field label="الهدف الأساسي">
                   <CustomSelect
                     value={simProfile.primaryGoal}
@@ -620,7 +660,7 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
                                 <strong>{c.title}</strong>
                                 {isSelected && (
                                   <span className="status published">
-                                    اختيار Gemini
+                                    اختيار الذكاء الاصطناعي
                                   </span>
                                 )}
                               </div>
