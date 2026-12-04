@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  CircleUserRound,
   LoaderCircle,
   LogOut,
   Moon,
@@ -533,7 +532,6 @@ export function SideNav({
   section,
   sections,
   onNavigate,
-  session,
   onRequestSignOut,
   logoutTriggerRef,
   collapsed,
@@ -638,10 +636,6 @@ export function SideNav({
       </nav>
 
       <div className="sidebar-footer">
-        <span className="sidebar-account" title={session.email}>
-          <CircleUserRound size={18} aria-hidden="true" />
-          <span dir="ltr">{session.email}</span>
-        </span>
         <ThemeToggle
           theme={theme}
           onSelectTheme={onSelectTheme}
@@ -725,7 +719,7 @@ export function Status({ value, customLabel }) {
 export function Field({ label, hint, children, full = false }) {
   return (
     <div className={`field${full ? ' full' : ''}`}>
-      <span>{label}</span>
+      {label && <span>{label}</span>}
       {children}
       {hint && <small>{hint}</small>}
     </div>
