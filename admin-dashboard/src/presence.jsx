@@ -1,13 +1,4 @@
-import {
-  createContext,
-  Fragment,
-  useContext,
-  useLayoutEffect,
-  useState,
-} from 'react';
-
-const ExitContext = createContext(false);
-export const useExiting = () => useContext(ExitContext);
+import { Fragment, useLayoutEffect, useState } from 'react';
 
 // Retain only the outgoing presentation during CSS exit transitions.
 // Closed overlays release focus and pointer access immediately via `inert`.
@@ -41,17 +32,15 @@ export function Presence({ children, duration = '--motion-dialog' }) {
   }, [children, present, duration]);
 
   return (
-    <ExitContext.Provider value={!present}>
-      <div
-        className="motion-presence"
-        inert={!present ? '' : undefined}
-        aria-hidden={!present ? true : undefined}
-        data-exiting={!present ? true : undefined}
-      >
-        <Fragment key={appearance.generation}>
-          {present ? children : retained}
-        </Fragment>
-      </div>
-    </ExitContext.Provider>
+    <div
+      className="motion-presence"
+      inert={!present}
+      aria-hidden={!present ? true : undefined}
+      data-exiting={!present ? true : undefined}
+    >
+      <Fragment key={appearance.generation}>
+        {present ? children : retained}
+      </Fragment>
+    </div>
   );
 }

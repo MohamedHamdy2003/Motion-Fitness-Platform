@@ -13,3 +13,12 @@ post {
 auth:bearer {
   token: {{accessToken}}
 }
+
+body:json {
+  {
+    "workoutDifficulty": "MODERATE",
+    "nutritionAdherence": "HIGH",
+    "weightKg": 78.5,
+    "notes": "Feeling energized and consistent."
+  }
+}

@@ -13,3 +13,13 @@ post {
 auth:bearer {
   token: {{accessToken}}
 }
+
+body:json {
+  {
+    "type": "TERMS",
+    "locale": "en",
+    "title": "Terms of Service",
+    "content": "Terms of service content...",
+    "active": true
+  }
+}

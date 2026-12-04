@@ -13,3 +13,9 @@ post {
 auth:bearer {
   token: {{accessToken}}
 }
+
+body:json {
+  {
+    "documentId": "{{legalDocumentId}}"
+  }
+}

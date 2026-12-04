@@ -218,7 +218,7 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
       liveAlerts.push({
         key: 's3-info',
         tone: 'is-info',
-        text: 'تخزين الوسائط AWS S3 غير مُعدّ بعد',
+        text: 'تخزين الوسائط S3 (RustFS) غير مُعدّ بعد',
       });
     }
   }
@@ -488,7 +488,7 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                     status: uptime.integrations.email,
                   },
                   {
-                    title: 'تخزين الوسائط AWS S3',
+                    title: 'تخزين الوسائط S3 (RustFS)',
                     Icon: Cloud,
                     meta: uptime.integrations.s3Storage,
                     status: uptime.integrations.s3Storage,
