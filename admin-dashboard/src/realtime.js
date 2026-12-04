@@ -27,6 +27,8 @@ export function useAdminRealtime(session) {
     let flushTimer = null;
     let backoffMs = BASE_BACKOFF_MS;
     let forceTokenRefresh = false;
+    let authFailureCount = 0;
+    let terminalForbidden = false;
     const pendingTopics = new Set();
 
     function clearTimers() {
@@ -61,10 +63,11 @@ export function useAdminRealtime(session) {
     }
 
     function scheduleReconnect(immediate = false) {
-      if (disposed) return;
+      if (disposed || terminalForbidden) return;
       clearTimers();
       setStatus('reconnecting');
-      const delay = immediate ? 250 : backoffMs;
+      const jitter = Math.round(backoffMs * (0.8 + Math.random() * 0.4));
+      const delay = immediate ? 250 : jitter;
       backoffMs = Math.min(MAX_BACKOFF_MS, Math.round(backoffMs * 1.8));
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
@@ -119,6 +122,7 @@ export function useAdminRealtime(session) {
         }
         if (msg?.type === 'ready') {
           backoffMs = BASE_BACKOFF_MS;
+          authFailureCount = 0;
           setStatus('connected');
           if (pingTimer) clearInterval(pingTimer);
           pingTimer = setInterval(() => {
@@ -140,12 +144,18 @@ export function useAdminRealtime(session) {
         socket = null;
         clearTimers();
         if (event.code === 4403) {
+          terminalForbidden = true;
           setStatus('disconnected');
           return;
         }
         if (event.code === 4401) {
+          authFailureCount += 1;
+          if (authFailureCount > 5) {
+            setStatus('disconnected');
+            return;
+          }
           forceTokenRefresh = true;
-          scheduleReconnect(true);
+          scheduleReconnect(authFailureCount === 1);
           return;
         }
         scheduleReconnect(false);
@@ -157,9 +167,15 @@ export function useAdminRealtime(session) {
     }
 
     function handleResume() {
-      if (disposed || document.visibilityState === 'hidden') return;
+      if (
+        disposed ||
+        terminalForbidden ||
+        document.visibilityState === 'hidden'
+      )
+        return;
       if (!socket || socket.readyState === WebSocket.CLOSED) {
         backoffMs = BASE_BACKOFF_MS;
+        authFailureCount = 0;
         connect();
       }
     }

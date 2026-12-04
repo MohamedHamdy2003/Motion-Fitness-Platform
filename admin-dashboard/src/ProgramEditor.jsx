@@ -779,11 +779,26 @@ function Schedule({
   location,
   setLocation,
 }) {
-  const { month, week, day } = location;
-  const monthData = form.months[month];
-  const weekData = monthData.weeks[week];
-  const dayData = weekData.days[day];
   const [copyDialog, setCopyDialog] = useState(false);
+  const safeMonth = Math.min(
+    Math.max(0, location.month),
+    Math.max(0, form.months.length - 1),
+  );
+  const monthData = form.months[safeMonth];
+  const safeWeek = Math.min(
+    Math.max(0, location.week),
+    Math.max(0, (monthData?.weeks?.length || 1) - 1),
+  );
+  const weekData = monthData?.weeks?.[safeWeek];
+  const safeDay = Math.min(
+    Math.max(0, location.day),
+    Math.max(0, (weekData?.days?.length || 1) - 1),
+  );
+  const dayData = weekData?.days?.[safeDay];
+  const month = safeMonth;
+  const week = safeWeek;
+  const day = safeDay;
+  if (!monthData || !weekData || !dayData) return null;
   const changeDay = (change) =>
     update((copy) => change(copy.months[month].weeks[week].days[day]));
   const exerciseOptions = options.exercises;

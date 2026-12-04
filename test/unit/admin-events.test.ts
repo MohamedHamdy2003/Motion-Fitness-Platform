@@ -32,7 +32,14 @@ describe('routeToRealtimeTopics', () => {
       'analytics',
     ]);
     expect(
-      routeToRealtimeTopics('POST', '/api/v1/workouts/sessions/1/complete'),
+      routeToRealtimeTopics('POST', '/api/v1/me/workouts/sessions/1/complete'),
     ).toEqual(['analytics']);
+    expect(routeToRealtimeTopics('POST', '/api/v1/me/activity/water')).toEqual([
+      'analytics',
+    ]);
+    expect(routeToRealtimeTopics('PUT', '/api/v1/me/onboarding')).toEqual([
+      'users',
+      'analytics',
+    ]);
   });
 });

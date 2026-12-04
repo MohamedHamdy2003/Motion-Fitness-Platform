@@ -74,18 +74,36 @@ export function createRewriter(
   return mastra.getAgent('aiRewriter');
 }
 
+const rewriterAgentCache = new Map<string, Agent>();
+function getRewriterAgent(
+  model: string,
+  mode: 'INJURY_DESCRIPTION' | 'PROGRAM_HINTS',
+): Agent {
+  const cacheKey = `${mode}:${model}`;
+  let cached = rewriterAgentCache.get(cacheKey);
+  if (!cached) {
+    cached = createRewriter(model, mode) as Agent;
+    rewriterAgentCache.set(cacheKey, cached);
+  }
+  return cached;
+}
+
 export async function rewrite(
   model: string,
   input: z.infer<typeof inputSchema>,
   onUsage?: (usage: AiTokenUsage) => void,
+  signal?: AbortSignal,
 ) {
+  const abortSignal = signal
+    ? AbortSignal.any([AbortSignal.timeout(25000), signal])
+    : AbortSignal.timeout(25000);
   if (input.mode === 'PROGRAM_HINTS') {
-    const response = await createRewriter(model, 'PROGRAM_HINTS').generate(
+    const response = await getRewriterAgent(model, 'PROGRAM_HINTS').generate(
       JSON.stringify(input),
       {
         structuredOutput: { schema: programHintsOutputSchema },
         maxSteps: 1,
-        abortSignal: AbortSignal.timeout(25000),
+        abortSignal,
         tracingOptions: { hideInput: true, hideOutput: true },
       },
     );
@@ -99,12 +117,12 @@ export async function rewrite(
       instructionVersion: 'program-hints-rewrite-v1' as const,
     };
   }
-  const response = await createRewriter(model, 'INJURY_DESCRIPTION').generate(
+  const response = await getRewriterAgent(model, 'INJURY_DESCRIPTION').generate(
     JSON.stringify(input),
     {
       structuredOutput: { schema: outputSchema },
       maxSteps: 1,
-      abortSignal: AbortSignal.timeout(25000),
+      abortSignal,
       tracingOptions: { hideInput: true, hideOutput: true },
     },
   );

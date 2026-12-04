@@ -561,7 +561,7 @@ export function SideNav({
       ref={sidebarRef}
       className={'sidebar' + (mobileOpen ? ' is-open' : '')}
       aria-label="التنقل الرئيسي"
-      inert={compactNavigation && !mobileOpen ? '' : undefined}
+      inert={compactNavigation && !mobileOpen}
       aria-hidden={compactNavigation && !mobileOpen ? true : undefined}
     >
       <div className="sidebar-brand">

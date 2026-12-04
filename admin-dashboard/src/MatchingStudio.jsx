@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Play, Sparkles } from 'lucide-react';
 import { getCachedReference, listAll } from './api';
 import { readableCode } from './program';
@@ -14,7 +14,7 @@ import {
 const DEFAULT_INSTRUCTIONS =
   'Compare all eligible candidate programs against the user profile and BMI context. When multiple candidates share the same primaryGoal, trainingDaysPerWeek, and supportedLevels, prefer candidates whose idealLevel, description, intendedAudience, and approvedHints best align with the user fitnessLevel, current weight vs target weight delta, and training focus.';
 
-const DEFAULT_MODEL = 'google/gemini-3.5-flash-lite';
+const DEFAULT_MODEL = 'google/gemini-2.5-flash';
 
 function generateInstructionVersion() {
   const now = new Date();
@@ -54,6 +54,13 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
     targetWeightKg: 76,
   });
   const [simulating, setSimulating] = useState(false);
+  const simAbortRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      simAbortRef.current?.abort();
+    };
+  }, []);
   const [simResult, setSimResult] = useState(null);
   const [reload, setReload] = useState(0);
 
@@ -137,6 +144,9 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
     }
     setError(null);
     setNotice('');
+    simAbortRef.current?.abort();
+    const controller = new AbortController();
+    simAbortRef.current = controller;
     setSimulating(true);
     setSimResult(null);
     try {
@@ -144,6 +154,7 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
         `/admin/matching/rulesets/${activeRuleset.id}/simulate`,
         {
           method: 'POST',
+          signal: controller.signal,
           body: {
             ...simProfile,
             trainingDaysPerWeek: Number(simProfile.trainingDaysPerWeek),
@@ -154,19 +165,26 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
           },
         },
       );
-      let detail = await api(`/admin/matching/runs/${run.runId}`);
+      let detail = await api(`/admin/matching/runs/${run.runId}`, {
+        signal: controller.signal,
+      });
       for (let i = 0; i < 16; i++) {
+        if (controller.signal.aborted) return;
         if (detail.status !== 'PENDING' && detail.status !== 'PROCESSING') {
           break;
         }
         await new Promise((resolve) => setTimeout(resolve, 1500));
-        detail = await api(`/admin/matching/runs/${run.runId}`);
+        if (controller.signal.aborted) return;
+        detail = await api(`/admin/matching/runs/${run.runId}`, {
+          signal: controller.signal,
+        });
       }
-      setSimResult(detail);
+      if (!controller.signal.aborted) setSimResult(detail);
     } catch (reason) {
+      if (reason?.name === 'AbortError' || controller.signal.aborted) return;
       setError(reason);
     } finally {
-      setSimulating(false);
+      if (!controller.signal.aborted) setSimulating(false);
     }
   }
 

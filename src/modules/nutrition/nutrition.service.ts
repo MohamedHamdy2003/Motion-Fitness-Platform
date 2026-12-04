@@ -461,6 +461,43 @@ export class UserNutritionService {
   }
 
   async day(userId: string, date: string) {
+    // Fast non-locking path when the nutrition day is already materialized (avoids serializing all reads on users FOR UPDATE).
+    const existingRead = await this.db.transaction(
+      'REPEATABLE READ',
+      async (manager) => {
+        const [row] = await query(
+          manager,
+          `SELECT e.id AS "enrollmentId",
+                  pv.nutrition_plan_version_id AS "nutritionPlanVersionId",
+                  npv.duration_days AS "durationDays",
+                  ($2::date - e.starts_on + 1)::integer AS "dayNumber",
+                  nd.id AS "nutritionDayId"
+           FROM program_enrollments e
+           JOIN program_versions pv ON pv.id=e.program_version_id
+           JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id
+           LEFT JOIN nutrition_days nd ON nd.enrollment_id=e.id AND nd.local_date=$2::date
+           WHERE e.user_id=$1 AND e.ended_at IS NULL`,
+          [userId, date],
+        );
+        if (!row || row.dayNumber < 1) {
+          throw new ApiError('NOT_FOUND', 404);
+        }
+        if (row.dayNumber > row.durationDays) {
+          throw new ApiError(
+            'NUTRITION_PLAN_COMPLETED',
+            409,
+            'The requested date is beyond the assigned program nutrition schedule.',
+          );
+        }
+        if (!row.nutritionDayId) return null;
+        return this.readDay(manager, userId, row.nutritionDayId as string, {
+          enrollmentId: row.enrollmentId as string,
+          nutritionPlanVersionId: row.nutritionPlanVersionId as string,
+          dayNumber: Number(row.dayNumber),
+        });
+      },
+    );
+    if (existingRead) return existingRead;
     return this.withUser(userId, async (manager) => {
       const info = await this.ensureNutritionDay(manager, userId, date);
       return this.readDay(manager, userId, info.nutritionDayId, info);
@@ -684,6 +721,7 @@ export class UserNutritionService {
     manager: EntityManager,
     userId: string,
     mealId: string,
+    forUpdate = true,
   ) {
     const [meal] = await query(
       manager,
@@ -699,8 +737,7 @@ export class UserNutritionService {
        JOIN program_enrollments e ON e.id=nd.enrollment_id
        JOIN meal_versions mv ON mv.id=sm.selected_meal_version_id
        JOIN meal_versions orig_mv ON orig_mv.id=sm.original_meal_version_id
-       WHERE sm.id=$1 AND e.user_id=$2
-       FOR UPDATE OF sm`,
+       WHERE sm.id=$1 AND e.user_id=$2${forUpdate ? '\n       FOR UPDATE OF sm' : ''}`,
       [mealId, userId],
     );
     if (!meal) throw new ApiError('NOT_FOUND', 404);
@@ -711,6 +748,7 @@ export class UserNutritionService {
     manager: EntityManager,
     userId: string,
     itemId: string,
+    forUpdate = true,
   ) {
     const [item] = await query(
       manager,
@@ -730,8 +768,7 @@ export class UserNutritionService {
        JOIN nutrition_days nd ON nd.id=sm.nutrition_day_id
        JOIN program_enrollments e ON e.id=nd.enrollment_id
        JOIN food_exchange_members orig_fem ON orig_fem.id=smi.original_exchange_member_id
-       WHERE smi.id=$1 AND e.user_id=$2
-       FOR UPDATE OF sm,smi`,
+       WHERE smi.id=$1 AND e.user_id=$2${forUpdate ? '\n       FOR UPDATE OF sm,smi' : ''}`,
       [itemId, userId],
     );
     if (!item) throw new ApiError('NOT_FOUND', 404);
@@ -747,7 +784,7 @@ export class UserNutritionService {
 
   async getMeal(userId: string, mealId: string) {
     return this.db.transaction('REPEATABLE READ', async (manager) => {
-      const meal = await this.ownedMeal(manager, userId, mealId);
+      const meal = await this.ownedMeal(manager, userId, mealId, false);
       const hydrated = await this.hydrateScheduledMeal(manager, userId, meal);
       const { _plannedItems, ...publicMeal } = hydrated;
       void _plannedItems;
@@ -849,7 +886,7 @@ export class UserNutritionService {
 
   async listMealItemAlternatives(userId: string, itemId: string) {
     return this.db.transaction('REPEATABLE READ', async (manager) => {
-      const item = await this.ownedMealItem(manager, userId, itemId);
+      const item = await this.ownedMealItem(manager, userId, itemId, false);
       const candidates = await this.eligibleGroupAlternatives(
         manager,
         userId,
@@ -1010,7 +1047,7 @@ export class UserNutritionService {
 
   async listMealAlternatives(userId: string, mealId: string) {
     return this.db.transaction('REPEATABLE READ', async (manager) => {
-      const meal = await this.ownedMeal(manager, userId, mealId);
+      const meal = await this.ownedMeal(manager, userId, mealId, false);
       const candidates = await this.eligibleMealAlternatives(
         manager,
         userId,

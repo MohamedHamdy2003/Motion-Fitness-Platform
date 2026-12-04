@@ -1,7 +1,9 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ApiError } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
+import { SocialService } from '../auth/social.service';
+import { MediaService } from '../media/media.service';
 
 interface TraineeRow {
   id: string;
@@ -20,7 +22,11 @@ interface TraineeRow {
 
 @Injectable()
 export class AdminUsersService {
-  constructor(@Inject(DataSource) private readonly db: DataSource) {}
+  constructor(
+    @Inject(DataSource) private readonly db: DataSource,
+    @Optional() @Inject(MediaService) private readonly media?: MediaService,
+    @Optional() @Inject(SocialService) private readonly social?: SocialService,
+  ) {}
 
   async listTrainees(options: {
     search?: string;
@@ -176,7 +182,7 @@ export class AdminUsersService {
   }
 
   async deleteTrainee(userId: string) {
-    return this.db.transaction(async (m) => {
+    const cleanup = await this.db.transaction(async (m) => {
       const [user] = await query(
         m,
         `SELECT
@@ -197,8 +203,40 @@ export class AdminUsersService {
         );
       }
 
+      const [assets, identities] = await Promise.all([
+        query(
+          m,
+          `SELECT storage_key, upload_key FROM media_assets WHERE owner_user_id = $1`,
+          [userId],
+        ) as Promise<Array<{ storage_key: string; upload_key: string }>>,
+        query(
+          m,
+          `SELECT provider_refresh_token_encrypted
+           FROM auth_identities
+           WHERE user_id = $1 AND provider = 'APPLE' AND provider_refresh_token_encrypted IS NOT NULL`,
+          [userId],
+        ) as Promise<Array<{ provider_refresh_token_encrypted: string }>>,
+      ]);
+
       await query(m, `DELETE FROM users WHERE id = $1`, [userId]);
-      return { deleted: true, id: userId };
+      return { assets, identities };
     });
+
+    if (this.media && cleanup.assets.length > 0) {
+      for (const asset of cleanup.assets) {
+        await this.media.erase(asset.storage_key).catch(() => undefined);
+        if (asset.upload_key && asset.upload_key !== asset.storage_key) {
+          await this.media.erase(asset.upload_key).catch(() => undefined);
+        }
+      }
+    }
+    if (this.social && cleanup.identities.length > 0) {
+      for (const identity of cleanup.identities) {
+        await this.social
+          .revokeApple(identity.provider_refresh_token_encrypted)
+          .catch(() => undefined);
+      }
+    }
+    return { deleted: true, id: userId };
   }
 }

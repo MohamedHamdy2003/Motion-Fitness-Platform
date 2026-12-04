@@ -23,6 +23,7 @@ export type AdminRealtimeTopic =
 
 export const ADMIN_WS_PATH = '/api/v1/admin/ws';
 const MAX_ADMIN_SOCKETS = 200;
+const MAX_SOCKETS_PER_IP = 20;
 const AUTH_TIMEOUT_MS = 5_000;
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const COALESCE_WINDOW_MS = 150;
@@ -31,6 +32,7 @@ interface TrackedAdminSocket {
   ws: WebSocket;
   userId: string;
   sessionId: string;
+  expMs: number;
   isAlive: boolean;
 }
 
@@ -88,17 +90,23 @@ export function routeToRealtimeTopics(
   if (
     path === '/api/v1/auth/register' ||
     path === '/api/v1/auth/verify-email' ||
-    path.startsWith('/api/v1/me') ||
-    path.startsWith('/api/v1/profile')
+    path === '/api/v1/me' ||
+    path === '/api/v1/me/onboarding' ||
+    path === '/api/v1/me/account-deletion' ||
+    path === '/api/v1/me/program/change/accept'
   ) {
     return ['users', 'analytics'];
   }
   if (
-    path.startsWith('/api/v1/workouts') ||
-    path.startsWith('/api/v1/nutrition') ||
-    path.startsWith('/api/v1/activity') ||
-    path.startsWith('/api/v1/check-ins') ||
-    path.startsWith('/api/v1/matching')
+    path.startsWith('/api/v1/me/workouts') ||
+    path.startsWith('/api/v1/me/meals') ||
+    path.startsWith('/api/v1/me/meal-items') ||
+    path.startsWith('/api/v1/me/activity') ||
+    path.startsWith('/api/v1/me/check-ins') ||
+    path.startsWith('/api/v1/me/matching') ||
+    path.startsWith('/api/v1/me/injuries') ||
+    path.startsWith('/api/v1/me/food-preferences') ||
+    path.startsWith('/api/v1/me/legal-acceptances')
   ) {
     return ['analytics'];
   }
@@ -115,11 +123,42 @@ export class AdminEventsService implements OnApplicationShutdown {
     head: Buffer,
   ) => void;
   private heartbeat?: NodeJS.Timeout;
+  private heartbeatCount = 0;
   private flushTimer?: NodeJS.Timeout;
   private readonly clients = new Set<TrackedAdminSocket>();
+  private readonly pendingSockets = new Set<WebSocket>();
+  private readonly ipSocketCounts = new Map<string, number>();
   private readonly pendingTopics = new Set<AdminRealtimeTopic>();
 
   constructor(@Inject(DataSource) private readonly db: DataSource) {}
+
+  private isOriginAllowed(req: IncomingMessage): boolean {
+    const origin = req.headers.origin;
+    if (!origin) return true;
+    const host = (req.headers.host || '').toLowerCase();
+    try {
+      const parsed = new URL(origin);
+      if (host && parsed.host.toLowerCase() === host) return true;
+    } catch {
+      return false;
+    }
+    const allowed = environment()
+      .CORS_ORIGINS.split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return allowed.includes(origin);
+  }
+
+  private getClientIp(req: IncomingMessage): string {
+    if (environment().TRUST_PROXY === 'true') {
+      const forwarded = req.headers['x-forwarded-for'];
+      const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
+        ?.split(',')[0]
+        ?.trim();
+      if (first) return first;
+    }
+    return req.socket.remoteAddress || 'unknown';
+  }
 
   attachToHttpServer(httpServer: Server): void {
     if (this.wss) return;
@@ -136,23 +175,44 @@ export class AdminEventsService implements OnApplicationShutdown {
         socket.destroy();
         return;
       }
-      if (this.clients.size >= MAX_ADMIN_SOCKETS) {
+      if (!this.isOriginAllowed(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      const clientIp = this.getClientIp(req);
+      const ipCount = this.ipSocketCounts.get(clientIp) || 0;
+      if (
+        this.clients.size + this.pendingSockets.size >= MAX_ADMIN_SOCKETS ||
+        ipCount >= MAX_SOCKETS_PER_IP
+      ) {
         socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
         socket.destroy();
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
-        this.handleConnection(ws);
+        this.handleConnection(ws, clientIp);
       });
     };
 
     httpServer.on('upgrade', this.upgradeHandler);
 
     this.heartbeat = setInterval(() => {
+      const now = Date.now();
+      this.heartbeatCount += 1;
       for (const client of this.clients) {
         if (!client.isAlive) {
           this.clients.delete(client);
           client.ws.terminate();
+          continue;
+        }
+        if (now >= client.expMs) {
+          this.clients.delete(client);
+          try {
+            client.ws.close(4401, 'TOKEN_EXPIRED');
+          } catch {
+            client.ws.terminate();
+          }
           continue;
         }
         client.isAlive = false;
@@ -163,13 +223,54 @@ export class AdminEventsService implements OnApplicationShutdown {
           client.ws.terminate();
         }
       }
+      if (this.heartbeatCount % 2 === 0 && this.clients.size > 0) {
+        void this.pruneRevokedSessions();
+      }
     }, HEARTBEAT_INTERVAL_MS).unref();
+  }
+
+  private async pruneRevokedSessions(): Promise<void> {
+    const sessionIds = [...new Set([...this.clients].map((c) => c.sessionId))];
+    if (sessionIds.length === 0) return;
+    try {
+      const activeRows = (await query(
+        this.db,
+        `SELECT s.id
+         FROM auth_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.id = ANY($1::uuid[])
+           AND s.revoked_at IS NULL
+           AND s.expires_at > now()
+           AND u.status = 'ACTIVE'
+           AND u.verified_at IS NOT NULL
+           AND EXISTS (
+             SELECT 1 FROM user_roles ur
+             WHERE ur.user_id = u.id AND ur.role_code = 'ADMIN'
+           )`,
+        [sessionIds],
+      )) as Array<{ id: string }>;
+      const validIds = new Set(activeRows.map((row) => String(row.id)));
+      for (const client of this.clients) {
+        if (!validIds.has(client.sessionId)) {
+          this.clients.delete(client);
+          try {
+            client.ws.close(4401, 'SESSION_REVOKED');
+          } catch {
+            client.ws.terminate();
+          }
+        }
+      }
+    } catch {
+      // Transient DB check failure should not drop healthy connections.
+    }
   }
 
   private async verifyAdminToken(
     token: string,
   ): Promise<
-    { userId: string; sessionId: string } | 'UNAUTHENTICATED' | 'FORBIDDEN'
+    | { userId: string; sessionId: string; expMs: number }
+    | 'UNAUTHENTICATED'
+    | 'FORBIDDEN'
   > {
     if (!token || typeof token !== 'string') return 'UNAUTHENTICATED';
     const env = environment();
@@ -213,12 +314,35 @@ export class AdminEventsService implements OnApplicationShutdown {
     );
     if (!row) return 'UNAUTHENTICATED';
     if (!row.verified_at || !row.is_admin) return 'FORBIDDEN';
-    return { userId: String(claims.sub), sessionId: String(claims.sid) };
+    return {
+      userId: String(claims.sub),
+      sessionId: String(claims.sid),
+      expMs: Number(claims.exp) * 1000,
+    };
   }
 
-  private handleConnection(ws: WebSocket): void {
+  private handleConnection(ws: WebSocket, clientIp: string): void {
     let tracked: TrackedAdminSocket | null = null;
     let authenticating = false;
+    let ipReleased = false;
+
+    this.pendingSockets.add(ws);
+    this.ipSocketCounts.set(
+      clientIp,
+      (this.ipSocketCounts.get(clientIp) || 0) + 1,
+    );
+
+    const releaseConnection = () => {
+      clearTimeout(authTimer);
+      this.pendingSockets.delete(ws);
+      if (tracked) this.clients.delete(tracked);
+      if (!ipReleased) {
+        ipReleased = true;
+        const nextCount = (this.ipSocketCounts.get(clientIp) || 1) - 1;
+        if (nextCount <= 0) this.ipSocketCounts.delete(clientIp);
+        else this.ipSocketCounts.set(clientIp, nextCount);
+      }
+    };
 
     const authTimer = setTimeout(() => {
       if (!tracked && ws.readyState === WebSocket.OPEN) {
@@ -230,15 +354,8 @@ export class AdminEventsService implements OnApplicationShutdown {
       if (tracked) tracked.isAlive = true;
     });
 
-    ws.on('close', () => {
-      clearTimeout(authTimer);
-      if (tracked) this.clients.delete(tracked);
-    });
-
-    ws.on('error', () => {
-      clearTimeout(authTimer);
-      if (tracked) this.clients.delete(tracked);
-    });
+    ws.on('close', releaseConnection);
+    ws.on('error', releaseConnection);
 
     ws.on('message', (raw) => {
       let msg: { type?: string; token?: string };
@@ -260,6 +377,7 @@ export class AdminEventsService implements OnApplicationShutdown {
         void this.verifyAdminToken(msg.token)
           .then((result) => {
             clearTimeout(authTimer);
+            this.pendingSockets.delete(ws);
             if (ws.readyState !== WebSocket.OPEN) return;
             if (result === 'UNAUTHENTICATED') {
               ws.close(4401, 'UNAUTHENTICATED');
@@ -273,6 +391,7 @@ export class AdminEventsService implements OnApplicationShutdown {
               ws,
               userId: result.userId,
               sessionId: result.sessionId,
+              expMs: result.expMs,
               isAlive: true,
             };
             this.clients.add(tracked);
@@ -280,6 +399,7 @@ export class AdminEventsService implements OnApplicationShutdown {
           })
           .catch(() => {
             clearTimeout(authTimer);
+            this.pendingSockets.delete(ws);
             if (ws.readyState === WebSocket.OPEN) {
               ws.close(4500, 'AUTH_ERROR');
             }
@@ -354,6 +474,15 @@ export class AdminEventsService implements OnApplicationShutdown {
         // Ignore shutdown errors.
       }
     }
+    for (const ws of this.pendingSockets) {
+      try {
+        ws.close(1001, 'SERVER_SHUTDOWN');
+      } catch {
+        // Ignore shutdown errors.
+      }
+    }
+    this.pendingSockets.clear();
+    this.ipSocketCounts.clear();
     this.clients.clear();
     if (this.wss) {
       this.wss.close();

@@ -287,11 +287,12 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
         faqLoadedRef.current = true;
         setFaqItems(res.items);
         setFaqTotal(res.total);
-        if (!debouncedFaqSearch && !faqCategoryFilter) {
-          setFaqForm((prev) => ({
-            ...prev,
-            displayOrder: res.total + 1,
-          }));
+        if (!debouncedFaqSearch && !faqCategoryFilter && !editingFaq) {
+          setFaqForm((prev) =>
+            prev.questionAr || prev.questionEn || prev.answerAr || prev.answerEn
+              ? prev
+              : { ...prev, displayOrder: res.total + 1 },
+          );
         }
       } catch (reason) {
         if (reason?.name === 'AbortError') return;
@@ -303,7 +304,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
         }
       }
     },
-    [api, faqPage, debouncedFaqSearch, faqCategoryFilter],
+    [api, faqPage, debouncedFaqSearch, faqCategoryFilter, editingFaq],
   );
 
   const loadLegal = useCallback(

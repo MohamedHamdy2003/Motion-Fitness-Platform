@@ -41,7 +41,9 @@ export class JobsService
     if (this.running) return;
     this.running = true;
     try {
-      await this.processOne();
+      for (let i = 0; i < 20; i += 1) {
+        if (!(await this.processOne())) break;
+      }
     } catch {
       /* No raw error, request body or provider payload logging. Durable job records contain codes only. */
     } finally {
@@ -52,7 +54,7 @@ export class JobsService
     const lease = randomUUID();
     const [job] = await query(
       this.db,
-      `UPDATE jobs SET lease_token=$1,lease_expires_at=now()+interval '60 seconds',attempts=attempts+1 WHERE id=(SELECT id FROM jobs WHERE completed_at IS NULL AND available_at<=now() AND (lease_expires_at IS NULL OR lease_expires_at<now()) AND (kind<>'MAIL' OR ($2 IN ('smtp','resend') AND payload->>'deliveryMode'=$2)) ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`,
+      `UPDATE jobs SET lease_token=$1,lease_expires_at=now()+interval '60 seconds',attempts=attempts+1 WHERE id=(SELECT id FROM jobs WHERE completed_at IS NULL AND available_at<=now() AND attempts<10 AND (lease_expires_at IS NULL OR lease_expires_at<now()) AND (kind<>'MAIL' OR ($2 IN ('smtp','resend') AND payload->>'deliveryMode'=$2)) ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *`,
       [lease, environment().MAIL_MODE],
     );
     if (!job) return false;
@@ -110,27 +112,33 @@ export class JobsService
         logger: false,
         debug: false,
       });
-      await transport.sendMail({
-        from: e.MAIL_FROM,
-        to: mail.to,
-        subject: mail.subject,
-        text: mail.text,
-        ...(mail.html ? { html: mail.html } : {}),
-        ...(attachLogo
-          ? {
-              attachments: [
-                {
-                  filename: 'motion-logo.png',
-                  content: getMotionLogoPng(),
-                  cid: OTP_LOGO_CID,
-                  contentType: 'image/png',
-                  contentDisposition: 'inline',
-                },
-              ],
-            }
-          : {}),
-        messageId: `<${job.id}@motion-api.local>`,
-      });
+      const fromDomain =
+        e.MAIL_FROM.match(/@([a-z0-9.-]+)/i)?.[1] || 'motionkw.tech';
+      try {
+        await transport.sendMail({
+          from: e.MAIL_FROM,
+          to: mail.to,
+          subject: mail.subject,
+          text: mail.text,
+          ...(mail.html ? { html: mail.html } : {}),
+          ...(attachLogo
+            ? {
+                attachments: [
+                  {
+                    filename: 'motion-logo.png',
+                    content: getMotionLogoPng(),
+                    cid: OTP_LOGO_CID,
+                    contentType: 'image/png',
+                    contentDisposition: 'inline',
+                  },
+                ],
+              }
+            : {}),
+          messageId: `<${job.id}@${fromDomain}>`,
+        });
+      } finally {
+        transport.close();
+      }
       return;
     }
     const response = await fetch('https://api.resend.com/emails', {
@@ -217,9 +225,31 @@ export class JobsService
     });
   }
   async cleanup() {
-    await query(
+    const statements = [
+      `DELETE FROM rate_limits WHERE expires_at<now()`,
+      `DELETE FROM auth_challenges WHERE expires_at<now()-interval '1 day'`,
+      `DELETE FROM verification_tokens WHERE expires_at<now()-interval '1 day'`,
+      `DELETE FROM auth_refresh_tokens WHERE expires_at<now()`,
+      `DELETE FROM auth_sessions WHERE expires_at<now()`,
+      `DELETE FROM jobs WHERE completed_at<now()-interval '7 days' OR (completed_at IS NULL AND attempts>=10 AND created_at<now()-interval '7 days')`,
+      `DELETE FROM account_deletions WHERE expires_at<now()`,
+      `DELETE FROM notifications WHERE read_at<now()-interval '90 days'`,
+      `DELETE FROM uptime_checks WHERE checked_at<now()-interval '30 days'`,
+      `DELETE FROM ai_usage_logs WHERE created_at<now()-interval '90 days'`,
+    ];
+    for (const sql of statements) {
+      await query(this.db, sql).catch(() => undefined);
+    }
+    const staleUploads = (await query(
       this.db,
-      `DELETE FROM rate_limits WHERE expires_at<now(); DELETE FROM auth_challenges WHERE expires_at<now()-interval '1 day'; DELETE FROM verification_tokens WHERE expires_at<now()-interval '1 day'; DELETE FROM auth_refresh_tokens WHERE expires_at<now(); DELETE FROM auth_sessions WHERE expires_at<now(); DELETE FROM jobs WHERE completed_at<now()-interval '7 days'; DELETE FROM account_deletions WHERE expires_at<now(); DELETE FROM notifications WHERE read_at<now()-interval '90 days'; DELETE FROM uptime_checks WHERE checked_at<now()-interval '30 days';`,
-    );
+      `DELETE FROM media_assets
+       WHERE status='PENDING' AND created_at<now()-interval '24 hours'
+       RETURNING upload_key`,
+    ).catch(() => [])) as Array<{ upload_key: string }>;
+    for (const row of staleUploads) {
+      if (row.upload_key) {
+        await this.media.erase(row.upload_key).catch(() => undefined);
+      }
+    }
   }
 }

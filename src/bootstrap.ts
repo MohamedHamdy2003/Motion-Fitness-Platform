@@ -30,29 +30,34 @@ export async function createApp() {
 
   const edgeBuckets = new Map<string, EdgeBucket>();
   const windowSeconds = 60;
-  const maxRequestsPerWindow = Number(
-    process.env.API_RATE_LIMIT_PER_MINUTE || 600,
-  );
+  const maxRequestsPerWindow = e.API_RATE_LIMIT_PER_MINUTE;
+  const maxEdgeBuckets = 10_000;
 
   app.use(
     (req: ApiRequest, res: express.Response, next: express.NextFunction) => {
       req.requestId = randomUUID();
       res.setHeader('x-request-id', req.requestId);
-      res.setHeader('Cache-Control', 'no-store');
+      if (!req.path.startsWith('/api/v1/docs/assets/')) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
 
       const nowSeconds = Math.floor(Date.now() / 1000);
-      if (edgeBuckets.size > 5000) {
+      if (edgeBuckets.size >= maxEdgeBuckets) {
         for (const [key, b] of edgeBuckets) {
           if (b.resetAt <= nowSeconds) edgeBuckets.delete(key);
         }
+        // Hard cap: evict oldest entries if an attack floods unique IPs within a single window.
+        while (edgeBuckets.size >= maxEdgeBuckets) {
+          const oldestKey = edgeBuckets.keys().next().value;
+          if (!oldestKey) break;
+          edgeBuckets.delete(oldestKey);
+        }
       }
-      const authHeader = req.headers.authorization;
-      const clientKey = hash(
-        authHeader ? `auth:${authHeader}` : `ip:${req.ip || 'local'}`,
-      );
+      const clientKey = hash(`ip:${req.ip || 'local'}`);
       let bucket = edgeBuckets.get(clientKey);
       if (!bucket || bucket.resetAt <= nowSeconds) {
         bucket = { count: 0, resetAt: nowSeconds + windowSeconds };
+        edgeBuckets.delete(clientKey);
         edgeBuckets.set(clientKey, bucket);
       }
       bucket.count += 1;
@@ -108,8 +113,10 @@ export async function createApp() {
   );
   app.useGlobalFilters(new ErrorFilter());
   app.setGlobalPrefix('api/v1');
-  setupSwagger(app);
-  const origins = e.CORS_ORIGINS.split(',').filter(Boolean);
+  if (e.SWAGGER_ENABLED === 'true') setupSwagger(app);
+  const origins = e.CORS_ORIGINS.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   if (origins.length)
     app.enableCors({
       origin: origins,

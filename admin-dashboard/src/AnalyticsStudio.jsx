@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -101,31 +101,30 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
   const [callsPage, setCallsPage] = useState(0);
   const [callsSearch, setCallsSearch] = useState('');
 
-  const loadOverview = useCallback(
-    async (period, { silent = false } = {}) => {
-      if (!silent) setLoading(true);
-      setError(null);
-      try {
-        const res = await api(`/admin/analytics/overview?days=${period}`);
+  const lastLoadedDaysRef = useRef(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const silent = lastLoadedDaysRef.current === days && realtimeTick > 0;
+    if (!silent) setLoading(true);
+    setError(null);
+    void api(`/admin/analytics/overview?days=${days}`, {
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        lastLoadedDaysRef.current = days;
         setData(res);
-      } catch (reason) {
+      })
+      .catch((reason) => {
+        if (controller.signal.aborted || reason?.name === 'AbortError') return;
         if (!silent) setError(reason);
-      } finally {
-        if (!silent) setLoading(false);
-      }
-    },
-    [api],
-  );
-
-  useEffect(() => {
-    void loadOverview(days);
-  }, [days, loadOverview]);
-
-  useEffect(() => {
-    if (realtimeTick > 0) {
-      void loadOverview(days, { silent: true });
-    }
-  }, [realtimeTick, days, loadOverview]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && !silent) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [api, days, realtimeTick]);
 
   const summary = data?.geminiUsage?.summary;
   const platform = data?.platform;
