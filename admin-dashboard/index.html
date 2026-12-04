@@ -10,26 +10,7 @@
     />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Motion - الإدارة</title>
-    <script>
-      (function () {
-        try {
-          var saved = window.localStorage.getItem('motion.admin.theme.v2');
-          var meta = document.querySelector('meta[name="theme-color"]');
-          if (saved === 'dark') {
-            document.documentElement.dataset.theme = 'dark';
-            if (meta) meta.setAttribute('content', '#0f1019');
-          } else if (saved === 'classic') {
-            delete document.documentElement.dataset.theme;
-            if (meta) meta.setAttribute('content', '#008657');
-          } else {
-            document.documentElement.dataset.theme = 'lime';
-            if (meta) meta.setAttribute('content', '#f6f8f7');
-          }
-        } catch (_err) {
-          document.documentElement.dataset.theme = 'lime';
-        }
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

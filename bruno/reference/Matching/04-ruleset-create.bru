@@ -15,11 +15,11 @@ auth:bearer {
 }
 
 body:json {
-{
-  "instructionVersion": "motion-matching-v1",
-  "instructions": "Compare eligible program descriptions and approved hints. Prefer the best fit to the supplied measurements and fitness level. Return NO_MATCH if none is suitable.",
-  "model": "{{matchingModel}}"
-}
+  {
+    "instructionVersion": "motion-matching-v1",
+    "instructions": "Compare eligible program descriptions and approved hints. Prefer the best fit to the supplied measurements and fitness level. Return NO_MATCH if none is suitable.",
+    "model": "{{matchingModel}}"
+  }
 }
 
 script:post-response {

@@ -1,13 +1,3 @@
-export const DAY_LABELS = [
-  'الإثنين',
-  'الثلاثاء',
-  'الأربعاء',
-  'الخميس',
-  'الجمعة',
-  'السبت',
-  'الأحد',
-];
-
 export const readableCode = (code) => {
   const map = {
     FAT_LOSS: 'خسارة الدهون',

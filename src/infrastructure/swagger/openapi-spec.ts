@@ -150,6 +150,7 @@ const ROUTES: RouteDoc[] = [
     tag: '01. Authentication',
     summary: 'Request a 6-digit password reset OTP',
     auth: 'none',
+    successStatus: 202,
     bodyExample: { email: 'athlete@example.com' },
   },
   {
@@ -169,7 +170,7 @@ const ROUTES: RouteDoc[] = [
     summary: 'Set a new password using a verified resetToken',
     auth: 'none',
     bodyExample: {
-      resetToken: '<reset-token>',
+      token: '<reset-token>',
       newPassword: 'NewStrongPassword!123',
       confirmPassword: 'NewStrongPassword!123',
     },
@@ -195,7 +196,7 @@ const ROUTES: RouteDoc[] = [
     summary: 'Create a single-use nonce challenge for Google/Apple sign-in',
     auth: 'none',
     successStatus: 201,
-    bodyExample: { provider: 'GOOGLE', purpose: 'LOGIN' },
+    bodyExample: { provider: 'GOOGLE', purpose: 'SIGN_IN' },
   },
   {
     method: 'post',
@@ -217,7 +218,7 @@ const ROUTES: RouteDoc[] = [
     summary: 'Authenticate with Apple identity token and authorization code',
     auth: 'none',
     bodyExample: {
-      identityToken: '<apple-id-token>',
+      idToken: '<apple-id-token>',
       authorizationCode: '<apple-auth-code>',
       challengeId: '00000000-0000-4000-8000-000000000001',
     },
@@ -229,10 +230,11 @@ const ROUTES: RouteDoc[] = [
     tag: '01. Authentication',
     summary: 'Fresh re-authentication proof for sensitive actions',
     description:
-      'Returns a short-lived purpose-scoped proof token for LINK or DELETE_ACCOUNT.',
+      'Returns a short-lived purpose-scoped proof token for LINK or DELETE.',
     auth: 'bearer',
     bodyExample: {
-      purpose: 'DELETE_ACCOUNT',
+      method: 'PASSWORD',
+      purpose: 'DELETE',
       password: 'StrongPassword!123',
     },
   },
@@ -379,7 +381,6 @@ const ROUTES: RouteDoc[] = [
     tag: '02. References & Lookups',
     summary: 'List published meal sections',
     auth: 'none',
-    params: paginationParams(),
   },
   {
     method: 'get',
@@ -471,7 +472,7 @@ const ROUTES: RouteDoc[] = [
     auth: 'bearer',
     bodyExample: {
       theme: 'DARK',
-      reminders: { workout: true, water: true },
+      reminders: true,
     },
   },
   {
@@ -519,6 +520,7 @@ const ROUTES: RouteDoc[] = [
       body_area_code: 'KNEE',
       side: 'LEFT',
       description: 'Mild sharp pain when squatting below parallel.',
+      confirmed: true,
     },
   },
   {
@@ -533,6 +535,7 @@ const ROUTES: RouteDoc[] = [
       body_area_code: 'KNEE',
       side: 'LEFT',
       description: 'Pain occurs mainly during deep lunges and jumps.',
+      confirmed: true,
     },
   },
   {
@@ -543,6 +546,7 @@ const ROUTES: RouteDoc[] = [
     summary: 'Remove (deactivate) an active injury',
     auth: 'bearer',
     params: [uuidParam('id', 'Injury ID')],
+    bodyExample: { confirmed: true },
   },
   {
     method: 'post',
@@ -710,7 +714,6 @@ const ROUTES: RouteDoc[] = [
       status: 'COMPLETED',
       actualReps: 12,
       weightKg: 20,
-      durationSeconds: null,
     },
   },
   {
@@ -1860,7 +1863,10 @@ const ROUTES: RouteDoc[] = [
     summary: 'Publish and activate a draft matching ruleset',
     auth: 'bearer',
     params: [uuidParam('id', 'Ruleset ID')],
-    bodyExample: { evaluationReference: 'eval-suite-2026-11-22' },
+    bodyExample: {
+      qualityApproved: true,
+      evaluationReference: 'eval-suite-2026-11-22',
+    },
   },
   {
     method: 'post',
@@ -1914,7 +1920,7 @@ const ROUTES: RouteDoc[] = [
             'primary-goals',
             'fitness-levels',
             'allergens',
-            'body-areas',
+            'body-areas-injuries',
           ],
         },
       },
@@ -2041,15 +2047,16 @@ const ROUTES: RouteDoc[] = [
     },
   },
 
-  // 12. Admin — Trainees & Accounts
+  // 13. Admin — Trainees & Accounts
   {
     method: 'get',
     path: '/admin/users',
     audience: 'admin',
-    tag: '12. Admin — Trainees & Accounts',
+    tag: '13. Admin — Trainees & Accounts',
     summary: 'List non-admin trainees with enrollment and activity summaries',
     auth: 'bearer',
     params: [
+      ...paginationParams(),
       {
         name: 'search',
         in: 'query',
@@ -2071,7 +2078,7 @@ const ROUTES: RouteDoc[] = [
     method: 'patch',
     path: '/admin/users/:id/status',
     audience: 'admin',
-    tag: '12. Admin — Trainees & Accounts',
+    tag: '13. Admin — Trainees & Accounts',
     summary: 'Suspend or reactivate a trainee account',
     auth: 'bearer',
     params: [uuidParam('id', 'Trainee user ID')],
@@ -2081,7 +2088,7 @@ const ROUTES: RouteDoc[] = [
     method: 'delete',
     path: '/admin/users/:id',
     audience: 'admin',
-    tag: '12. Admin — Trainees & Accounts',
+    tag: '13. Admin — Trainees & Accounts',
     summary: 'Permanently delete a non-admin trainee account',
     auth: 'bearer',
     params: [uuidParam('id', 'Trainee user ID')],
@@ -2183,7 +2190,8 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
     if (
       route.method === 'post' ||
       route.method === 'put' ||
-      route.method === 'patch'
+      route.method === 'patch' ||
+      (route.method === 'delete' && Boolean(route.bodyExample))
     ) {
       operation.requestBody = {
         required: Boolean(route.bodyExample),

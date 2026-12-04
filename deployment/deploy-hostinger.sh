@@ -8,6 +8,18 @@ flock -n 9 || { echo 'Another deployment is active'; exit 1; }
 revision=$(git rev-parse HEAD)
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo 'Deploy a clean checkout'; exit 1; }
 if [[ -n "${1:-}" && "$revision" != "$1" ]]; then echo 'Checkout does not match expected commit'; exit 1; fi
+
+read_env() {
+  local raw
+  raw=$(grep -E "^${1}=" .env.hostinger | tail -n1 | cut -d= -f2- | tr -d '\r' || true)
+  raw="${raw%\"}"
+  raw="${raw#\"}"
+  raw="${raw%\'}"
+  raw="${raw#\'}"
+  printf '%s' "$raw"
+}
+
+export DOCKER_BUILDKIT=1
 export MOTION_IMAGE="motion-api:$revision"
 export MOTION_ADMIN_IMAGE="motion-admin:$revision"
 export MOTION_AI_IMAGE="motion-ai:$revision"
@@ -15,15 +27,12 @@ compose=(docker compose --project-name motion-hostinger --env-file .env.hostinge
 "${compose[@]}" config --quiet
 # Validate the reverse proxy configuration before building or migrating.
 "${compose[@]}" run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
 previous_api=$(docker inspect --format '{{.Config.Image}}' "$("${compose[@]}" ps -q api)" 2>/dev/null || true)
 previous_admin=$(docker inspect --format '{{.Config.Image}}' "$("${compose[@]}" ps -q admin)" 2>/dev/null || true)
+previous_ai=$(docker inspect --format '{{.Config.Image}}' "$("${compose[@]}" --profile ai ps -q ai)" 2>/dev/null || true)
 
-# Reclaim unused images and BuildKit cache before building on VPS storage.
-docker container prune -f || true
-docker image prune -af || true
-docker builder prune -af || true
-
-# Build API and standalone Admin Portal containers.
+# Build API and standalone Admin Portal containers reusing BuildKit layer cache.
 docker build --tag "$MOTION_IMAGE" .
 docker build --tag "$MOTION_ADMIN_IMAGE" admin-dashboard
 
@@ -40,6 +49,8 @@ const { S3Client, HeadBucketCommand, CreateBucketCommand } = require("@aws-sdk/c
     endpoint: process.env.S3_ENDPOINT || undefined,
     region: process.env.S3_REGION || "us-east-1",
     forcePathStyle: process.env.S3_FORCE_PATH_STYLE === "true",
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
     credentials: {
       accessKeyId: process.env.S3_ACCESS_KEY_ID,
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
@@ -48,7 +59,9 @@ const { S3Client, HeadBucketCommand, CreateBucketCommand } = require("@aws-sdk/c
   try {
     await client.send(new HeadBucketCommand({ Bucket: bucket }));
     console.log("Storage bucket ready:", bucket);
-  } catch {
+  } catch (err) {
+    const status = err?.$metadata?.httpStatusCode;
+    if (status && status !== 404 && status !== 400) throw err;
     await client.send(new CreateBucketCommand({ Bucket: bucket }));
     console.log("Created storage bucket:", bucket);
   }
@@ -56,17 +69,24 @@ const { S3Client, HeadBucketCommand, CreateBucketCommand } = require("@aws-sdk/c
 '
 
 # Build and start the isolated private AI sidecar when AI retention & token are configured.
-ai_approved=$(grep -E '^AI_RETENTION_APPROVED=' .env.hostinger | tail -n1 | cut -d= -f2- | tr -d '\r' || true)
-ai_token=$(grep -E '^AI_SERVICE_TOKEN=' .env.hostinger | tail -n1 | cut -d= -f2- | tr -d '\r' || true)
+ai_approved=$(read_env AI_RETENTION_APPROVED)
+ai_token=$(read_env AI_SERVICE_TOKEN)
 if [[ "$ai_approved" == "true" && ${#ai_token} -ge 32 ]]; then
   docker build --tag "$MOTION_AI_IMAGE" ai-service
-  "${compose[@]}" --profile ai up --detach --wait --wait-timeout 90 ai
+  if ! "${compose[@]}" --profile ai up --detach --wait --wait-timeout 90 ai; then
+    echo 'New AI sidecar failed readiness; rolling back ai container.'
+    if [[ -n "$previous_ai" ]]; then
+      export MOTION_AI_IMAGE="$previous_ai"
+      "${compose[@]}" --profile ai up --detach --wait --wait-timeout 90 ai || true
+    else
+      "${compose[@]}" --profile ai stop ai || true
+    fi
+    exit 1
+  fi
 fi
 
-# Migrate and seed before replacing the running API. Schema changes must be backward-compatible.
+# Migrate and seed before replacing the running API. seed-programs.js runs lookups + content + programs idempotently.
 "${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/migrate.js
-"${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/seeds/seed-lookups.js
-"${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/seeds/seed-content.js
 "${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/seeds/seed-programs.js
 
 if ! "${compose[@]}" up --detach --wait --wait-timeout 150 api; then
@@ -93,7 +113,11 @@ fi
 
 "${compose[@]}" up --detach --wait --wait-timeout 60 caddy
 "${compose[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
-docker image prune -af || true
-docker builder prune -af --keep-storage=512MB 2>/dev/null || docker builder prune -af || true
+
+# Reclaim old unused containers/images AFTER healthy deploy while retaining BuildKit cache for fast rebuilds.
+docker container prune -f || true
+docker image prune -af --filter "until=24h" 2>/dev/null || docker image prune -f || true
+docker builder prune -f --keep-storage=3GB 2>/dev/null || true
+
 printf '%s\n' "$revision" > .local/hostinger-deployed-revision
 printf 'Hostinger deployment ready: %s\n' "$revision"

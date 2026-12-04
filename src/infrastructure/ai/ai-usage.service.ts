@@ -122,7 +122,7 @@ export class AiUsageService {
           entry.failureCode ?? null,
         ],
       );
-      this.events?.emit(['analytics', 'matching']);
+      this.events?.emit('analytics');
     } catch {
       // Telemetry must never interrupt user-facing AI execution.
     }

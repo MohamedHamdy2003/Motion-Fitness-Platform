@@ -336,7 +336,8 @@ export class AnalyticsService
         e.APPLE_CLIENT_IDS &&
         e.APPLE_TEAM_ID &&
         e.APPLE_KEY_ID &&
-        e.APPLE_PRIVATE_KEY
+        e.APPLE_PRIVATE_KEY &&
+        e.APPLE_ENCRYPTION_KEY
           ? 'CONFIGURED'
           : 'NOT_CONFIGURED',
       accountDeletionRetention:

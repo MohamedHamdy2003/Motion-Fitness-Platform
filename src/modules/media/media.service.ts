@@ -61,6 +61,8 @@ function matchesMagicBytes(mime: string, bytes: Buffer): boolean {
 }
 @Injectable()
 export class MediaService {
+  private readonly s3ClientCache = new Map<string, S3Client>();
+
   constructor(@Inject(DataSource) private db: DataSource) {}
   private buildClient(endpoint: string) {
     const e = environment();
@@ -71,7 +73,14 @@ export class MediaService {
         : !e.S3_ACCESS_KEY_ID || !e.S3_SECRET_ACCESS_KEY)
     )
       throw new ApiError('STORAGE_NOT_CONFIGURED', 503);
-    return new S3Client({
+
+    const cacheKey = `${endpoint}|${e.S3_REGION}|${e.S3_FORCE_PATH_STYLE}|${e.S3_AUTH_MODE}|${e.S3_ACCESS_KEY_ID}|${e.S3_SECRET_ACCESS_KEY}`;
+    if (e.NODE_ENV !== 'test') {
+      const existing = this.s3ClientCache.get(cacheKey);
+      if (existing) return existing;
+    }
+
+    const client = new S3Client({
       ...(endpoint ? { endpoint } : {}),
       region: e.S3_REGION,
       forcePathStyle: e.S3_FORCE_PATH_STYLE === 'true',
@@ -86,6 +95,11 @@ export class MediaService {
           }
         : {}),
     });
+
+    if (e.NODE_ENV !== 'test') {
+      this.s3ClientCache.set(cacheKey, client);
+    }
+    return client;
   }
 
   client() {
@@ -182,14 +196,22 @@ export class MediaService {
         }),
       );
       const rawBytes = Buffer.from(await uploaded.Body!.transformToByteArray());
-      if (!matchesMagicBytes(media.mime, rawBytes))
+      if (!matchesMagicBytes(media.mime, rawBytes)) {
+        await this.erase(media.upload_key).catch(() => undefined);
         throw new ApiError('UPLOAD_CONTENT_TYPE_MISMATCH', 422);
+      }
 
-      const optimized = await optimizeUploadedImage(
-        rawBytes,
-        media.mime,
-        library ? 'library' : 'avatar',
-      );
+      let optimized;
+      try {
+        optimized = await optimizeUploadedImage(
+          rawBytes,
+          media.mime,
+          library ? 'library' : 'avatar',
+        );
+      } catch (error) {
+        await this.erase(media.upload_key).catch(() => undefined);
+        throw error;
+      }
       finalMime = optimized.mime;
       finalSize = optimized.size;
       optimizedMeta = {
@@ -218,8 +240,10 @@ export class MediaService {
         }),
       );
       const bytes = Buffer.from(await prefix.Body!.transformToByteArray());
-      if (!matchesMagicBytes(media.mime, bytes))
+      if (!matchesMagicBytes(media.mime, bytes)) {
+        await this.erase(media.upload_key).catch(() => undefined);
         throw new ApiError('UPLOAD_CONTENT_TYPE_MISMATCH', 422);
+      }
 
       await client.send(
         new CopyObjectCommand({
@@ -288,6 +312,22 @@ export class MediaService {
             expiresIn: 300,
           }
         : {}),
+    };
+  }
+  async presignReadyKey(storageKey: string): Promise<{
+    downloadUrl: string;
+    expiresIn: number;
+  }> {
+    return {
+      downloadUrl: await getSignedUrl(
+        this.presignClient(),
+        new GetObjectCommand({
+          Bucket: environment().S3_BUCKET,
+          Key: storageKey,
+        }),
+        { expiresIn: 300 },
+      ),
+      expiresIn: 300,
     };
   }
   async erase(key: string) {

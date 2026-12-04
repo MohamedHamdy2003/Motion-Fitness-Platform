@@ -147,6 +147,13 @@ export class ErrorFilter implements ExceptionFilter {
         );
       }
     }
+    if (status >= 500) {
+      const errName = error instanceof Error ? error.name : typeof error;
+      const errCode = pg.code || (error instanceof ApiError ? error.code : '');
+      process.stderr.write(
+        `[api-error] ${req.method} ${req.path} status=${status} requestId=${req.requestId} err=${errName}${errCode ? ` code=${errCode}` : ''}\n`,
+      );
+    }
     res.status(status).json({
       code:
         error instanceof ApiError

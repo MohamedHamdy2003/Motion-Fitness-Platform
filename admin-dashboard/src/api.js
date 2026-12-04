@@ -186,6 +186,7 @@ function createSession({
       body: { refreshToken: tokens.refreshToken },
     })
       .then((next) => {
+        if (closed) return;
         tokens = {
           accessToken: next.accessToken,
           refreshToken: next.refreshToken,
@@ -236,9 +237,15 @@ function createSession({
   async function signOut() {
     try {
       await api('/auth/logout', { method: 'POST' });
-    } finally {
       cleanup();
       clearStoredSession();
+    } catch (error) {
+      if (error?.status === 401 || error?.status === 403) {
+        cleanup();
+        clearStoredSession();
+        return;
+      }
+      throw error;
     }
   }
 
@@ -262,12 +269,14 @@ export async function login(email, password, onExpired) {
     await session.api('/admin/programs?limit=1');
   } catch (error) {
     await session.signOut().catch(() => {});
+    session.destroy();
     throw error;
   }
   return {
     api: session.api,
     email: session.email,
     signOut: session.signOut,
+    destroy: session.destroy,
     getAccessToken: session.getAccessToken,
   };
 }
@@ -296,6 +305,7 @@ export async function restoreSession(onExpired) {
       api: session.api,
       email: session.email,
       signOut: session.signOut,
+      destroy: session.destroy,
       getAccessToken: session.getAccessToken,
     };
   } catch (error) {
@@ -308,6 +318,7 @@ export async function restoreSession(onExpired) {
       api: session.api,
       email: session.email,
       signOut: session.signOut,
+      destroy: session.destroy,
       getAccessToken: session.getAccessToken,
     };
   }

@@ -64,7 +64,8 @@ export class SocialService {
       provider,
       (provider === 'GOOGLE' ? env.GOOGLE_CLIENT_IDS : env.APPLE_CLIENT_IDS)
         .split(',')
-        .map((v) => v.trim()),
+        .map((v) => v.trim())
+        .filter(Boolean),
     );
   }
   async clientSecret(clientId: string) {
@@ -112,6 +113,29 @@ export class SocialService {
       environment().APPLE_ENCRYPTION_KEY,
     );
   }
+  private async assertChallengePending(
+    provider: Provider,
+    input: SocialInput,
+    claims: JWTPayload,
+    purpose: string,
+    userId?: string,
+  ) {
+    const [pending] = await query(
+      this.db,
+      `SELECT id FROM auth_challenges
+       WHERE id=$1 AND provider=$2 AND purpose=$3 AND nonce_hash=$4
+         AND user_id IS NOT DISTINCT FROM $5
+         AND consumed_at IS NULL AND expires_at>now()`,
+      [
+        input.challengeId,
+        provider,
+        purpose,
+        hash(String(claims.nonce)),
+        userId || null,
+      ],
+    );
+    if (!pending) throw new ApiError('INVALID_OR_REUSED_CHALLENGE', 401);
+  }
   async consumeChallenge(
     m: EntityManager,
     provider: Provider,
@@ -135,6 +159,9 @@ export class SocialService {
   }
   async signIn(provider: Provider, input: SocialInput) {
     const claims = await this.verify(provider, input.idToken);
+    if (provider === 'APPLE') {
+      await this.assertChallengePending(provider, input, claims, 'SIGN_IN');
+    }
     const appleToken =
       provider === 'APPLE'
         ? await this.exchangeApple(input.authorizationCode || '', claims)
@@ -208,6 +235,15 @@ export class SocialService {
     proof: string,
   ) {
     const claims = await this.verify(provider, input.idToken);
+    if (provider === 'APPLE') {
+      await this.assertChallengePending(
+        provider,
+        input,
+        claims,
+        'LINK',
+        p.userId,
+      );
+    }
     const appleToken =
       provider === 'APPLE'
         ? await this.exchangeApple(input.authorizationCode || '', claims)
@@ -224,7 +260,7 @@ export class SocialService {
           p.userId,
           provider,
           claims.sub,
-          typeof claims.email === 'string' ? claims.email : null,
+          typeof claims.email === 'string' ? claims.email.toLowerCase() : null,
           appleToken,
         ],
       );
@@ -238,6 +274,15 @@ export class SocialService {
     purpose: 'LINK' | 'DELETE',
   ) {
     const claims = await this.verify(provider, input.idToken);
+    if (provider === 'APPLE') {
+      await this.assertChallengePending(
+        provider,
+        input,
+        claims,
+        'REAUTHENTICATE',
+        p.userId,
+      );
+    }
     const appleToken =
       provider === 'APPLE'
         ? await this.exchangeApple(input.authorizationCode || '', claims)

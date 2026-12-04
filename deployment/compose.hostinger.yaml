@@ -1,12 +1,38 @@
 services:
   postgres:
     image: postgres:17-alpine
+    shm_size: 256m
+    mem_limit: 2g
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - wal_compression=lz4
+      - -c
+      - max_connections=60
+      - -c
+      - idle_in_transaction_session_timeout=30000
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-motion}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.hostinger}
       POSTGRES_DB: ${POSTGRES_DB:-motion}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    networks: [data]
+    security_opt: ['no-new-privileges:true']
     restart: unless-stopped
     init: true
     stop_grace_period: 30s
@@ -28,6 +54,7 @@ services:
 
   storage:
     image: rustfs/rustfs:1.0.7
+    mem_limit: 1g
     environment:
       RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: 0.0.0.0:9000
@@ -36,6 +63,8 @@ services:
       RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:?Set S3_SECRET_ACCESS_KEY in .env.hostinger}
     volumes:
       - storage_data:/data
+    networks: [edge]
+    security_opt: ['no-new-privileges:true']
     restart: unless-stopped
     init: true
     stop_grace_period: 20s
@@ -54,8 +83,10 @@ services:
   ai:
     image: ${MOTION_AI_IMAGE:-motion-ai:local}
     profiles: ['ai']
+    mem_limit: 768m
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
       AI_SERVICE_HOST: 0.0.0.0
       AI_SERVICE_PORT: 3001
       AI_MODEL: ${AI_MODEL:-google/gemini-2.5-flash}
@@ -63,13 +94,14 @@ services:
       AI_RETENTION_APPROVED: ${AI_RETENTION_APPROVED:-false}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
+    networks: [edge]
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp]
     security_opt: ['no-new-privileges:true']
     cap_drop: [ALL]
     init: true
-    stop_grace_period: 20s
+    stop_grace_period: 15s
     logging:
       driver: json-file
       options:
@@ -90,11 +122,14 @@ services:
 
   api:
     image: ${MOTION_IMAGE:?Run deployment/deploy-hostinger.sh}
+    mem_limit: 1g
     env_file: ../.env.hostinger
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=768
       PORT: 3100
       TRUST_PROXY: 'true'
+    networks: [edge, data]
     depends_on:
       postgres:
         condition: service_healthy
@@ -127,6 +162,8 @@ services:
 
   admin:
     image: ${MOTION_ADMIN_IMAGE:-motion-admin:local}
+    mem_limit: 256m
+    networks: [edge]
     restart: unless-stopped
     read_only: true
     tmpfs: [/tmp, /var/cache/nginx]
@@ -152,6 +189,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    mem_limit: 256m
     environment:
       API_DOMAIN: ${API_DOMAIN:-motionkw.tech}
       STORAGE_DOMAIN: ${STORAGE_DOMAIN:-storage.motionkw.tech}
@@ -160,6 +198,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks: [edge]
     depends_on:
       api:
         condition: service_healthy
@@ -167,12 +206,30 @@ services:
         condition: service_healthy
       storage:
         condition: service_healthy
+    security_opt: ['no-new-privileges:true']
     restart: unless-stopped
+    init: true
+    stop_grace_period: 15s
     logging:
       driver: json-file
       options:
         max-size: '10m'
         max-file: '3'
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -qO- http://127.0.0.1:2019/config/ >/dev/null 2>&1 || exit 1',
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+
+networks:
+  edge:
+  data:
+    internal: true
 
 volumes:
   postgres_data:

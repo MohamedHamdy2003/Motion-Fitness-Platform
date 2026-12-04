@@ -92,30 +92,32 @@ export class SupportService {
   }
 
   async listUserLegalAcceptances(userId: string) {
-    const items = await query(
-      this.db,
-      `SELECT a.id, a.legal_document_id AS "documentId",
-              d.type, d.version, d.locale, d.title, d.active,
-              a.accepted_at AS "acceptedAt"
-       FROM legal_acceptances a
-       JOIN legal_documents d ON d.id = a.legal_document_id
-       WHERE a.user_id = $1
-       ORDER BY a.accepted_at DESC`,
-      [userId],
-    );
-    const activeDocuments = await query(
-      this.db,
-      `SELECT d.id, d.type, d.version, d.locale, d.title,
-              d.published_at AS "publishedAt",
-              (a.id IS NOT NULL) AS accepted,
-              a.accepted_at AS "acceptedAt"
-       FROM legal_documents d
-       LEFT JOIN legal_acceptances a
-         ON a.legal_document_id = d.id AND a.user_id = $1
-       WHERE d.active
-       ORDER BY d.locale ASC, d.type ASC`,
-      [userId],
-    );
+    const [items, activeDocuments] = await Promise.all([
+      query(
+        this.db,
+        `SELECT a.id, a.legal_document_id AS "documentId",
+                d.type, d.version, d.locale, d.title, d.active,
+                a.accepted_at AS "acceptedAt"
+         FROM legal_acceptances a
+         JOIN legal_documents d ON d.id = a.legal_document_id
+         WHERE a.user_id = $1
+         ORDER BY a.accepted_at DESC`,
+        [userId],
+      ),
+      query(
+        this.db,
+        `SELECT d.id, d.type, d.version, d.locale, d.title,
+                d.published_at AS "publishedAt",
+                (a.id IS NOT NULL) AS accepted,
+                a.accepted_at AS "acceptedAt"
+         FROM legal_documents d
+         LEFT JOIN legal_acceptances a
+           ON a.legal_document_id = d.id AND a.user_id = $1
+         WHERE d.active
+         ORDER BY d.locale ASC, d.type ASC`,
+        [userId],
+      ),
+    ]);
     return { items, activeDocuments };
   }
 

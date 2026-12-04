@@ -1,10 +1,10 @@
 # خريطة ربط Customer Endpoints بترقيم Frames في Figma
 
-هذا الملف يربط جميع **Customer Endpoints (94 مساراً)** بترقيم الشاشات (**Frames**) في تصميم [Motion_final على Figma](https://www.figma.com/design/sLcfgjjTtR6tUSHRapC3MK/Motion_final?node-id=0-1&p=f&t=sJEmXWFDWFYHoUCJ-0) من اليسار إلى اليمين (`Frame 1` حتى `Frame 86` وفق [FIGMA_FRAME_AUDIT_AR.md](./FIGMA_FRAME_AUDIT_AR.md))، ومرتّب تصاعدياً حسب رقم الـ Frame.
+هذا الملف يربط جميع **Customer Endpoints** بترقيم الشاشات (**Frames**) في تصميم [Motion_final على Figma](https://www.figma.com/design/sLcfgjjTtR6tUSHRapC3MK/Motion_final?node-id=0-1&p=f&t=sJEmXWFDWFYHoUCJ-0) من اليسار إلى اليمين (`Frame 1` حتى `Frame 86`)، ومرتّب تصاعدياً حسب رقم الـ Frame.
 
 > **ملاحظة:**
 >
-> - **رابط Swagger للموبايل (Customer):** `https://13.49.114.20/api/v1/docs` (الاختيار الافتراضي: `Customer (Mobile App)`).
+> - **رابط Swagger للموبايل (Customer):** `https://motionkw.tech/api/v1/docs` (الاختيار الافتراضي: `Customer (Mobile App)`).
 > - شاشات الاشتراكات والدفع (`Frames 23–29, 31, 33, 34, 54, 55, 66`) وشاشات العرض المحلية فقط بدون API (`Frames 2, 8, 17, 18, 30, 35, 49–51, 57, 65, 67–70, 85, 86`) لا تستدعي Endpoints مباشرة.
 
 ---
@@ -63,6 +63,8 @@
 |      41       | صندوق الإشعارات                    |  `GET`   | `/api/v1/me/notifications`                                                | عرض قائمة الإشعارات وعدد غير المقروء                                               |
 |      41       | صندوق الإشعارات                    |  `PUT`   | `/api/v1/me/notifications/{id}/read`                                      | تعليم إشعار محدد كمقروء                                                            |
 |      41       | صندوق الإشعارات                    |  `POST`  | `/api/v1/me/notifications/read-all`                                       | تعليم كافة الإشعارات كمقروءة                                                       |
+|      41       | صندوق الإشعارات (FCM)              |  `PUT`   | `/api/v1/me/push-tokens`                                                  | تسجيل أو تحديث توكن FCM للجهاز لاستقبال إشعارات Push                               |
+|      82       | تسجيل الخروج (FCM)                 | `DELETE` | `/api/v1/me/push-tokens`                                                  | إلغاء تسجيل توكن FCM للجهاز عند تسجيل الخروج                                       |
 |      42       | قائمة برامج التمرين                |  `GET`   | `/api/v1/me/program`                                                      | عرض تفاصيل البرنامج التدريبي المعين للمستخدم                                       |
 |      43       | شهور البرنامج                      |  `GET`   | `/api/v1/me/program/months`                                               | عرض شهور البرنامج وحالة القفل/الفتح ونسبة الإنجاز                                  |
 |      44       | أسابيع وأيام الشهر                 |  `GET`   | `/api/v1/me/program/months/{monthId}/weeks`                               | عرض أسابيع شهر محدد                                                                |

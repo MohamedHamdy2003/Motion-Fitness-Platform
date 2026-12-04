@@ -21,25 +21,27 @@ export class NotificationsService {
   ) {}
 
   async list(userId: string, input: z.infer<typeof notificationsQuery>) {
-    const items = await query(
-      this.db,
-      `SELECT id, type, title, body, payload,
-              read_at AS "readAt", created_at AS "createdAt"
-       FROM notifications
-       WHERE user_id=$1 AND ($2::boolean IS FALSE OR read_at IS NULL)
-       ORDER BY created_at DESC, id DESC
-       LIMIT $3 OFFSET $4`,
-      [userId, Boolean(input.unreadOnly), input.limit, input.offset],
-    );
-    const [counts] = await query(
-      this.db,
-      `SELECT count(*) FILTER (WHERE read_at IS NULL)::integer AS "unreadCount"
-       FROM notifications WHERE user_id=$1`,
-      [userId],
-    );
+    const [items, counts] = await Promise.all([
+      query(
+        this.db,
+        `SELECT id, type, title, body, payload,
+                read_at AS "readAt", created_at AS "createdAt"
+         FROM notifications
+         WHERE user_id=$1 AND ($2::boolean IS FALSE OR read_at IS NULL)
+         ORDER BY created_at DESC, id DESC
+         LIMIT $3 OFFSET $4`,
+        [userId, Boolean(input.unreadOnly), input.limit, input.offset],
+      ),
+      query(
+        this.db,
+        `SELECT count(*) FILTER (WHERE read_at IS NULL)::integer AS "unreadCount"
+         FROM notifications WHERE user_id=$1`,
+        [userId],
+      ),
+    ]);
     return {
       items,
-      unreadCount: counts?.unreadCount ?? 0,
+      unreadCount: counts[0]?.unreadCount ?? 0,
       limit: input.limit,
       offset: input.offset,
     };
@@ -109,6 +111,18 @@ export class NotificationsService {
         input.appVersion ?? null,
         input.locale ?? null,
       ],
+    );
+    await query(
+      this.db,
+      `DELETE FROM user_push_tokens
+       WHERE user_id = $1
+         AND id NOT IN (
+           SELECT id FROM user_push_tokens
+           WHERE user_id = $1
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 20
+         )`,
+      [userId],
     );
     return {
       ...saved,

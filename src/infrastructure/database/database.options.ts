@@ -14,6 +14,7 @@ import { BilingualFaqWithoutSlug1793448029000 } from './migrations/1793448029000
 import { UserSuspendedStatus1793448030000 } from './migrations/1793448030000-UserSuspendedStatus';
 import { PerformanceIndexes1793448031000 } from './migrations/1793448031000-PerformanceIndexes';
 import { UserPushTokens1793448032000 } from './migrations/1793448032000-UserPushTokens';
+import { QueryIndexTuning1793448033000 } from './migrations/1793448033000-QueryIndexTuning';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -39,11 +40,6 @@ import { AvatarUploadKeys1793318401000 } from './migrations/1793318401000-Avatar
 import { RemoveBodyFat1793404800000 } from './migrations/1793404800000-RemoveBodyFat';
 import { CurrentProfileWeight1793404801000 } from './migrations/1793404801000-CurrentProfileWeight';
 import { UserSchema } from '../../modules/auth/user.entity';
-import {
-  ProfileSchema,
-  InjurySchema,
-} from '../../modules/profiles/profile.entity';
-import { MediaSchema } from '../../modules/media/media.entity';
 export function databaseOptions(): DataSourceOptions {
   const env = environment();
   const url = new URL(env.DATABASE_URL);
@@ -62,7 +58,7 @@ export function databaseOptions(): DataSourceOptions {
               : {}),
           }
         : false,
-    entities: [UserSchema, ProfileSchema, InjurySchema, MediaSchema],
+    entities: [UserSchema],
     migrations: [
       Initial1793318400000,
       AvatarUploadKeys1793318401000,
@@ -101,6 +97,7 @@ export function databaseOptions(): DataSourceOptions {
       UserSuspendedStatus1793448030000,
       PerformanceIndexes1793448031000,
       UserPushTokens1793448032000,
+      QueryIndexTuning1793448033000,
     ],
     synchronize: false,
     migrationsRun: false,
@@ -109,6 +106,9 @@ export function databaseOptions(): DataSourceOptions {
       max: 20,
       idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 10000,
+      statement_timeout: 30000,
+      query_timeout: 30000,
+      idle_in_transaction_session_timeout: 30000,
     },
   };
 }

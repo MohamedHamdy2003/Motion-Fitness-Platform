@@ -1,12 +1,17 @@
-import '@fontsource/ibm-plex-sans-arabic/400.css';
-import '@fontsource/ibm-plex-sans-arabic/500.css';
-import '@fontsource/ibm-plex-sans-arabic/600.css';
-import '@fontsource/ibm-plex-sans-arabic/700.css';
+import '@fontsource/ibm-plex-sans-arabic/arabic-400.css';
+import '@fontsource/ibm-plex-sans-arabic/arabic-500.css';
+import '@fontsource/ibm-plex-sans-arabic/arabic-600.css';
+import '@fontsource/ibm-plex-sans-arabic/arabic-700.css';
+import '@fontsource/ibm-plex-sans-arabic/latin-400.css';
+import '@fontsource/ibm-plex-sans-arabic/latin-500.css';
+import '@fontsource/ibm-plex-sans-arabic/latin-600.css';
+import '@fontsource/ibm-plex-sans-arabic/latin-700.css';
 import './tokens.css';
 import './styles.css';
 
 import { createRoot } from 'react-dom/client';
 import {
+  Component,
   lazy,
   Suspense,
   useCallback,
@@ -389,7 +394,10 @@ function App() {
     let alive = true;
     restoreSession(handleExpired)
       .then((active) => {
-        if (!alive) return;
+        if (!alive) {
+          active?.destroy?.();
+          return;
+        }
         if (active) {
           setSession(active);
           writeRouteToHistory(routeRef.current, { replace: true });
@@ -519,6 +527,7 @@ function App() {
 
   async function confirmLogOut() {
     await session.signOut();
+    setLogoutOpen(false);
     setDirty(false);
     setSession(null);
     setRoute({ section: 'analytics' });
@@ -528,7 +537,8 @@ function App() {
   }
 
   function forceLocalLogOut() {
-    window.localStorage.removeItem('motion.admin.session.v1');
+    session?.destroy?.();
+    setLogoutOpen(false);
     setDirty(false);
     setSession(null);
     setRoute({ section: 'analytics' });
@@ -572,11 +582,11 @@ function App() {
       data-sidebar-collapsed={collapsed}
       data-fullscreen={fullscreen || undefined}
     >
-      <a className="skip-link" href="#main" inert={mobileOpen ? '' : undefined}>
+      <a className="skip-link" href="#main" inert={mobileOpen}>
         تخطّي إلى المحتوى الرئيسي
       </a>
 
-      <div className="mobile-top" inert={mobileOpen ? '' : undefined}>
+      <div className="mobile-top" inert={mobileOpen}>
         <Brand />
         <button
           ref={menuTriggerRef}
@@ -644,7 +654,7 @@ function App() {
         id="main"
         ref={mainRef}
         tabIndex="-1"
-        inert={mobileOpen ? '' : undefined}
+        inert={mobileOpen}
       >
         <header className="topbar">
           <div className="topbar-start">
@@ -701,61 +711,65 @@ function App() {
           data-route={section.key}
         >
           <Notice text={notice} />
-          <Suspense
-            fallback={
-              <div className="loading-list" role="status">
-                <span className="spinner" /> جارٍ تحميل الصفحة…
-              </div>
-            }
+          <WorkspaceErrorBoundary
+            resetKey={`${section.key}-${route.id || (route.new ? 'new' : 'list')}`}
           >
-            {section.key === 'analytics' ? (
-              <AnalyticsStudio
-                api={session.api}
-                onNavigate={navigate}
-                realtimeTick={revisions.analytics || 0}
-              />
-            ) : section.key === 'users' ? (
-              <UsersStudio
-                api={session.api}
-                realtimeTick={revisions.users || 0}
-              />
-            ) : section.key === 'matching' ? (
-              <MatchingStudio
-                api={session.api}
-                realtimeTick={revisions.matching || 0}
-              />
-            ) : section.key === 'support' ? (
-              <SupportStudio
-                api={session.api}
-                realtimeTick={revisions.support || 0}
-              />
-            ) : navigatingEditor ? (
-              section.key === 'programs' ? (
-                <ProgramEditor
-                  id={route.id}
+            <Suspense
+              fallback={
+                <div className="loading-list" role="status">
+                  <span className="spinner" /> جارٍ تحميل الصفحة…
+                </div>
+              }
+            >
+              {section.key === 'analytics' ? (
+                <AnalyticsStudio
                   api={session.api}
-                  onBack={onBack}
-                  onDirty={setDirty}
+                  onNavigate={navigate}
+                  realtimeTick={revisions.analytics || 0}
                 />
+              ) : section.key === 'users' ? (
+                <UsersStudio
+                  api={session.api}
+                  realtimeTick={revisions.users || 0}
+                />
+              ) : section.key === 'matching' ? (
+                <MatchingStudio
+                  api={session.api}
+                  realtimeTick={revisions.matching || 0}
+                />
+              ) : section.key === 'support' ? (
+                <SupportStudio
+                  api={session.api}
+                  realtimeTick={revisions.support || 0}
+                />
+              ) : navigatingEditor ? (
+                section.key === 'programs' ? (
+                  <ProgramEditor
+                    id={route.id}
+                    api={session.api}
+                    onBack={onBack}
+                    onDirty={setDirty}
+                  />
+                ) : (
+                  <LibraryEditor
+                    section={section}
+                    id={route.id}
+                    api={session.api}
+                    onBack={onBack}
+                    onDirty={setDirty}
+                  />
+                )
               ) : (
-                <LibraryEditor
+                <LibraryPage
                   section={section}
-                  id={route.id}
                   api={session.api}
-                  onBack={onBack}
-                  onDirty={setDirty}
+                  realtimeTick={revisions[section.key] || 0}
+                  onOpen={(id) => navigate({ section: section.key, id })}
+                  onCreate={() => navigate({ section: section.key, new: true })}
                 />
-              )
-            ) : (
-              <LibraryPage
-                section={section}
-                api={session.api}
-                realtimeTick={revisions[section.key] || 0}
-                onOpen={(id) => navigate({ section: section.key, id })}
-                onCreate={() => navigate({ section: section.key, new: true })}
-              />
-            )}
-          </Suspense>
+              )}
+            </Suspense>
+          </WorkspaceErrorBoundary>
         </div>
 
         <footer className="main-footer">
@@ -765,6 +779,39 @@ function App() {
       </main>
     </div>
   );
+}
+
+class WorkspaceErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="empty-state" role="alert">
+          <h3>حدث خطأ غير متوقع في عرض هذه الصفحة</h3>
+          <p>يمكنك إعادة المحاولة أو الانتقال إلى قسم آخر.</p>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => this.setState({ hasError: false })}
+          >
+            إعادة المحاولة
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 function SignIn({ onSignIn, onExpired, notice }) {

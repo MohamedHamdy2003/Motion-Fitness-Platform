@@ -5,11 +5,17 @@ import { randomUUID, randomInt, createHmac } from 'node:crypto';
 import * as argon2 from 'argon2';
 import jwt from 'jsonwebtoken';
 import { ApiError, Principal } from '../../common/http';
-import { hash, randomToken } from '../../common/crypto';
+import { equal, hash, randomToken } from '../../common/crypto';
 import { environment } from '../../config/environment';
 import { MailService } from '../../infrastructure/mail/mail.service';
 import { User, UserSchema } from './user.entity';
 import { initializeUser } from './initialize-user';
+
+let dummyPasswordHashPromise: Promise<string> | undefined;
+function getDummyPasswordHash(): Promise<string> {
+  dummyPasswordHashPromise ||= argon2.hash('unavailable-account-password');
+  return dummyPasswordHashPromise;
+}
 
 @Injectable()
 export class AuthService {
@@ -98,13 +104,10 @@ export class AuthService {
     const candidate = await this.db
       .getRepository(UserSchema)
       .findOneBy({ email_normalized: email });
-    // Perform a real KDF for unknown accounts too, reducing account-existence timing differences.
+    // Perform a single constant-cost KDF verification for unknown accounts to avoid timing oracles and 2x DoS cost.
     const valid = candidate?.password_hash
       ? await argon2.verify(candidate.password_hash, password)
-      : await argon2.verify(
-          await argon2.hash('unavailable-account-password'),
-          password,
-        );
+      : await argon2.verify(await getDummyPasswordHash(), password);
     if (!valid || !candidate || candidate.status !== 'ACTIVE')
       throw new ApiError(
         'INVALID_CREDENTIALS',
@@ -148,6 +151,7 @@ export class AuthService {
         `SELECT * FROM auth_refresh_tokens WHERE token_hash=$1 FOR UPDATE`,
         [hash(value)],
       );
+      if (!s || !t) return null;
       if (t.consumed_at) {
         await query(
           m,
@@ -244,7 +248,7 @@ export class AuthService {
         [u.id, purpose],
       );
       if (!t || t.attempts >= 5) return null;
-      const valid = t.token_hash === this.otpHash(u.id, purpose, value);
+      const valid = equal(t.token_hash, this.otpHash(u.id, purpose, value));
       await query(
         m,
         `UPDATE verification_tokens SET attempts=attempts+1,consumed_at=CASE WHEN $2 OR attempts>=4 THEN now() ELSE consumed_at END WHERE id=$1`,
@@ -288,7 +292,7 @@ export class AuthService {
         `UPDATE verification_tokens SET consumed_at=now() WHERE token_hash=$1 AND purpose='PASSWORD_RESET' AND NOT is_otp AND consumed_at IS NULL AND expires_at>now() RETURNING user_id`,
         [hash(value)],
       );
-      if (!t || !u.password_hash || u.status !== 'ACTIVE')
+      if (!u || !t || !u.password_hash || u.status !== 'ACTIVE')
         throw new ApiError('INVALID_RESET_TOKEN');
       await this.replacePassword(m, u.id, encoded);
     });
@@ -313,7 +317,8 @@ export class AuthService {
         p.userId,
       ]);
       await this.activeSession(m, p);
-      if (!u.password_hash) throw new ApiError('PASSWORD_LOGIN_NOT_ENABLED');
+      if (!u || !u.password_hash)
+        throw new ApiError('PASSWORD_LOGIN_NOT_ENABLED');
       if (!(await argon2.verify(u.password_hash, current)))
         throw new ApiError(
           'CURRENT_PASSWORD_INCORRECT',

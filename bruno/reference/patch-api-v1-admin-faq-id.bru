@@ -5,11 +5,18 @@ meta {
 }
 
 patch {
-  url: {{baseUrl}}/admin/faq/:id
+  url: {{baseUrl}}/admin/faq/{{faqId}}
   body: json
   auth: bearer
 }
 
 auth:bearer {
   token: {{accessToken}}
+}
+
+body:json {
+  {
+    "displayOrder": 2,
+    "active": true
+  }
 }
