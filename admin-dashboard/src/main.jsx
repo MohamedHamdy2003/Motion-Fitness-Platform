@@ -616,7 +616,6 @@ function App() {
         sections={sections}
         section={section.key}
         onNavigate={navigate}
-        session={session}
         collapsed={collapsed}
         onToggleCollapsed={() => setCollapsed((value) => !value)}
         mobileOpen={mobileOpen}

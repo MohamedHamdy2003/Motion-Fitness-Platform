@@ -595,27 +595,6 @@ fieldset,
   flex-shrink: 0;
 }
 
-.sidebar-account {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 7px 11px;
-  border-radius: 10px;
-  background: var(--surface-elevated);
-  border: 1px solid var(--brand-border);
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--brand-muted);
-  min-width: 0;
-  overflow: hidden;
-}
-
-.sidebar-account span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* =========================================================
    3-STAGE ANIMATED THEME SWITCHER (CLASSIC / MOTION LIME / FIGMA DARK)
    ========================================================= */
@@ -860,14 +839,12 @@ fieldset,
   }
   .app-shell[data-sidebar-collapsed='true'] .sidebar nav button,
   .app-shell[data-sidebar-collapsed='true'] .sidebar-toggle,
-  .app-shell[data-sidebar-collapsed='true'] .sidebar-account,
   .app-shell[data-sidebar-collapsed='true'] .logout {
     justify-content: center;
     padding-inline: 0;
     gap: 0;
   }
-  .app-shell[data-sidebar-collapsed='true'] .sidebar .nav-label,
-  .app-shell[data-sidebar-collapsed='true'] .sidebar-account span {
+  .app-shell[data-sidebar-collapsed='true'] .sidebar .nav-label {
     width: 0;
     opacity: 0;
     translate: 8px 0;
@@ -1567,6 +1544,14 @@ tbody tr:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 24px;
+}
+
+.matching-divider {
+  width: 100%;
+  height: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--brand-border);
 }
 
 .sim-field-grid {

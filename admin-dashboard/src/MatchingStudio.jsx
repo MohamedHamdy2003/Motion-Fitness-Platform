@@ -304,11 +304,11 @@ export function MatchingStudio({ api, onDirty, realtimeTick = 0 }) {
 
             <form onSubmit={handleSaveAndActivate}>
               <Field
-                label="إرشادات المقارنة للموديل"
                 hint="يمكنك كتابة القواعد بالعربية أو الإنجليزية ثم الضغط على «مراجعة وصياغة بالذكاء الاصطناعي» لتنظيمها وكشف أي تعارضات قبل الحفظ."
                 full
               >
                 <textarea
+                  aria-label="قواعد المطابقة"
                   dir="auto"
                   rows="9"
                   value={instructions}
@@ -473,6 +473,8 @@ export function MatchingStudio({ api, onDirty, realtimeTick = 0 }) {
             )}
           </div>
         </section>
+
+        <hr className="matching-divider" aria-hidden="true" />
 
         <section className="editor-panel">
           <div className="editor-body">
