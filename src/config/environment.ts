@@ -47,7 +47,6 @@ const schema = z.object({
     .max(100000)
     .default(600),
   SWAGGER_ENABLED: z.enum(['true', 'false']).default('true'),
-  S3_AUTH_MODE: z.enum(['static', 'iam']).default('static'),
   S3_ENDPOINT: z.string().default(''),
   S3_PUBLIC_ENDPOINT: z.string().default(''),
   S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),
@@ -55,6 +54,15 @@ const schema = z.object({
   S3_BUCKET: z.string().default(''),
   S3_ACCESS_KEY_ID: z.string().default(''),
   S3_SECRET_ACCESS_KEY: z.string().default(''),
+  HOSTINGER_API_TOKEN: z.string().default(''),
+  HOSTINGER_SUBSCRIPTION_ID: z.string().default(''),
+  HOSTINGER_RENEWAL_DATE: z
+    .string()
+    .regex(/^$|^\d{4}-\d{2}-\d{2}$/)
+    .default(''),
+  HOSTINGER_BILLING_DAY: z
+    .union([z.literal(''), z.coerce.number().int().min(1).max(31)])
+    .default(''),
   FCM_SERVICE_ACCOUNT_BASE64: z.string().default(''),
   FCM_PROJECT_ID: z.string().default(''),
   FCM_CLIENT_EMAIL: z.string().default(''),

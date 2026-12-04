@@ -20,9 +20,9 @@ import {
   useState,
 } from 'react';
 import {
+  Activity,
   Apple,
   ArrowLeft,
-  BarChart3,
   Boxes,
   Dumbbell,
   FolderKanban,
@@ -74,11 +74,11 @@ const UsersStudio = lazy(() =>
 const sections = [
   {
     key: 'analytics',
-    label: 'التحليلات وصحة النظام',
+    label: 'صحة النظام',
     singular: 'تقرير',
-    Icon: BarChart3,
+    Icon: Activity,
     intro:
-      'متابعة استهلاك Gemini API، التكلفة التقديرية، جاهزية السيرفر، وحالة التكاملات الحية.',
+      'متابعة استهلاك التوكنز والتكلفة التقديرية لوكلاء الذكاء الاصطناعي، زمن تشغيل الخادم، وجاهزية تكاملات الخدمات الخارجية.',
   },
   {
     key: 'users',
@@ -86,7 +86,7 @@ const sections = [
     singular: 'متدرب',
     Icon: Users,
     intro:
-      'إدارة حسابات المتدربين المسجلين وبرامجهم النشطة وإيقاف أو حذف الحسابات التجريبية.',
+      'تحليلات المتدربين، قمع التحويل والالتزام، وإدارة حسابات المتدربين المسجّلين وبرامجهم النشطة.',
   },
   {
     key: 'programs',
@@ -730,6 +730,7 @@ function App() {
               ) : section.key === 'users' ? (
                 <UsersStudio
                   api={session.api}
+                  onNavigate={navigate}
                   realtimeTick={revisions.users || 0}
                 />
               ) : section.key === 'matching' ? (

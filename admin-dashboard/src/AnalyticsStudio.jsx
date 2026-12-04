@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
+  CalendarClock,
   CheckCircle2,
-  Cloud,
+  ChevronDown,
   Cpu,
   Database,
   DollarSign,
+  HardDrive,
   KeyRound,
-  Layers3,
   Mail,
   Search,
   Server,
   ShieldCheck,
   Sparkles,
-  Users,
 } from 'lucide-react';
 import {
   AGENT_LABELS,
@@ -54,34 +55,122 @@ function formatUsd(val) {
 function integrationStatusMeta(value) {
   const upper = String(value || '').toUpperCase();
   if (upper === 'UP')
-    return { tone: 'PUBLISHED', pill: 'is-green', label: 'يعمل' };
+    return {
+      tone: 'PUBLISHED',
+      pill: 'is-green',
+      dot: 'is-green',
+      label: 'يعمل',
+    };
   if (upper === 'CONNECTED')
-    return { tone: 'PUBLISHED', pill: 'is-green', label: 'متصل' };
+    return {
+      tone: 'PUBLISHED',
+      pill: 'is-green',
+      dot: 'is-green',
+      label: 'متصل',
+    };
   if (upper === 'SUCCEEDED')
-    return { tone: 'PUBLISHED', pill: 'is-green', label: 'ناجح' };
+    return {
+      tone: 'PUBLISHED',
+      pill: 'is-green',
+      dot: 'is-green',
+      label: 'ناجح',
+    };
   if (upper === 'APPROVED')
-    return { tone: 'PUBLISHED', pill: 'is-green', label: 'مُفعّل' };
+    return {
+      tone: 'PUBLISHED',
+      pill: 'is-green',
+      dot: 'is-green',
+      label: 'مُفعّل',
+    };
   if (upper.startsWith('CONFIGURED'))
-    return { tone: 'PUBLISHED', pill: 'is-green', label: 'مُعدّ' };
+    return {
+      tone: 'PUBLISHED',
+      pill: 'is-green',
+      dot: 'is-green',
+      label: 'مُفعّل',
+    };
+  if (upper === 'DEGRADED')
+    return { tone: 'DRAFT', pill: 'is-amber', dot: 'is-amber', label: 'تحذير' };
   if (upper === 'LOCAL_CAPTURE')
-    return { tone: 'DRAFT', pill: 'is-amber', label: 'وضع محلي' };
+    return {
+      tone: 'DRAFT',
+      pill: 'is-amber',
+      dot: 'is-amber',
+      label: 'وضع محلي',
+    };
   if (upper === 'NOT_CONFIGURED' || upper === 'NOT_APPROVED')
-    return { tone: 'DRAFT', pill: 'is-amber', label: 'غير مُفعّل' };
+    return {
+      tone: 'DRAFT',
+      pill: 'is-amber',
+      dot: 'is-amber',
+      label: 'غير مُفعّل',
+    };
   if (upper === 'FAILED')
-    return { tone: 'ARCHIVED', pill: 'is-red', label: 'فشل' };
-  return { tone: 'ARCHIVED', pill: 'is-red', label: 'متوقف' };
+    return { tone: 'ARCHIVED', pill: 'is-red', dot: 'is-red', label: 'فشل' };
+  return { tone: 'ARCHIVED', pill: 'is-red', dot: 'is-red', label: 'متوقف' };
+}
+
+function formatRenewalBadge(renewal) {
+  if (
+    !renewal ||
+    renewal.daysRemaining === null ||
+    renewal.daysRemaining === undefined
+  ) {
+    return {
+      pill: '',
+      label: 'حدّد موعد التجديد',
+      title:
+        'أضف HOSTINGER_API_TOKEN أو HOSTINGER_BILLING_DAY أو HOSTINGER_RENEWAL_DATE في ملف .env.hostinger لإظهار العد التنازلي تلقائياً.',
+    };
+  }
+  const d = Number(renewal.daysRemaining);
+  const dateSuffix = renewal.nextRenewalDate
+    ? ` (${renewal.nextRenewalDate})`
+    : '';
+  const autoText =
+    renewal.autoRenew === true
+      ? ' · تجديد تلقائي مفعّل'
+      : renewal.autoRenew === false
+        ? ' · تجديد يدوي'
+        : '';
+  const title = `موعد التجديد القادم${dateSuffix}${autoText}`;
+
+  if (d < 0) {
+    return {
+      pill: 'is-red',
+      label: `متأخر ${Math.abs(d)} ${Math.abs(d) === 1 ? 'يوم' : 'أيام'}`,
+      title,
+    };
+  }
+  if (d === 0) {
+    return { pill: 'is-red', label: 'التجديد اليوم', title };
+  }
+  if (d === 1) {
+    return { pill: 'is-red', label: 'التجديد غداً', title };
+  }
+  if (d === 2) {
+    return { pill: 'is-red', label: 'التجديد بعد يومين', title };
+  }
+  if (d <= 7) {
+    return { pill: 'is-amber', label: `التجديد بعد ${d} أيام`, title };
+  }
+  return {
+    pill: 'is-green',
+    label: `التجديد بعد ${d} ${d <= 10 ? 'أيام' : 'يوماً'}`,
+    title,
+  };
 }
 
 function AnalyticsSkeleton() {
   return (
     <div
       className="rst-analytics"
-      aria-label="جارٍ تحميل مؤشرات النظام"
+      aria-label="جارٍ تحميل مؤشرات صحة النظام"
       aria-busy="true"
       role="status"
     >
-      <div className="rst-sk-grid">
-        {Array.from({ length: 6 }, (_, i) => (
+      <div className="rst-sk-grid rst-sk-grid-4">
+        {Array.from({ length: 4 }, (_, i) => (
           <div key={i} className="rst-sk-card" />
         ))}
       </div>
@@ -100,12 +189,14 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
   const [error, setError] = useState(null);
   const [callsPage, setCallsPage] = useState(0);
   const [callsSearch, setCallsSearch] = useState('');
+  const [reload, setReload] = useState(0);
 
   const lastLoadedDaysRef = useRef(null);
 
   useEffect(() => {
     const controller = new AbortController();
-    const silent = lastLoadedDaysRef.current === days && realtimeTick > 0;
+    const silent =
+      lastLoadedDaysRef.current === days && realtimeTick > 0 && reload === 0;
     if (!silent) setLoading(true);
     setError(null);
     void api(`/admin/analytics/overview?days=${days}`, {
@@ -124,11 +215,11 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
         if (!controller.signal.aborted && !silent) setLoading(false);
       });
     return () => controller.abort();
-  }, [api, days, realtimeTick]);
+  }, [api, days, realtimeTick, reload]);
 
   const summary = data?.geminiUsage?.summary;
-  const platform = data?.platform;
   const uptime = data?.uptime;
+  const hostinger = uptime?.hostinger;
   const dailySeries = data?.geminiUsage?.dailySeries || [];
   const byOperation = data?.geminiUsage?.byOperation || [];
   const recentCalls = data?.geminiUsage?.recentCalls || [];
@@ -148,41 +239,7 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
     ...byOperation.map((row) => Number(row.totalTokens) || 0),
   );
 
-  const engagementRows = platform
-    ? [
-        {
-          key: 'activeUsers',
-          label: 'المتدربون النشطون',
-          sub: `من إجمالي ${formatNumber(platform.totalUsers)} مستخدم مسجّل`,
-          value: Number(platform.activeUsers) || 0,
-        },
-        {
-          key: 'onboardedUsers',
-          label: 'مكتملو ملف التعريف (Onboarding)',
-          sub: 'حسابات جاهزة للمطابقة التلقائية',
-          value: Number(platform.onboardedUsers) || 0,
-        },
-        {
-          key: 'activeEnrollments',
-          label: 'الاشتراكات النشطة في البرامج',
-          sub: `${formatNumber(platform.publishedPrograms)} برنامج منشور حالياً`,
-          value: Number(platform.activeEnrollments) || 0,
-        },
-        {
-          key: 'completedWorkouts',
-          label: `جلسات التمرين المكتملة (${days} يوماً)`,
-          sub: 'الالتزام بالتمارين اليومية',
-          value: Number(platform.completedWorkouts) || 0,
-        },
-        {
-          key: 'completedMeals',
-          label: `الوجبات المكتملة (${days} يوماً)`,
-          sub: `${formatNumber(platform.checkIns)} متابعة وزن خلال الفترة`,
-          value: Number(platform.completedMeals) || 0,
-        },
-      ]
-    : [];
-  const maxEngagement = Math.max(1, ...engagementRows.map((r) => r.value));
+  const renewalBadge = formatRenewalBadge(hostinger?.renewal);
 
   const liveAlerts = [];
   if (uptime) {
@@ -197,112 +254,266 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
       liveAlerts.push({
         key: 'ai-down',
         tone: 'is-danger',
-        text: 'حاوية Gemini AI لا تستجيب حالياً',
+        text: 'خدمة الذكاء الاصطناعي لا تستجيب حالياً',
       });
     } else if (uptime.liveStatus.aiService.status === 'NOT_CONFIGURED') {
       liveAlerts.push({
         key: 'ai-unconfigured',
         tone: 'is-warning',
-        text: 'خدمة Gemini AI بانتظار استكمال إعداد المتغيرات',
+        text: 'خدمة الذكاء الاصطناعي بانتظار استكمال إعداد المتغيرات',
+      });
+    }
+    if (hostinger?.storageStatus === 'DOWN') {
+      liveAlerts.push({
+        key: 'storage-down',
+        tone: 'is-danger',
+        text: 'خدمة تخزين الوسائط على Hostinger لا تستجيب حالياً',
+      });
+    }
+    if (
+      hostinger?.renewal?.daysRemaining !== null &&
+      hostinger?.renewal?.daysRemaining !== undefined &&
+      hostinger.renewal.daysRemaining <= 3
+    ) {
+      liveAlerts.push({
+        key: 'hostinger-renewal',
+        tone: 'is-warning',
+        text: `تجديد خادم Hostinger قريب (${renewalBadge.label})`,
       });
     }
     if (summary?.latestCallFailed) {
       liveAlerts.push({
         key: 'ai-failures',
         tone: 'is-warning',
-        text: `فشل آخر استدعاء لـ Gemini (${formatNumber(summary.failedLast24h || 1)} فشل خلال آخر 24 ساعة)`,
-      });
-    }
-    if (uptime.integrations.s3Storage === 'NOT_CONFIGURED') {
-      liveAlerts.push({
-        key: 's3-info',
-        tone: 'is-info',
-        text: 'تخزين الوسائط S3 (RustFS) غير مُعدّ بعد',
+        text: `فشل آخر استدعاء للذكاء الاصطناعي (${formatNumber(summary.failedLast24h || 1)} فشل خلال آخر 24 ساعة)`,
       });
     }
   }
 
+  const serviceSummaryRows = uptime
+    ? [
+        {
+          key: 'hostinger',
+          name: 'استضافة Hostinger VPS',
+          status: hostinger?.status || uptime.integrations.hostinger || 'UP',
+          detail:
+            hostinger?.renewal?.daysRemaining != null
+              ? renewalBadge.label
+              : `تشغيل ${formatUptime(hostinger?.vpsUptimeSeconds ?? uptime.apiUptimeSeconds)}`,
+        },
+        {
+          key: 'database',
+          name: 'قاعدة البيانات PostgreSQL',
+          status: uptime.integrations.database,
+          detail: `${uptime.liveStatus.database.latencyMs}ms · توافر ${uptime.availability24h.databaseUptimePct}%`,
+        },
+        {
+          key: 'ai',
+          name: 'وكلاء الذكاء الاصطناعي',
+          status: uptime.integrations.geminiAi,
+          detail:
+            uptime.liveStatus.aiService.status === 'UP'
+              ? `${uptime.liveStatus.aiService.latencyMs}ms`
+              : integrationStatusMeta(uptime.integrations.geminiAi).label,
+        },
+        {
+          key: 'storage',
+          name: 'تخزين الوسائط (RustFS)',
+          status: hostinger?.storageStatus || uptime.integrations.s3Storage,
+          detail:
+            hostinger?.storageLatencyMs != null
+              ? `${hostinger.storageLatencyMs}ms`
+              : integrationStatusMeta(
+                  hostinger?.storageStatus || uptime.integrations.s3Storage,
+                ).label,
+        },
+        {
+          key: 'email',
+          name: 'البريد الإلكتروني (OTP)',
+          status: uptime.integrations.email,
+          detail: uptime.integrations.email,
+        },
+        {
+          key: 'fcm',
+          name: 'الإشعارات الفورية (FCM)',
+          status: uptime.integrations.fcmPush || 'NOT_CONFIGURED',
+          detail: integrationStatusMeta(
+            uptime.integrations.fcmPush || 'NOT_CONFIGURED',
+          ).label,
+        },
+        {
+          key: 'oauth',
+          name: 'مصادقة Google و Apple',
+          status:
+            uptime.integrations.googleOAuth === 'CONFIGURED' ||
+            uptime.integrations.appleOAuth === 'CONFIGURED'
+              ? 'CONFIGURED'
+              : 'NOT_CONFIGURED',
+          detail: `G: ${uptime.integrations.googleOAuth === 'CONFIGURED' ? 'مُفعّل' : '—'} · A: ${uptime.integrations.appleOAuth === 'CONFIGURED' ? 'مُفعّل' : '—'}`,
+        },
+      ]
+    : [];
+
+  const primaryTone = liveAlerts.some((a) => a.tone === 'is-danger')
+    ? 'is-danger'
+    : liveAlerts.length > 0
+      ? 'is-warning'
+      : 'is-ok';
+
   return (
     <div className="rst-analytics" data-refreshing={loading && Boolean(data)}>
-      <section
-        className="rst-hero"
-        aria-label="تحليلات المنصة واختيار الفترة الزمنية"
-      >
+      <section className="rst-hero" aria-label="عنوان صحة النظام">
         <div className="rst-hero-brand">
-          <div className="rst-hero-eyebrow">
-            <span className="rst-hero-dot" aria-hidden="true" />
-            <span>منصة Motion · المتابعة التشغيلية</span>
-          </div>
-          <h1 className="rst-hero-title">
-            التحليلات واستهلاك Gemini وصحة النظام
-          </h1>
+          <h1 className="rst-hero-title">صحة النظام</h1>
           <p className="rst-hero-sub">
-            متابعة استهلاك التوكنز والتكلفة التقديرية لوكلاء Gemini، زمن تشغيل
-            الخادم، وجاهزية التكاملات الحية.
+            متابعة استهلاك التوكنز والتكلفة التقديرية لوكلاء الذكاء الاصطناعي،
+            زمن تشغيل الخادم، وجاهزية تكاملات الخدمات الخارجية.
           </p>
-        </div>
-
-        <div className="rst-controls">
-          <div
-            className="rst-seg"
-            role="group"
-            aria-label="الفترة الزمنية للتحليلات"
-          >
-            {RANGE_OPTIONS.map((option) => (
-              <button
-                key={option.days}
-                type="button"
-                className={days === option.days ? 'active' : ''}
-                aria-pressed={days === option.days}
-                onClick={() => setDays(option.days)}
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
         </div>
       </section>
 
-      <ErrorNotice error={error} onRetry={() => void loadOverview(days)} />
+      <ErrorNotice error={error} onRetry={() => setReload((n) => n + 1)} />
 
       {loading && !data && <AnalyticsSkeleton />}
 
-      {data && summary && platform && uptime && (
+      {data && summary && uptime && (
         <>
-          <section className="rst-alerts" aria-label="تنبيهات النظام الحية">
-            {liveAlerts.length > 0 ? (
-              liveAlerts.map((alert) => (
+          <section
+            className="rst-status-bar"
+            aria-label="حالة الخدمات والفترة الزمنية"
+          >
+            <div className="rst-status-start">
+              <div className="rst-status-hover-wrap" tabIndex={0}>
                 <div
-                  key={alert.key}
-                  className={`rst-alert-pill ${alert.tone}`}
+                  className={`rst-alert-pill rst-status-trigger ${primaryTone}`}
                   role="status"
                 >
-                  <AlertTriangle size={15} aria-hidden="true" />
-                  <span>{alert.text}</span>
+                  {liveAlerts.length > 0 ? (
+                    <AlertTriangle size={15} aria-hidden="true" />
+                  ) : (
+                    <CheckCircle2 size={15} aria-hidden="true" />
+                  )}
+                  <span>
+                    {liveAlerts.length === 0
+                      ? 'النظام وجميع الخدمات تعمل بسلاسة'
+                      : liveAlerts.length === 1
+                        ? liveAlerts[0].text
+                        : `${liveAlerts.length} تنبيهات نشطة تتطلب المتابعة`}
+                  </span>
+                  <ChevronDown
+                    size={14}
+                    className="rst-status-chevron"
+                    aria-hidden="true"
+                  />
                 </div>
-              ))
-            ) : (
-              <div className="rst-alert-pill is-ok" role="status">
-                <CheckCircle2 size={15} aria-hidden="true" />
-                <span>
-                  النظام يعمل بسلاسة — قاعدة البيانات وخدمة Gemini تعمل بكفاءة
-                  ولا توجد تنبيهات عاجلة الآن.
-                </span>
+
+                <div
+                  className="rst-health-popover"
+                  role="region"
+                  aria-label="ملخص حالة الخدمات الحية"
+                >
+                  <div className="rst-health-popover-head">
+                    <strong>ملخص حالة الخدمات</strong>
+                    <span className="rst-health-popover-live">فحص حي</span>
+                  </div>
+                  <ul className="rst-health-popover-list">
+                    {serviceSummaryRows.map((svc) => {
+                      const meta = integrationStatusMeta(svc.status);
+                      return (
+                        <li key={svc.key} className="rst-health-popover-row">
+                          <span className="rst-health-popover-name">
+                            <span
+                              className={`rst-svc-dot ${meta.dot}`}
+                              aria-hidden="true"
+                            />
+                            {svc.name}
+                          </span>
+                          <span className="rst-health-popover-meta numeric">
+                            <span
+                              className="rst-health-popover-detail"
+                              dir="ltr"
+                            >
+                              {svc.detail}
+                            </span>
+                            <span className={`rst-pill ${meta.pill}`}>
+                              {meta.label}
+                            </span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {liveAlerts.length > 1 && (
+                    <div className="rst-health-popover-alerts">
+                      {liveAlerts.map((alert) => (
+                        <div
+                          key={alert.key}
+                          className="rst-health-popover-alert"
+                        >
+                          <AlertTriangle size={12} aria-hidden="true" />
+                          <span>{alert.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
+            </div>
+
+            <div className="rst-controls">
+              <div
+                className="rst-seg"
+                role="group"
+                aria-label="الفترة الزمنية لصحة النظام"
+              >
+                {RANGE_OPTIONS.map((option) => (
+                  <button
+                    key={option.days}
+                    type="button"
+                    className={days === option.days ? 'active' : ''}
+                    aria-pressed={days === option.days}
+                    onClick={() => setDays(option.days)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </section>
 
           <section
-            className="rst-kpi-grid"
-            aria-label="المؤشرات التنفيذية لمنصة Motion"
+            className="rst-kpi-grid rst-kpi-grid-4"
+            aria-label="المؤشرات التشغيلية لصحة النظام"
           >
             <article className="rst-kpi">
               <div className="rst-kpi-top">
                 <span className="rst-kpi-label">
                   <span className="rst-kpi-ico is-emerald" aria-hidden="true">
+                    <Server size={17} />
+                  </span>
+                  مدة تشغيل الخادم
+                </span>
+                <span className="rst-delta is-good numeric">
+                  توافر {uptime.availability24h.databaseUptimePct}%
+                </span>
+              </div>
+              <div className="rst-kpi-val">
+                {formatUptime(uptime.apiUptimeSeconds)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                استجابة القاعدة:{' '}
+                <bdi>{uptime.availability24h.avgDatabaseLatencyMs}ms</bdi> ·
+                الذاكرة: <bdi>{uptime.memoryRssMb} MB</bdi>
+              </div>
+            </article>
+
+            <article className="rst-kpi">
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-blue" aria-hidden="true">
                     <Sparkles size={17} />
                   </span>
-                  طلبات Gemini ({days} يوماً)
+                  استدعاءات الذكاء الاصطناعي
                 </span>
                 <span
                   className={
@@ -321,8 +532,9 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                 {formatNumber(summary.totalRequests)}
               </div>
               <div className="rst-kpi-foot numeric">
-                متوسط الاستجابة: <bdi>{summary.avgLatencyMs}ms</bdi> · فشل:{' '}
-                {formatNumber(summary.failedRequests)}
+                متوسط <bdi>{summary.avgLatencyMs}ms</bdi> · P95:{' '}
+                <bdi>{summary.p95LatencyMs ?? summary.avgLatencyMs}ms</bdi> ·
+                فشل: {formatNumber(summary.failedRequests)}
               </div>
             </article>
 
@@ -364,8 +576,13 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                   <span className="rst-kpi-ico is-gold" aria-hidden="true">
                     <DollarSign size={17} />
                   </span>
-                  التكلفة التقديرية لـ Gemini
+                  التكلفة التقديرية
                 </span>
+                {summary.projectedMonthlyCostUsd > 0 && (
+                  <span className="rst-delta is-flat numeric" dir="ltr">
+                    ~{formatUsd(summary.projectedMonthlyCostUsd)}/شهر
+                  </span>
+                )}
               </div>
               <div className="rst-kpi-val numeric" dir="ltr">
                 {formatUsd(summary.estimatedCostUsd)}
@@ -374,71 +591,6 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                 {uptime.liveStatus.aiService.model || 'google/gemini-2.5-flash'}
               </div>
             </article>
-
-            <article className="rst-kpi">
-              <div className="rst-kpi-top">
-                <span className="rst-kpi-label">
-                  <span className="rst-kpi-ico is-emerald" aria-hidden="true">
-                    <Server size={17} />
-                  </span>
-                  مدة تشغيل الخادم (Uptime)
-                </span>
-                <span className="rst-delta is-good numeric">
-                  {uptime.availability24h.databaseUptimePct}%
-                </span>
-              </div>
-              <div className="rst-kpi-val">
-                {formatUptime(uptime.apiUptimeSeconds)}
-              </div>
-              <div className="rst-kpi-foot numeric">
-                توافر القاعدة (24س) · الذاكرة:{' '}
-                <bdi>{uptime.memoryRssMb} MB</bdi>
-              </div>
-            </article>
-
-            <button
-              type="button"
-              className="rst-kpi"
-              onClick={() => onNavigate?.({ section: 'users' })}
-            >
-              <div className="rst-kpi-top">
-                <span className="rst-kpi-label">
-                  <span className="rst-kpi-ico is-blue" aria-hidden="true">
-                    <Users size={17} />
-                  </span>
-                  المتدربون النشطون
-                </span>
-              </div>
-              <div className="rst-kpi-val numeric" dir="ltr">
-                {formatNumber(platform.activeUsers)}
-              </div>
-              <div className="rst-kpi-foot numeric">
-                من إجمالي {formatNumber(platform.totalUsers)} مسجّل ·{' '}
-                {formatNumber(platform.activeEnrollments)} مشترك ببرنامج ←
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="rst-kpi"
-              onClick={() => onNavigate?.({ section: 'programs' })}
-            >
-              <div className="rst-kpi-top">
-                <span className="rst-kpi-label">
-                  <span className="rst-kpi-ico is-emerald" aria-hidden="true">
-                    <Layers3 size={17} />
-                  </span>
-                  البرامج التدريبية المنشورة
-                </span>
-              </div>
-              <div className="rst-kpi-val numeric" dir="ltr">
-                {formatNumber(platform.publishedPrograms)}
-              </div>
-              <div className="rst-kpi-foot numeric">
-                {formatNumber(platform.completedWorkouts)} تمرين ·{' '}
-                {formatNumber(platform.completedMeals)} وجبة ({days} يوماً) ←
-              </div>
-            </button>
           </section>
 
           <div className="rst-grid-primary">
@@ -457,13 +609,48 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                     حالة التكاملات والخدمات الحية
                   </h2>
                   <p className="rst-card-sub">
-                    ملخص الاتصال المباشر بقواعد البيانات والذكاء الاصطناعي
-                    والمصادقة
+                    جاهزية الاستضافة وقاعدة البيانات والذكاء الاصطناعي والخدمات
+                    الخارجية
                   </p>
                 </div>
               </div>
 
               <div className="rst-menu-rows">
+                <div className="rst-menu-row rst-hostinger-row">
+                  <span className="rst-menu-title">
+                    <HardDrive size={16} aria-hidden="true" />
+                    <span>
+                      استضافة Hostinger VPS
+                      <span className="rst-menu-sub">
+                        تخزين RustFS:{' '}
+                        {
+                          integrationStatusMeta(
+                            hostinger?.storageStatus ||
+                              uptime.integrations.s3Storage,
+                          ).label
+                        }
+                        {hostinger?.cpuCount
+                          ? ` · ${hostinger.cpuCount} vCPU / ${hostinger.totalMemoryGb} GB`
+                          : ''}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="rst-pills numeric">
+                    <span
+                      className={`rst-pill rst-renewal-pill ${renewalBadge.pill}`}
+                      title={renewalBadge.title}
+                    >
+                      <CalendarClock size={12} aria-hidden="true" />
+                      {renewalBadge.label}
+                    </span>
+                    <span
+                      className={`rst-pill ${integrationStatusMeta(hostinger?.status || 'UP').pill}`}
+                    >
+                      {integrationStatusMeta(hostinger?.status || 'UP').label}
+                    </span>
+                  </span>
+                </div>
+
                 {[
                   {
                     title: 'قاعدة البيانات PostgreSQL',
@@ -472,7 +659,7 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                     status: uptime.integrations.database,
                   },
                   {
-                    title: 'خدمة Gemini AI الجانبية',
+                    title: 'وكلاء الذكاء الاصطناعي',
                     Icon: Sparkles,
                     meta:
                       uptime.liveStatus.aiService.status === 'UP'
@@ -487,10 +674,13 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                     status: uptime.integrations.email,
                   },
                   {
-                    title: 'تخزين الوسائط S3 (RustFS)',
-                    Icon: Cloud,
-                    meta: uptime.integrations.s3Storage,
-                    status: uptime.integrations.s3Storage,
+                    title: 'الإشعارات الفورية (FCM)',
+                    Icon: Bell,
+                    meta:
+                      uptime.integrations.fcmPush === 'CONFIGURED'
+                        ? 'HTTP v1'
+                        : 'غير مُعدّ',
+                    status: uptime.integrations.fcmPush || 'NOT_CONFIGURED',
                   },
                   {
                     title: 'مصادقة Google و Apple',
@@ -529,112 +719,38 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                   className="button primary"
                   onClick={() => onNavigate?.({ section: 'matching' })}
                 >
-                  إدارة المطابقة الذكية
-                </button>
-                <button
-                  type="button"
-                  className="button secondary"
-                  onClick={() => onNavigate?.({ section: 'programs' })}
-                >
-                  إدارة البرامج
+                  إدارة قواعد المطابقة الذكية
                 </button>
               </div>
             </section>
           </div>
 
-          <div className="rst-grid-tables">
-            <section className="panel rst-card">
-              <div className="rst-card-head">
-                <div>
-                  <h2>أداء وكلاء الذكاء الاصطناعي</h2>
-                  <p className="rst-card-sub">
-                    ترتيب الوكلاء حسب حجم استهلاك التوكنز ومتوسط زمن الاستجابة
-                  </p>
-                </div>
+          <section className="panel rst-card">
+            <div className="rst-card-head">
+              <div>
+                <h2>أداء وكلاء الذكاء الاصطناعي</h2>
+                <p className="rst-card-sub">
+                  ترتيب الوكلاء حسب استهلاك التوكنز وزمن الاستجابة ومعدل الأخطاء
+                  لتوجيه قرارات التحسين والتكلفة
+                </p>
               </div>
+            </div>
 
-              {byOperation.length === 0 ? (
-                <div className="rst-chart-empty">
-                  <p>لا توجد استدعاءات مسجلة للوكلاء خلال هذه الفترة.</p>
-                </div>
-              ) : (
-                <ol className="rst-rank-list">
-                  {byOperation.map((row, idx) => {
-                    const pct = Math.max(
-                      8,
-                      Math.round(
-                        ((Number(row.totalTokens) || 0) / maxOpTokens) * 100,
-                      ),
-                    );
-                    return (
-                      <li key={row.operation} className="rst-rank-row">
-                        <span
-                          className={
-                            'rst-rank-num numeric' +
-                            (idx === 0 ? ' is-top' : '')
-                          }
-                        >
-                          {idx + 1}
-                        </span>
-                        <div className="rst-rank-main">
-                          <span className="rst-rank-title">
-                            {AGENT_LABELS[row.operation] || row.operation}
-                          </span>
-                          <span className="rst-rank-sub numeric">
-                            <span>{formatNumber(row.requests)} استدعاء</span>
-                            <span>
-                              متوسط <bdi>{row.avgLatencyMs}ms</bdi>
-                            </span>
-                            {row.failed > 0 && (
-                              <span className="rst-pill is-red">
-                                {row.failed} فشل
-                              </span>
-                            )}
-                          </span>
-                          <div className="rst-share-bar" aria-hidden="true">
-                            <span
-                              style={{
-                                width: `${pct}%`,
-                                background:
-                                  idx === 0
-                                    ? 'var(--chart-accent)'
-                                    : 'var(--chart-line)',
-                              }}
-                            />
-                          </div>
-                        </div>
-                        <div className="rst-rank-end numeric" dir="ltr">
-                          <strong>{formatNumber(row.totalTokens)}</strong>
-                          <small>{formatUsd(row.estimatedCostUsd)}</small>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </section>
-
-            <section className="panel rst-card">
-              <div className="rst-card-head">
-                <div>
-                  <h2>نشاط المتدربين والمنصة</h2>
-                  <p className="rst-card-sub">
-                    توزيع الاستخدام الفعلي عبر البرامج والتمارين والوجبات
-                  </p>
-                </div>
+            {byOperation.length === 0 ? (
+              <div className="rst-chart-empty">
+                <p>لا توجد استدعاءات مسجلة للوكلاء خلال هذه الفترة.</p>
               </div>
-
+            ) : (
               <ol className="rst-rank-list">
-                {engagementRows.map((row, idx) => {
-                  const pct =
-                    row.value > 0
-                      ? Math.max(
-                          8,
-                          Math.round((row.value / maxEngagement) * 100),
-                        )
-                      : 0;
+                {byOperation.map((row, idx) => {
+                  const pct = Math.max(
+                    8,
+                    Math.round(
+                      ((Number(row.totalTokens) || 0) / maxOpTokens) * 100,
+                    ),
+                  );
                   return (
-                    <li key={row.key} className="rst-rank-row">
+                    <li key={row.operation} className="rst-rank-row">
                       <span
                         className={
                           'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
@@ -644,27 +760,46 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                       </span>
                       <div className="rst-rank-main">
                         <span className="rst-rank-title">
-                          <Layers3 size={13} aria-hidden="true" /> {row.label}
+                          {AGENT_LABELS[row.operation] || row.operation}
                         </span>
-                        <span className="rst-rank-sub">{row.sub}</span>
+                        <span className="rst-rank-sub numeric">
+                          <span>{formatNumber(row.requests)} استدعاء</span>
+                          <span>
+                            متوسط <bdi>{row.avgLatencyMs}ms</bdi>
+                          </span>
+                          {row.failed > 0 && (
+                            <span className="rst-pill is-red">
+                              {row.failed} فشل
+                            </span>
+                          )}
+                        </span>
                         <div className="rst-share-bar" aria-hidden="true">
-                          <span style={{ width: `${pct}%` }} />
+                          <span
+                            style={{
+                              width: `${pct}%`,
+                              background:
+                                idx === 0
+                                  ? 'var(--chart-accent)'
+                                  : 'var(--chart-line)',
+                            }}
+                          />
                         </div>
                       </div>
                       <div className="rst-rank-end numeric" dir="ltr">
-                        <strong>{formatNumber(row.value)}</strong>
+                        <strong>{formatNumber(row.totalTokens)}</strong>
+                        <small>{formatUsd(row.estimatedCostUsd)}</small>
                       </div>
                     </li>
                   );
                 })}
               </ol>
-            </section>
-          </div>
+            )}
+          </section>
 
           <section className="panel rst-card">
             <div className="rst-card-head">
               <div>
-                <h2>سجل أحدث استدعاءات Gemini</h2>
+                <h2>سجل أحدث استدعاءات الذكاء الاصطناعي</h2>
                 <p className="rst-card-sub">
                   آخر {recentCalls.length} استدعاءً للموديل بالتوكنز وزمن
                   الاستجابة (بيانات تشغيلية فقط دون أي بيانات شخصية للمتدربين)
@@ -677,7 +812,7 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                 <Search size={16} aria-hidden="true" />
                 <input
                   type="search"
-                  aria-label="بحث في سجل استدعاءات Gemini"
+                  aria-label="بحث في سجل استدعاءات الذكاء الاصطناعي"
                   placeholder="ابحث بالوكيل أو الموديل أو الحالة…"
                   value={callsSearch}
                   onChange={(e) => {

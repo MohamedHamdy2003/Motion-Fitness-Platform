@@ -6,12 +6,68 @@ import {
   Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import * as os from 'node:os';
 import { DataSource } from 'typeorm';
 import { environment } from '../../config/environment';
 import { query } from '../../infrastructure/database/query';
 import { AdminEventsService } from '../../infrastructure/realtime/admin-events.service';
 
 const processStartedAt = new Date().toISOString();
+const HOSTINGER_BILLING_CACHE_MS = 6 * 60 * 60 * 1000;
+const STORAGE_PROBE_CACHE_MS = 30_000;
+
+export interface HostingerRenewalInfo {
+  source: 'api' | 'date' | 'billing_day' | 'unconfigured';
+  nextRenewalDate: string | null;
+  daysRemaining: number | null;
+  autoRenew: boolean | null;
+  planName: string | null;
+}
+
+function utcDaysUntil(targetMs: number, nowMs = Date.now()): number {
+  const startOfTodayUtc = Date.UTC(
+    new Date(nowMs).getUTCFullYear(),
+    new Date(nowMs).getUTCMonth(),
+    new Date(nowMs).getUTCDate(),
+  );
+  const startOfTargetUtc = Date.UTC(
+    new Date(targetMs).getUTCFullYear(),
+    new Date(targetMs).getUTCMonth(),
+    new Date(targetMs).getUTCDate(),
+  );
+  return Math.round((startOfTargetUtc - startOfTodayUtc) / 86_400_000);
+}
+
+function computeNextMonthlyBillingDate(
+  billingDay: number,
+  now = new Date(),
+): { isoDate: string; daysRemaining: number } {
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const today = now.getUTCDate();
+  const daysInThisMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const clampedThisMonth = Math.min(billingDay, daysInThisMonth);
+
+  let targetYear = year;
+  let targetMonth = month;
+  let targetDay = clampedThisMonth;
+  if (today > clampedThisMonth) {
+    targetMonth += 1;
+    if (targetMonth > 11) {
+      targetMonth = 0;
+      targetYear += 1;
+    }
+    const daysInNextMonth = new Date(
+      Date.UTC(targetYear, targetMonth + 1, 0),
+    ).getUTCDate();
+    targetDay = Math.min(billingDay, daysInNextMonth);
+  }
+  const targetMs = Date.UTC(targetYear, targetMonth, targetDay);
+  return {
+    isoDate: new Date(targetMs).toISOString().slice(0, 10),
+    daysRemaining: utcDaysUntil(targetMs, now.getTime()),
+  };
+}
 
 @Injectable()
 export class AnalyticsService
@@ -20,6 +76,15 @@ export class AnalyticsService
   private timer?: NodeJS.Timeout;
   private lastAiModel: string | null = null;
   private lastAiUptimeSeconds: number | null = null;
+  private hostingerRenewalCache: {
+    expiresAt: number;
+    value: HostingerRenewalInfo;
+  } | null = null;
+  private storageProbeCache: {
+    expiresAt: number;
+    status: 'UP' | 'DOWN' | 'CONFIGURED' | 'NOT_CONFIGURED';
+    latencyMs: number | null;
+  } | null = null;
 
   constructor(
     @Inject(DataSource) private readonly db: DataSource,
@@ -140,6 +205,178 @@ export class AnalyticsService
     return { id, ...live };
   }
 
+  private async probeStorageHealth(): Promise<{
+    status: 'UP' | 'DOWN' | 'CONFIGURED' | 'NOT_CONFIGURED';
+    latencyMs: number | null;
+  }> {
+    const e = environment();
+    const configured = Boolean(
+      e.S3_BUCKET && e.S3_ACCESS_KEY_ID && e.S3_SECRET_ACCESS_KEY,
+    );
+    if (!configured) return { status: 'NOT_CONFIGURED', latencyMs: null };
+    if (
+      e.NODE_ENV === 'test' ||
+      !e.S3_ENDPOINT ||
+      !URL.canParse(e.S3_ENDPOINT)
+    ) {
+      return { status: 'CONFIGURED', latencyMs: null };
+    }
+    if (
+      this.storageProbeCache &&
+      Date.now() < this.storageProbeCache.expiresAt
+    ) {
+      return {
+        status: this.storageProbeCache.status,
+        latencyMs: this.storageProbeCache.latencyMs,
+      };
+    }
+    const origin = new URL(e.S3_ENDPOINT).origin;
+    const start = Date.now();
+    try {
+      const res = await fetch(`${origin}/health`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(2000),
+      });
+      const result = {
+        status: res.ok ? ('UP' as const) : ('DOWN' as const),
+        latencyMs: Date.now() - start,
+      };
+      this.storageProbeCache = {
+        expiresAt: Date.now() + STORAGE_PROBE_CACHE_MS,
+        ...result,
+      };
+      return result;
+    } catch {
+      const result = { status: 'DOWN' as const, latencyMs: Date.now() - start };
+      this.storageProbeCache = {
+        expiresAt: Date.now() + STORAGE_PROBE_CACHE_MS,
+        ...result,
+      };
+      return result;
+    }
+  }
+
+  private async resolveHostingerRenewal(): Promise<HostingerRenewalInfo> {
+    const e = environment();
+    const fallbackFromEnv = (): HostingerRenewalInfo => {
+      if (e.HOSTINGER_RENEWAL_DATE) {
+        const ms = Date.parse(`${e.HOSTINGER_RENEWAL_DATE}T00:00:00Z`);
+        if (Number.isFinite(ms)) {
+          return {
+            source: 'date',
+            nextRenewalDate: e.HOSTINGER_RENEWAL_DATE,
+            daysRemaining: utcDaysUntil(ms),
+            autoRenew: null,
+            planName: null,
+          };
+        }
+      }
+      if (typeof e.HOSTINGER_BILLING_DAY === 'number') {
+        const next = computeNextMonthlyBillingDate(e.HOSTINGER_BILLING_DAY);
+        return {
+          source: 'billing_day',
+          nextRenewalDate: next.isoDate,
+          daysRemaining: next.daysRemaining,
+          autoRenew: null,
+          planName: null,
+        };
+      }
+      return {
+        source: 'unconfigured',
+        nextRenewalDate: null,
+        daysRemaining: null,
+        autoRenew: null,
+        planName: null,
+      };
+    };
+
+    if (!e.HOSTINGER_API_TOKEN || e.NODE_ENV === 'test') {
+      return fallbackFromEnv();
+    }
+
+    if (
+      this.hostingerRenewalCache &&
+      Date.now() < this.hostingerRenewalCache.expiresAt
+    ) {
+      return this.hostingerRenewalCache.value;
+    }
+
+    try {
+      const res = await fetch(
+        'https://developers.hostinger.com/api/billing/v1/subscriptions',
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${e.HOSTINGER_API_TOKEN}`,
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(4000),
+        },
+      );
+      if (!res.ok) return fallbackFromEnv();
+      const body = (await res.json().catch(() => null)) as
+        | Array<{
+            id?: string;
+            name?: string;
+            status?: string;
+            expires_at?: string;
+            is_auto_renewed?: boolean;
+          }>
+        | {
+            data?: Array<{
+              id?: string;
+              name?: string;
+              status?: string;
+              expires_at?: string;
+              is_auto_renewed?: boolean;
+            }>;
+          }
+        | null;
+      const list = Array.isArray(body)
+        ? body
+        : Array.isArray(body?.data)
+          ? body.data
+          : [];
+      const active = list.filter(
+        (sub) =>
+          sub &&
+          typeof sub.expires_at === 'string' &&
+          (!sub.status || sub.status.toLowerCase() === 'active'),
+      );
+      const chosen =
+        (e.HOSTINGER_SUBSCRIPTION_ID
+          ? list.find((s) => String(s.id) === e.HOSTINGER_SUBSCRIPTION_ID)
+          : undefined) ??
+        active.find((s) => /vps|kvm/i.test(String(s.name || ''))) ??
+        active[0];
+
+      if (
+        chosen?.expires_at &&
+        Number.isFinite(Date.parse(chosen.expires_at))
+      ) {
+        const ms = Date.parse(chosen.expires_at);
+        const value: HostingerRenewalInfo = {
+          source: 'api',
+          nextRenewalDate: new Date(ms).toISOString().slice(0, 10),
+          daysRemaining: utcDaysUntil(ms),
+          autoRenew:
+            typeof chosen.is_auto_renewed === 'boolean'
+              ? chosen.is_auto_renewed
+              : null,
+          planName: typeof chosen.name === 'string' ? chosen.name : null,
+        };
+        this.hostingerRenewalCache = {
+          expiresAt: Date.now() + HOSTINGER_BILLING_CACHE_MS,
+          value,
+        };
+        return value;
+      }
+    } catch {
+      // Fall through cleanly to local env config without breaking System Health.
+    }
+    return fallbackFromEnv();
+  }
+
   async overview(days: number, live = false) {
     const e = environment();
     const [
@@ -150,6 +387,8 @@ export class AnalyticsService
       recentCallsRows,
       availabilityRows,
       recentChecksRows,
+      storageHealth,
+      hostingerRenewal,
     ] = await Promise.all([
       query(
         this.db,
@@ -175,7 +414,8 @@ export class AnalyticsService
            coalesce(sum(output_tokens), 0)::bigint::text AS "totalOutputTokens",
            coalesce(sum(total_tokens), 0)::bigint::text AS "totalTokens",
            coalesce(sum(estimated_cost_usd), 0)::numeric(12,6)::text AS "estimatedCostUsd",
-           coalesce(round(avg(latency_ms)), 0)::integer AS "avgLatencyMs"
+           coalesce(round(avg(latency_ms)), 0)::integer AS "avgLatencyMs",
+           coalesce(round(percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms)), 0)::integer AS "p95LatencyMs"
          FROM ai_usage_logs
          WHERE created_at >= now() - ($1 * interval '1 day')`,
         [days],
@@ -254,6 +494,8 @@ export class AnalyticsService
          ORDER BY checked_at DESC
          LIMIT 24`,
       ),
+      this.probeStorageHealth(),
+      this.resolveHostingerRenewal(),
     ]);
 
     const latestCheck = recentChecksRows[0] as
@@ -290,10 +532,19 @@ export class AnalyticsService
     const rawSummary = summaryRows[0];
     const totalRequests = rawSummary?.totalRequests ?? 0;
     const succeededRequests = rawSummary?.succeededRequests ?? 0;
+    const failedRequests = rawSummary?.failedRequests ?? 0;
     const successRate =
       totalRequests > 0
         ? Number(((succeededRequests / totalRequests) * 100).toFixed(2))
         : 100;
+    const errorRatePct =
+      totalRequests > 0
+        ? Number(((failedRequests / totalRequests) * 100).toFixed(2))
+        : 0;
+    const estimatedCostUsd = Number(rawSummary?.estimatedCostUsd ?? 0);
+    const projectedMonthlyCostUsd = Number(
+      ((estimatedCostUsd / Math.max(1, days)) * 30).toFixed(6),
+    );
 
     const avail = availabilityRows[0];
     const totalChecks = avail?.totalChecks ?? 0;
@@ -312,7 +563,14 @@ export class AnalyticsService
           ? 100
           : null;
 
+    const hostingerStatus = storageHealth.status === 'DOWN' ? 'DEGRADED' : 'UP';
+    const fcmConfigured = Boolean(
+      e.FCM_SERVICE_ACCOUNT_BASE64 ||
+      (e.FCM_PROJECT_ID && e.FCM_CLIENT_EMAIL && e.FCM_PRIVATE_KEY),
+    );
+
     const integrations = {
+      hostinger: hostingerStatus,
       database: liveStatus.database.ok ? 'CONNECTED' : 'ERROR',
       geminiAi:
         e.AI_RETENTION_APPROVED === 'true' &&
@@ -325,12 +583,8 @@ export class AnalyticsService
         : e.MAIL_MODE === 'capture'
           ? 'LOCAL_CAPTURE'
           : 'NOT_CONFIGURED',
-      s3Storage:
-        Boolean(e.S3_BUCKET) &&
-        (e.S3_AUTH_MODE === 'iam' ||
-          (Boolean(e.S3_ACCESS_KEY_ID) && Boolean(e.S3_SECRET_ACCESS_KEY)))
-          ? `CONFIGURED (${e.S3_AUTH_MODE.toUpperCase()})`
-          : 'NOT_CONFIGURED',
+      s3Storage: storageHealth.status,
+      fcmPush: fcmConfigured ? 'CONFIGURED' : 'NOT_CONFIGURED',
       googleOAuth: e.GOOGLE_CLIENT_IDS ? 'CONFIGURED' : 'NOT_CONFIGURED',
       appleOAuth:
         e.APPLE_CLIENT_IDS &&
@@ -351,15 +605,18 @@ export class AnalyticsService
         summary: {
           totalRequests,
           succeededRequests,
-          failedRequests: rawSummary?.failedRequests ?? 0,
+          failedRequests,
           failedLast24h: rawSummary?.failedLast24h ?? 0,
           latestCallFailed: recentCallsRows[0]?.status === 'FAILED',
           successRate,
+          errorRatePct,
           totalInputTokens: Number(rawSummary?.totalInputTokens ?? 0),
           totalOutputTokens: Number(rawSummary?.totalOutputTokens ?? 0),
           totalTokens: Number(rawSummary?.totalTokens ?? 0),
-          estimatedCostUsd: Number(rawSummary?.estimatedCostUsd ?? 0),
+          estimatedCostUsd,
+          projectedMonthlyCostUsd,
           avgLatencyMs: rawSummary?.avgLatencyMs ?? 0,
+          p95LatencyMs: rawSummary?.p95LatencyMs ?? 0,
         },
         byOperation: byOperationRows.map(
           (row: {
@@ -411,6 +668,15 @@ export class AnalyticsService
           (process.memoryUsage().rss / (1024 * 1024)).toFixed(1),
         ),
         nodeVersion: process.version,
+        hostinger: {
+          status: hostingerStatus,
+          storageStatus: storageHealth.status,
+          storageLatencyMs: storageHealth.latencyMs,
+          vpsUptimeSeconds: Math.floor(os.uptime()),
+          cpuCount: os.cpus().length,
+          totalMemoryGb: Number((os.totalmem() / 1024 ** 3).toFixed(1)),
+          renewal: hostingerRenewal,
+        },
         liveStatus,
         availability24h: {
           totalChecks,
