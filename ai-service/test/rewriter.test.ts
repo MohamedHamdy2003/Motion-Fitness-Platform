@@ -38,11 +38,12 @@ describe('private injury and program-hints rewriter', () => {
     generate.mockResolvedValueOnce({
       object: {
         summary:
-          'Three-day full-body fat loss template with low-impact movements.',
-        intendedAudience: 'Beginners and intermediates seeking steady fat loss',
+          'Three-day full-body gym fat loss template with joint-friendly movements.',
+        intendedAudience:
+          'Beginner and intermediate gym trainees seeking steady fat loss',
         suitabilityNotes: [
-          'Low-impact lower body progressions',
-          'Minimal equipment',
+          'Joint-friendly lower body gym progressions',
+          'Balanced 3-day gym schedule',
         ],
         ambiguities: [],
         unsupportedClaims: [],
@@ -51,23 +52,22 @@ describe('private injury and program-hints rewriter', () => {
     const result = await rewrite('google/gemini-2.5-flash', {
       mode: 'PROGRAM_HINTS',
       title: 'Fat Loss Foundation 3D',
-      description: 'Three days of metabolic resistance training.',
+      description: 'Three days of gym metabolic resistance training.',
       primaryGoal: 'FAT_LOSS',
       supportedLevels: ['BEGINNER', 'INTERMEDIATE'],
       trainingDaysPerWeek: 3,
-      requiredEquipment: ['DUMBBELL'],
-      intendedAudience: 'Beginners and intermediates',
-      originalText:
-        'Best for users starting fat loss with dumbbells 3 days a week.',
+      intendedAudience: 'Beginner and intermediate gym trainees',
+      originalText: 'Best for gym trainees starting fat loss 3 days a week.',
     });
     expect(result).toEqual({
       structuredHints: {
         summary:
-          'Three-day full-body fat loss template with low-impact movements.',
-        intendedAudience: 'Beginners and intermediates seeking steady fat loss',
+          'Three-day full-body gym fat loss template with joint-friendly movements.',
+        intendedAudience:
+          'Beginner and intermediate gym trainees seeking steady fat loss',
         suitabilityNotes: [
-          'Low-impact lower body progressions',
-          'Minimal equipment',
+          'Joint-friendly lower body gym progressions',
+          'Balanced 3-day gym schedule',
         ],
         ambiguities: [],
         unsupportedClaims: [],

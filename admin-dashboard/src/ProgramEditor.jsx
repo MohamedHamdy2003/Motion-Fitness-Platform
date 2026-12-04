@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { fetchPage, getCachedReference } from './api';
 import {
+  dayOrdinal,
   emptyExercise,
   emptyMealSlot,
   emptyMonth,
@@ -18,7 +19,6 @@ import {
   fromProgram,
   makeAutoSlug,
   readableCode,
-  splitList,
   validateProgram,
 } from './program';
 import {
@@ -349,34 +349,42 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         <p className="inline-help">احفظ التعديلات أولاً قبل النشر.</p>
       )}
       <section className="editor-panel">
-        <div
-          className="filter-tabs editor-tabs"
-          role="group"
-          aria-label="أقسام محرر البرنامج"
-        >
-          <button
-            type="button"
-            aria-pressed={tab === 'details'}
-            onClick={() => setTab('details')}
+        <div className="editor-tabs-bar">
+          <div
+            className="filter-tabs editor-tabs"
+            role="tablist"
+            aria-label="أقسام محرر البرنامج"
           >
-            التفاصيل الأساسية
-          </button>
-          <button
-            type="button"
-            aria-pressed={tab === 'schedule'}
-            onClick={() => setTab('schedule')}
-          >
-            الجدول والتدريبات والوجبات
-          </button>
-          {loaded && (
             <button
               type="button"
-              aria-pressed={tab === 'hints'}
-              onClick={() => setTab('hints')}
+              role="tab"
+              aria-selected={tab === 'details'}
+              aria-pressed={tab === 'details'}
+              onClick={() => setTab('details')}
             >
-              تلميحات المطابقة الذكية
+              التفاصيل الأساسية
             </button>
-          )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'schedule'}
+              aria-pressed={tab === 'schedule'}
+              onClick={() => setTab('schedule')}
+            >
+              الجدول والتدريبات والوجبات
+            </button>
+            {loaded && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'hints'}
+                aria-pressed={tab === 'hints'}
+                onClick={() => setTab('hints')}
+              >
+                تلميحات المطابقة الذكية
+              </button>
+            )}
+          </div>
         </div>
         <fieldset
           className="unframed"
@@ -514,11 +522,13 @@ function ProgramHints({ loaded, api, onUpdated, onError }) {
         </div>
       </div>
       {hints.length > 0 ? (
-        <div className="candidate-cards">
+        <div className="repeatable-list">
           {hints.map((h) => (
-            <div key={h.id} className="exercise-row">
-              <div className="section-heading">
-                <strong>إصدار التلميح v{h.version}</strong>
+            <div key={h.id} className="repeatable-card">
+              <div className="repeatable-card-head">
+                <strong className="repeatable-card-title">
+                  إصدار التلميح v{h.version}
+                </strong>
                 <div className="actions">
                   <Status
                     value={h.status === 'APPROVED' ? 'PUBLISHED' : 'DRAFT'}
@@ -550,31 +560,33 @@ function ProgramHints({ loaded, api, onUpdated, onError }) {
       )}
 
       {isDraft && (
-        <div className="schedule-section field-grid">
-          <Field label="النص الإرشادي للبرنامج" full>
-            <textarea
-              rows="3"
-              value={originalText}
-              onChange={(e) => setOriginalText(e.target.value)}
-              placeholder="اشرح لمن يناسب هذا البرنامج (مثال: مناسب للمبتدئين لخسارة الدهون بـ 3 أيام أسبوعياً بتمارين خفيفة على المفاصل)…"
-            />
-          </Field>
-          <Field label="الملخص الهيكلي">
-            <input
-              value={summaryText}
-              onChange={(e) => setSummaryText(e.target.value)}
-              placeholder="ملخص مختصر لملاءمة البرنامج"
-            />
-          </Field>
-          <Field label="نقاط الملاءمة (نقطة في كل سطر)">
-            <textarea
-              rows="3"
-              value={notesText}
-              onChange={(e) => setNotesText(e.target.value)}
-              placeholder="تمارين منخفضة الضغط على الركبة&#10;توازن ممتاز بين الجهد والاستشفاء"
-            />
-          </Field>
-          <div className="full actions">
+        <div className="schedule-section">
+          <div className="field-grid">
+            <Field label="النص الإرشادي للبرنامج" full>
+              <textarea
+                rows="3"
+                value={originalText}
+                onChange={(e) => setOriginalText(e.target.value)}
+                placeholder="اشرح لمن يناسب هذا البرنامج داخل الجيم (مثال: مناسب لمبتدئي الجيم لخسارة الدهون 3 أيام أسبوعياً بتمارين خفيفة على المفاصل)…"
+              />
+            </Field>
+            <Field label="الملخص الهيكلي">
+              <input
+                value={summaryText}
+                onChange={(e) => setSummaryText(e.target.value)}
+                placeholder="ملخص مختصر لملاءمة البرنامج"
+              />
+            </Field>
+            <Field label="نقاط الملاءمة (نقطة في كل سطر)">
+              <textarea
+                rows="3"
+                value={notesText}
+                onChange={(e) => setNotesText(e.target.value)}
+                placeholder="تمارين جيم منخفضة الضغط على الركبة&#10;توازن ممتاز بين الجهد والاستشفاء"
+              />
+            </Field>
+          </div>
+          <div className="section-actions">
             <button
               type="button"
               className="button secondary"
@@ -602,13 +614,11 @@ function ProgramDetails({ form, update, options }) {
   function setField(name, value) {
     update((copy) => {
       copy[name] =
-        name === 'requiredEquipment'
-          ? splitList(value)
-          : name === 'intendedAudience'
-            ? value || null
-            : name === 'trainingDaysPerWeek' || name === 'editorialPriority'
-              ? Number(value)
-              : value;
+        name === 'intendedAudience'
+          ? value || null
+          : name === 'trainingDaysPerWeek' || name === 'editorialPriority'
+            ? Number(value)
+            : value;
       if (
         name === 'primaryGoal' &&
         value &&
@@ -655,7 +665,7 @@ function ProgramDetails({ form, update, options }) {
           onChange={change}
         />
       </Field>
-      <div>
+      <div className="detail-group">
         <Field label="الهدف الأساسي">
           <LookupSelect
             value={form.primaryGoal}
@@ -671,7 +681,7 @@ function ProgramDetails({ form, update, options }) {
           onChange={(code, checked) => toggle('supportedGoals', code, checked)}
         />
       </div>
-      <div>
+      <div className="detail-group">
         <Field label="المستوى المثالي">
           <LookupSelect
             value={form.idealLevel}
@@ -707,18 +717,15 @@ function ProgramDetails({ form, update, options }) {
           onChange={change}
         />
       </Field>
-      <Field label="الأدوات المطلوبة" hint="افصل بين الأدوات بفاصلة.">
-        <input
-          key={form.slug + '-equipment'}
-          defaultValue={form.requiredEquipment.join(', ')}
-          name="requiredEquipment"
-          onChange={change}
-        />
-      </Field>
-      <Field label="الفئة المستهدفة">
+      <Field
+        label="الفئة المستهدفة"
+        hint="وصف مختصر لمتدربي الجيم الأنسب لهذا البرنامج."
+        full
+      >
         <input
           name="intendedAudience"
           maxLength="500"
+          placeholder="مثال: متدربو الجيم المبتدئون والمتوسطون الراغبون في خسارة الدهون 3 أيام أسبوعياً"
           value={form.intendedAudience || ''}
           onChange={change}
         />
@@ -866,7 +873,7 @@ function Schedule({
 
   return (
     <div className="editor-body schedule">
-      <div className="schedule-top">
+      <div className="schedule-month-bar">
         <Field label="الشهر">
           <CustomSelect
             value={String(month)}
@@ -894,28 +901,35 @@ function Schedule({
             }
           />
         </Field>
-        <button
-          className="button secondary"
-          type="button"
-          disabled={form.months.length >= 12}
-          onClick={() => {
-            update((copy) => copy.months.push(emptyMonth(copy.months.length)));
-            setLocation({ month: form.months.length, week: 0, day: 0 });
-          }}
-        >
-          <Plus size={17} /> إضافة شهر
-        </button>
-        <button
-          className="icon-button"
-          title="حذف الشهر"
-          aria-label="حذف الشهر"
-          type="button"
-          disabled={form.months.length <= 1}
-          onClick={removeMonth}
-        >
-          <Trash2 size={17} />
-        </button>
+        <div className="schedule-month-actions">
+          <button
+            className="button secondary"
+            type="button"
+            disabled={form.months.length >= 12}
+            onClick={() => {
+              update((copy) =>
+                copy.months.push(emptyMonth(copy.months.length)),
+              );
+              setLocation({ month: form.months.length, week: 0, day: 0 });
+            }}
+          >
+            <Plus size={17} aria-hidden="true" />
+            <span>إضافة شهر</span>
+          </button>
+          <button
+            className="button ghost-danger"
+            title="حذف الشهر الحالي"
+            aria-label="حذف الشهر الحالي"
+            type="button"
+            disabled={form.months.length <= 1}
+            onClick={removeMonth}
+          >
+            <Trash2 size={16} aria-hidden="true" />
+            <span>حذف الشهر</span>
+          </button>
+        </div>
       </div>
+
       <div className="schedule-weeks">
         <div className="filter-tabs" role="group" aria-label="الأسبوع">
           {monthData.weeks.map((_, i) => (
@@ -935,47 +949,58 @@ function Schedule({
             type="button"
             onClick={autoFillWeek}
           >
-            <Wand2 size={16} /> تعبئة سريعة للأسبوع
+            <Wand2 size={16} aria-hidden="true" />
+            <span>تعبئة سريعة للأسبوع</span>
           </button>
           <button
             className="button secondary compact"
             type="button"
             onClick={() => setCopyDialog(true)}
           >
-            <Copy size={16} /> نسخ لباقي أسابيع الشهر
+            <Copy size={16} aria-hidden="true" />
+            <span>نسخ لباقي أسابيع الشهر</span>
           </button>
         </div>
       </div>
-      <div className="days" role="group" aria-label="اليوم">
-        {weekData.days.map((item, i) => (
-          <button
-            type="button"
-            key={i}
-            aria-pressed={day === i}
-            onClick={() => setLocation({ month, week, day: i })}
-          >
-            <strong>اليوم {i + 1}</strong>
-            <small>{item.kind === 'TRAINING' ? 'تدريب' : 'راحة'}</small>
-          </button>
-        ))}
+
+      <div className="days-block">
+        <div className="days" role="group" aria-label="اليوم">
+          {weekData.days.map((item, i) => (
+            <button
+              type="button"
+              key={i}
+              className={item.kind === 'TRAINING' ? 'is-training' : 'is-rest'}
+              aria-pressed={day === i}
+              onClick={() => setLocation({ month, week, day: i })}
+            >
+              <span>اليوم {dayOrdinal(i)}</span>
+              <span className="day-kind-tag">
+                ({item.kind === 'TRAINING' ? 'تدريب' : 'راحة'})
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className="inline-help schedule-summary">
+          تم جدولة{' '}
+          <strong>
+            {weekData.days.filter((item) => item.kind === 'TRAINING').length}
+          </strong>{' '}
+          من أصل <strong>{form.trainingDaysPerWeek}</strong> أيام تدريب في هذا
+          الأسبوع.
+        </p>
       </div>
-      <p className="inline-help">
-        تم جدولة{' '}
-        <strong>
-          {weekData.days.filter((item) => item.kind === 'TRAINING').length}
-        </strong>{' '}
-        من أصل <strong>{form.trainingDaysPerWeek}</strong> أيام تدريب في هذا
-        الأسبوع.
-      </p>
+
       <div className="day-editor" key={`${month}-${week}-${day}`}>
         <div className="schedule-section">
-          <div className="section-heading">
+          <div className="section-heading day-section-heading">
             <div>
-              <h2>تدريب اليوم {day + 1}</h2>
+              <h2>تدريب اليوم {dayOrdinal(day)}</h2>
               <p>حدد نوع اليوم سواء كان يوم تدريب أو يوم راحة.</p>
             </div>
-            <Field label="نوع اليوم">
+            <div className="day-kind-control">
+              <span className="day-kind-label">نوع اليوم</span>
               <CustomSelect
+                ariaLabel="نوع اليوم"
                 value={dayData.kind}
                 onChange={(value) =>
                   changeDay((copy) => {
@@ -989,7 +1014,7 @@ function Schedule({
                   { value: 'TRAINING', label: 'تدريب' },
                 ]}
               />
-            </Field>
+            </div>
           </div>
           {dayData.workout && (
             <>
@@ -1018,35 +1043,42 @@ function Schedule({
                   />
                 </Field>
               </div>
-              {dayData.workout.exercises.map((item, i) => (
-                <ExercisePrescription
-                  key={i}
-                  item={item}
-                  options={exerciseOptions}
-                  searchExercises={searchExercises}
-                  onChange={(change) =>
-                    changeDay((copy) => change(copy.workout.exercises[i]))
+              <div className="repeatable-list">
+                {dayData.workout.exercises.map((item, i) => (
+                  <ExercisePrescription
+                    key={i}
+                    index={i}
+                    item={item}
+                    options={exerciseOptions}
+                    searchExercises={searchExercises}
+                    onChange={(change) =>
+                      changeDay((copy) => change(copy.workout.exercises[i]))
+                    }
+                    onRemove={() =>
+                      changeDay((copy) => copy.workout.exercises.splice(i, 1))
+                    }
+                  />
+                ))}
+              </div>
+              <div className="section-actions">
+                <button
+                  className="button secondary compact"
+                  type="button"
+                  disabled={dayData.workout.exercises.length >= 50}
+                  onClick={() =>
+                    changeDay((copy) =>
+                      copy.workout.exercises.push(emptyExercise()),
+                    )
                   }
-                  onRemove={() =>
-                    changeDay((copy) => copy.workout.exercises.splice(i, 1))
-                  }
-                />
-              ))}
-              <button
-                className="button secondary compact"
-                type="button"
-                disabled={dayData.workout.exercises.length >= 50}
-                onClick={() =>
-                  changeDay((copy) =>
-                    copy.workout.exercises.push(emptyExercise()),
-                  )
-                }
-              >
-                <Plus size={16} /> إضافة تمرين
-              </button>
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>إضافة تمرين</span>
+                </button>
+              </div>
             </>
           )}
         </div>
+
         <div className="schedule-section">
           <div className="section-heading">
             <div>
@@ -1054,64 +1086,79 @@ function Schedule({
               <p>يشترط لنشر البرنامج وجود وجبة واحدة على الأقل لكل يوم.</p>
             </div>
           </div>
-          {dayData.meals.map((item, i) => (
-            <div key={i} className="inline-fields meal-row">
-              <Field label="الوجبة">
-                <VersionSelect
-                  value={item.mealVersionId}
-                  items={mealOptions}
-                  loadOptions={searchMeals}
-                  onChange={(value) =>
-                    changeDay((copy) => {
-                      copy.meals[i].mealVersionId = value;
-                    })
-                  }
-                />
-              </Field>
-              <Field label="نوع الوجبة">
-                <input
-                  dir="ltr"
-                  maxLength="40"
-                  value={item.mealType}
-                  onChange={(event) =>
-                    changeDay((copy) => {
-                      copy.meals[i].mealType = event.target.value;
-                    })
-                  }
-                />
-              </Field>
-              <Field label="الموعد">
-                <input
-                  type="time"
-                  value={item.localTime}
-                  onChange={(event) =>
-                    changeDay((copy) => {
-                      copy.meals[i].localTime = event.target.value;
-                    })
-                  }
-                />
-              </Field>
-              <button
-                className="icon-button"
-                title="إزالة الوجبة"
-                aria-label="إزالة الوجبة"
-                type="button"
-                onClick={() => changeDay((copy) => copy.meals.splice(i, 1))}
-              >
-                <Trash2 size={17} />
-              </button>
+          {dayData.meals.length > 0 && (
+            <div className="repeatable-list">
+              {dayData.meals.map((item, i) => (
+                <div key={i} className="repeatable-card">
+                  <div className="repeatable-card-head">
+                    <span className="repeatable-card-title">وجبة {i + 1}</span>
+                    <button
+                      className="remove-btn"
+                      title={`إزالة الوجبة ${i + 1}`}
+                      aria-label={`إزالة الوجبة ${i + 1}`}
+                      type="button"
+                      onClick={() =>
+                        changeDay((copy) => copy.meals.splice(i, 1))
+                      }
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      <span>إزالة</span>
+                    </button>
+                  </div>
+                  <div className="repeatable-fields meal-slot-fields">
+                    <Field label="الوجبة">
+                      <VersionSelect
+                        value={item.mealVersionId}
+                        items={mealOptions}
+                        loadOptions={searchMeals}
+                        onChange={(value) =>
+                          changeDay((copy) => {
+                            copy.meals[i].mealVersionId = value;
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field label="نوع الوجبة">
+                      <input
+                        dir="ltr"
+                        maxLength="40"
+                        value={item.mealType}
+                        onChange={(event) =>
+                          changeDay((copy) => {
+                            copy.meals[i].mealType = event.target.value;
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field label="الموعد">
+                      <input
+                        type="time"
+                        value={item.localTime}
+                        onChange={(event) =>
+                          changeDay((copy) => {
+                            copy.meals[i].localTime = event.target.value;
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-          <button
-            className="button secondary compact"
-            type="button"
-            disabled={dayData.meals.length >= 10}
-            onClick={() =>
-              changeDay((copy) => copy.meals.push(emptyMealSlot()))
-            }
-          >
-            <Plus size={16} /> إضافة وجبة
-          </button>
+          )}
+          <div className="section-actions">
+            <button
+              className="button secondary compact"
+              type="button"
+              disabled={dayData.meals.length >= 10}
+              onClick={() =>
+                changeDay((copy) => copy.meals.push(emptyMealSlot()))
+              }
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>إضافة وجبة</span>
+            </button>
+          </div>
         </div>
       </div>
       {copyDialog && (
@@ -1130,6 +1177,7 @@ function Schedule({
 }
 
 function ExercisePrescription({
+  index,
   item,
   options,
   searchExercises,
@@ -1148,8 +1196,21 @@ function ExercisePrescription({
     ['restSeconds', 'الراحة (ثانية)', 0, 3600],
   ];
   return (
-    <div className="exercise-row">
-      <div className="inline-fields">
+    <div className="repeatable-card">
+      <div className="repeatable-card-head">
+        <span className="repeatable-card-title">تمرين {index + 1}</span>
+        <button
+          className="remove-btn"
+          title={`إزالة التمرين ${index + 1}`}
+          aria-label={`إزالة التمرين ${index + 1}`}
+          type="button"
+          onClick={onRemove}
+        >
+          <Trash2 size={14} aria-hidden="true" />
+          <span>إزالة</span>
+        </button>
+      </div>
+      <div className="repeatable-fields exercise-select-row">
         <Field label="التمرين">
           <VersionSelect
             value={item.exerciseRevisionId}
@@ -1191,17 +1252,8 @@ function ExercisePrescription({
             ]}
           />
         </Field>
-        <button
-          className="icon-button"
-          title="إزالة التمرين"
-          aria-label="إزالة التمرين"
-          type="button"
-          onClick={onRemove}
-        >
-          <Trash2 size={17} />
-        </button>
       </div>
-      <div className="inline-fields prescription-numbers">
+      <div className="repeatable-fields prescription-numbers">
         {fields.map(([name, label, min, max]) => (
           <Field label={label} key={name}>
             <input

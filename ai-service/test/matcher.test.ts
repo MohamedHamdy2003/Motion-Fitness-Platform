@@ -36,7 +36,6 @@ const input = {
       primaryGoal: 'FAT_LOSS',
       supportedLevels: ['BEGINNER'],
       trainingDaysPerWeek: 2,
-      requiredEquipment: [],
       intendedAudience: null,
       approvedHints: null,
     },
