@@ -33,9 +33,11 @@ export class AdminUsersService {
     status?: string;
     limit?: number;
     offset?: number;
+    days?: number;
   }) {
     const limit = options.limit ?? 10;
     const offset = options.offset ?? 0;
+    const days = options.days ?? 30;
     const params: unknown[] = [];
     const conditions: string[] = [
       `NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_code = 'ADMIN')`,
@@ -58,7 +60,15 @@ export class AdminUsersService {
     const offsetIdx = params.length + 2;
 
     const hasFilter = Boolean(options.status || options.search);
-    const [rows, filteredCountRows, counts] = await Promise.all([
+    const [
+      rows,
+      filteredCountRows,
+      counts,
+      activityRows,
+      goalRows,
+      levelRows,
+      topProgramRows,
+    ] = await Promise.all([
       query(
         this.db,
         `SELECT
@@ -114,18 +124,122 @@ export class AdminUsersService {
            count(*)::integer AS total,
            count(*) FILTER (WHERE u.status = 'ACTIVE')::integer AS active,
            count(*) FILTER (WHERE u.status = 'SUSPENDED')::integer AS suspended,
-           count(*) FILTER (WHERE p.onboarded_at IS NOT NULL)::integer AS onboarded
+           count(*) FILTER (WHERE u.verified_at IS NOT NULL)::integer AS verified,
+           count(*) FILTER (WHERE p.onboarded_at IS NOT NULL)::integer AS onboarded,
+           count(*) FILTER (WHERE u.created_at >= now() - ($1 * interval '1 day'))::integer AS "newSignups"
          FROM users u
          LEFT JOIN user_profiles p ON p.user_id = u.id
          WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_code = 'ADMIN')`,
+        [days],
+      ),
+      query(
+        this.db,
+        `SELECT
+           (SELECT count(DISTINCT pe.user_id)::integer
+            FROM program_enrollments pe
+            WHERE pe.ended_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = pe.user_id AND ur.role_code = 'ADMIN')) AS "activeEnrollments",
+           (SELECT count(DISTINCT program_id)::integer
+            FROM program_versions
+            WHERE status = 'PUBLISHED') AS "publishedPrograms",
+           (SELECT count(DISTINCT upt.user_id)::integer
+            FROM user_push_tokens upt
+            WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = upt.user_id AND ur.role_code = 'ADMIN')) AS "pushEnabledUsers",
+           (SELECT count(*)::integer
+            FROM workout_sessions ws
+            WHERE ws.status = 'COMPLETED'
+              AND ws.completed_at >= now() - ($1 * interval '1 day')
+              AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = ws.user_id AND ur.role_code = 'ADMIN')) AS "completedWorkouts",
+           (SELECT count(*)::integer
+            FROM scheduled_meals sm
+            JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
+            JOIN program_enrollments pe ON pe.id = nd.enrollment_id
+            WHERE sm.status = 'COMPLETED'
+              AND sm.completed_at >= now() - ($1 * interval '1 day')
+              AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = pe.user_id AND ur.role_code = 'ADMIN')) AS "completedMeals",
+           (SELECT count(*)::integer
+            FROM user_check_ins uc
+            WHERE uc.created_at >= now() - ($1 * interval '1 day')
+              AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = uc.user_id AND ur.role_code = 'ADMIN')) AS "checkIns",
+           (SELECT count(DISTINCT engaged.uid)::integer
+            FROM (
+              SELECT ws.user_id AS uid
+              FROM workout_sessions ws
+              WHERE ws.status = 'COMPLETED' AND ws.completed_at >= now() - ($1 * interval '1 day')
+              UNION
+              SELECT pe.user_id AS uid
+              FROM scheduled_meals sm
+              JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
+              JOIN program_enrollments pe ON pe.id = nd.enrollment_id
+              WHERE sm.status = 'COMPLETED' AND sm.completed_at >= now() - ($1 * interval '1 day')
+              UNION
+              SELECT uc.user_id AS uid
+              FROM user_check_ins uc
+              WHERE uc.created_at >= now() - ($1 * interval '1 day')
+              UNION
+              SELECT ds.user_id AS uid
+              FROM daily_steps ds
+              WHERE ds.local_date >= (current_date - $1::integer) AND ds.steps > 0
+            ) engaged
+            WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = engaged.uid AND ur.role_code = 'ADMIN')) AS "engagedUsers"`,
+        [days],
+      ),
+      query(
+        this.db,
+        `SELECT p.primary_goal AS code, count(*)::integer AS count
+         FROM user_profiles p
+         WHERE p.primary_goal IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = p.user_id AND ur.role_code = 'ADMIN')
+         GROUP BY p.primary_goal
+         ORDER BY count DESC, p.primary_goal ASC`,
+      ),
+      query(
+        this.db,
+        `SELECT p.fitness_level AS code, count(*)::integer AS count
+         FROM user_profiles p
+         WHERE p.fitness_level IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = p.user_id AND ur.role_code = 'ADMIN')
+         GROUP BY p.fitness_level
+         ORDER BY count DESC, p.fitness_level ASC`,
+      ),
+      query(
+        this.db,
+        `SELECT
+           pv.program_id AS "programId",
+           max(pv.title) AS title,
+           count(DISTINCT pe.user_id)::integer AS "activeSubscribers"
+         FROM program_enrollments pe
+         JOIN program_versions pv ON pv.id = pe.program_version_id
+         WHERE pe.ended_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = pe.user_id AND ur.role_code = 'ADMIN')
+         GROUP BY pv.program_id
+         ORDER BY "activeSubscribers" DESC, max(pv.title) ASC
+         LIMIT 5`,
       ),
     ]);
 
-    const summary = counts[0] ?? {
+    const rawCounts = counts[0] ?? {
       total: 0,
       active: 0,
       suspended: 0,
+      verified: 0,
       onboarded: 0,
+      newSignups: 0,
+    };
+    const summary = {
+      total: rawCounts.total,
+      active: rawCounts.active,
+      suspended: rawCounts.suspended,
+      onboarded: rawCounts.onboarded,
+    };
+    const act = activityRows[0] ?? {
+      activeEnrollments: 0,
+      publishedPrograms: 0,
+      pushEnabledUsers: 0,
+      completedWorkouts: 0,
+      completedMeals: 0,
+      checkIns: 0,
+      engagedUsers: 0,
     };
     return {
       items: rows as TraineeRow[],
@@ -133,6 +247,25 @@ export class AdminUsersService {
       limit,
       offset,
       summary,
+      analytics: {
+        periodDays: days,
+        verified: rawCounts.verified ?? 0,
+        newSignups: rawCounts.newSignups ?? 0,
+        activeEnrollments: act.activeEnrollments ?? 0,
+        publishedPrograms: act.publishedPrograms ?? 0,
+        pushEnabledUsers: act.pushEnabledUsers ?? 0,
+        engagedUsers: act.engagedUsers ?? 0,
+        completedWorkouts: act.completedWorkouts ?? 0,
+        completedMeals: act.completedMeals ?? 0,
+        checkIns: act.checkIns ?? 0,
+        byGoal: goalRows as Array<{ code: string; count: number }>,
+        byLevel: levelRows as Array<{ code: string; count: number }>,
+        topPrograms: topProgramRows as Array<{
+          programId: string;
+          title: string;
+          activeSubscribers: number;
+        }>,
+      },
     };
   }
 

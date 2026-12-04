@@ -368,6 +368,7 @@ export async function fetchPage(
     limit: data.limit ?? limit,
     offset: data.offset ?? offset,
     summary: data.summary,
+    analytics: data.analytics,
   };
 }
 

@@ -1,0 +1,1185 @@
+Project Motion_Fitness_Platform {
+  database_type: 'PostgreSQL'
+  Note: 'Complete schema ERD generated from PostgreSQL 17 after all repository migrations (82 tables, 1 view, 112 foreign keys). TypeORM manages the migrations ledger separately.'
+}
+
+// ===== ACCOUNTS, AUTHENTICATION AND SECURITY =====
+
+Table users {
+  id uuid [pk]
+  email_normalized text [unique]
+  password_hash text
+  status text [not null]
+  verified_at timestamptz
+  created_at timestamptz [not null]
+}
+
+Table roles {
+  code text [pk]
+  label text [not null]
+  display_order integer [not null]
+  active bool [not null]
+}
+
+Table user_roles {
+  user_id uuid [not null]
+  role_code text [not null]
+
+  indexes {
+    (user_id, role_code) [pk]
+  }
+}
+
+Table auth_sessions {
+  id uuid [pk]
+  user_id uuid [not null]
+  family_id uuid [not null]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+  reauthenticated_at timestamptz
+  created_at timestamptz [not null]
+}
+
+Table auth_refresh_tokens {
+  id uuid [pk]
+  session_id uuid [not null]
+  token_hash text [unique, not null]
+  parent_token_id uuid [unique]
+  expires_at timestamptz [not null]
+  consumed_at timestamptz
+  revoked_at timestamptz
+}
+
+Table auth_challenges {
+  id uuid [pk]
+  user_id uuid
+  provider text [not null]
+  purpose text [not null]
+  nonce_hash text [not null]
+  expires_at timestamptz [not null]
+  consumed_at timestamptz
+}
+
+Table auth_identities {
+  id uuid [pk]
+  user_id uuid [not null]
+  provider text [not null]
+  provider_subject text [not null]
+  provider_email text
+  provider_refresh_token_encrypted text
+
+  indexes {
+    (provider, provider_subject) [unique]
+    (user_id, provider) [unique]
+  }
+}
+
+Table verification_tokens {
+  id uuid [pk]
+  user_id uuid [not null]
+  purpose text [not null]
+  token_hash text [unique, not null]
+  session_id uuid
+  expires_at timestamptz [not null]
+  consumed_at timestamptz
+  is_otp bool [not null]
+  attempts integer [not null]
+}
+
+Table account_deletions {
+  id uuid [pk]
+  user_id uuid [unique]
+  tracking_hash text [unique, not null]
+  status text [not null]
+  requested_at timestamptz [not null]
+  completed_at timestamptz
+  expires_at timestamptz [not null]
+}
+
+Table rate_limits {
+  key text [not null]
+  bucket bigint [not null]
+  count integer [not null]
+  expires_at timestamptz [not null]
+
+  indexes {
+    (key, bucket) [pk]
+  }
+}
+
+Table media_assets {
+  id uuid [pk]
+  owner_user_id uuid
+  storage_key text [unique, not null]
+  mime text [not null]
+  size integer [not null]
+  status text [not null]
+  created_at timestamptz [not null]
+  upload_key text [not null]
+  library_asset bool [not null]
+  library_archived bool [not null]
+}
+
+// ===== LOOKUPS, USER PROFILES AND RESTRICTIONS =====
+
+Table genders {
+  code text [pk]
+  label text [not null]
+  display_order integer [not null]
+  active bool [not null]
+}
+
+Table primary_goals {
+  code text [pk]
+  label text [not null]
+  display_order integer [unique, not null]
+  active bool [not null]
+}
+
+Table fitness_levels {
+  code text [pk]
+  label text [not null]
+  display_order integer [unique, not null]
+  active bool [not null]
+}
+
+Table allergens {
+  code text [pk]
+  label text [not null]
+  display_order integer [not null]
+  active bool [not null]
+}
+
+Table body_areas_injuries {
+  code text [pk]
+  parent_code text
+  label text [not null]
+  display_order integer [not null]
+  active bool [not null]
+}
+
+Table food_reference_items {
+  id uuid [pk]
+  name text [not null]
+  kind text [not null]
+  description text
+}
+
+Table available_food_references {
+  Note: 'Read-only PostgreSQL view'
+  id uuid
+  name text
+  kind text
+  description text
+}
+
+Table user_profiles {
+  user_id uuid [pk]
+  name text
+  phone text
+  height_cm numeric
+  primary_goal text
+  fitness_level text
+  training_days_per_week integer
+  timezone text [not null]
+  locale text [not null]
+  avatar_media_id uuid
+  date_of_birth date
+  profile_revision integer [not null]
+  onboarded_at timestamptz
+  weight_kg numeric
+  gender text
+  training_weekdays text[]
+  target_weight_kg numeric
+}
+
+Table user_settings {
+  user_id uuid [pk]
+  reminders bool [not null]
+  theme text [not null]
+  quiet_hours jsonb
+  version integer [not null]
+  water_goal_ml integer [not null]
+  steps_goal integer [not null]
+  water_reminder_enabled bool [not null]
+  water_reminder_interval_minutes integer [not null]
+  water_reminder_start "time without time zone" [not null]
+  water_reminder_end "time without time zone" [not null]
+  water_reminder_stop_on_goal bool [not null]
+}
+
+Table user_restriction_states {
+  user_id uuid [pk]
+  injury_revision integer [not null]
+}
+
+Table user_food_preferences {
+  user_id uuid [pk]
+  revision integer [not null]
+}
+
+Table user_injuries {
+  id uuid [pk]
+  user_id uuid [not null]
+  body_area_code text [not null]
+  side text
+  description text [not null]
+  version integer [not null]
+  status text [not null]
+  confirmed_at timestamptz [not null]
+  removed_at timestamptz
+}
+
+Table user_allergies {
+  user_id uuid [not null]
+  allergen_code text [not null]
+
+  indexes {
+    (user_id, allergen_code) [pk]
+  }
+}
+
+Table user_disliked_foods {
+  user_id uuid [not null]
+  food_id uuid [not null]
+
+  indexes {
+    (user_id, food_id) [pk]
+  }
+}
+
+Table weight_logs {
+  id uuid [pk]
+  user_id uuid [not null]
+  local_date date [not null]
+  weight_kg numeric [not null]
+  source text [not null]
+  created_at timestamptz [not null]
+
+  indexes {
+    (user_id, local_date) [unique]
+  }
+}
+
+Table user_check_ins {
+  id uuid [pk]
+  user_id uuid [not null]
+  enrollment_id uuid
+  local_date date [not null]
+  workout_difficulty text [not null]
+  nutrition_adherence text [not null]
+  weight_kg numeric [not null]
+  notes text
+  automated_summary text [not null]
+  next_check_in_date date [not null]
+  created_at timestamptz [not null]
+}
+
+// ===== CONTENT, EXERCISE AND NUTRITION LIBRARY =====
+
+Table exercises {
+  id uuid [pk]
+  slug text [unique, not null]
+  archived bool [not null]
+}
+
+Table exercise_revisions {
+  id uuid [pk]
+  exercise_id uuid [not null]
+  version integer [not null]
+  revision integer [not null]
+  status text [not null]
+  content jsonb [not null]
+  media_id uuid
+
+  indexes {
+    (exercise_id, version) [unique]
+  }
+}
+
+Table ingredients {
+  id uuid [pk]
+  slug text [unique, not null]
+  title text [not null]
+  dietary_tags text[] [not null]
+  verification_status text [not null]
+  metadata_version integer [not null]
+  archived bool [not null]
+}
+
+Table ingredient_allergens {
+  ingredient_id uuid [not null]
+  allergen_code text [not null]
+
+  indexes {
+    (ingredient_id, allergen_code) [pk]
+  }
+}
+
+Table foods {
+  id uuid [pk]
+  slug text [unique, not null]
+  archived bool [not null]
+}
+
+Table food_versions {
+  id uuid [pk]
+  food_id uuid [not null]
+  version integer [not null]
+  revision integer [not null]
+  status text [not null]
+  content jsonb [not null]
+  media_id uuid
+
+  indexes {
+    (food_id, version) [unique]
+  }
+}
+
+Table food_ingredients {
+  food_version_id uuid [not null]
+  ingredient_id uuid [not null]
+  quantity_g numeric [not null]
+
+  indexes {
+    (food_version_id, ingredient_id) [pk]
+  }
+}
+
+Table food_exchange_groups {
+  id uuid [pk]
+  slug text [unique, not null]
+  archived bool [not null]
+}
+
+Table food_exchange_group_versions {
+  id uuid [pk]
+  group_id uuid [not null]
+  version integer [not null]
+  revision integer [not null]
+  title text [not null]
+  status text [not null]
+
+  indexes {
+    (group_id, version) [unique]
+  }
+}
+
+Table food_exchange_members {
+  id uuid [pk]
+  group_version_id uuid [not null]
+  food_version_id uuid [not null]
+  portion_g_per_unit numeric [not null]
+  display_portion text [not null]
+
+  indexes {
+    (group_version_id, food_version_id) [unique]
+  }
+}
+
+Table meal_sections {
+  id uuid [pk]
+  slug text [unique, not null]
+  title text [not null]
+  archived bool [not null]
+}
+
+Table meals {
+  id uuid [pk]
+  slug text [unique, not null]
+  archived bool [not null]
+}
+
+Table meal_versions {
+  id uuid [pk]
+  meal_id uuid [not null]
+  version integer [not null]
+  revision integer [not null]
+  section_id uuid [not null]
+  title text [not null]
+  status text [not null]
+  availability_status text [not null]
+
+  indexes {
+    (meal_id, version) [unique]
+  }
+}
+
+Table meal_items {
+  meal_version_id uuid [not null]
+  default_exchange_member_id uuid [not null]
+  exchange_units numeric [not null]
+  position integer [not null]
+
+  indexes {
+    (meal_version_id, position) [pk]
+  }
+}
+
+Table content_seed_imports {
+  dataset_id text [not null]
+  version integer [not null]
+  digest text [not null]
+
+  indexes {
+    (dataset_id, version) [pk]
+  }
+}
+
+// ===== PROGRAMS, WORKOUTS AND NUTRITION TEMPLATES =====
+
+Table programs {
+  id uuid [pk]
+  slug text [unique, not null]
+  archived bool [not null]
+  created_at timestamptz [not null]
+}
+
+Table program_versions {
+  id uuid [pk]
+  program_id uuid [not null]
+  version integer [not null]
+  revision integer [not null]
+  status text [not null]
+  title text [not null]
+  primary_goal text [not null]
+  ideal_level text [not null]
+  training_days_per_week integer [not null]
+  editorial_priority integer [not null]
+  description text [not null]
+  required_equipment text[] [not null]
+  intended_audience text
+  nutrition_plan_version_id uuid [unique, not null]
+  approved_hint_version_id uuid
+  created_at timestamptz [not null]
+
+  indexes {
+    (id, program_id) [unique]
+    (program_id, version) [unique]
+  }
+}
+
+Table program_version_supported_goals {
+  program_version_id uuid [not null]
+  primary_goal_code text [not null]
+
+  indexes {
+    (program_version_id, primary_goal_code) [pk]
+  }
+}
+
+Table program_version_supported_levels {
+  program_version_id uuid [not null]
+  fitness_level_code text [not null]
+
+  indexes {
+    (program_version_id, fitness_level_code) [pk]
+  }
+}
+
+Table program_hint_versions {
+  id uuid [pk]
+  program_version_id uuid [not null]
+  version integer [not null]
+  original_text text [not null]
+  structured_hints jsonb [not null]
+  status text [not null]
+  approved_by uuid
+  approved_at timestamptz
+
+  indexes {
+    (program_version_id, version) [unique]
+  }
+}
+
+Table monthly_plans {
+  id uuid [pk]
+  program_version_id uuid [not null]
+  position integer [not null]
+  title text [not null]
+
+  indexes {
+    (program_version_id, position) [unique]
+  }
+}
+
+Table plan_weeks {
+  id uuid [pk]
+  monthly_plan_id uuid [not null]
+  position integer [not null]
+
+  indexes {
+    (monthly_plan_id, position) [unique]
+  }
+}
+
+Table plan_days {
+  id uuid [pk]
+  week_id uuid [not null]
+  position integer [not null]
+  kind text [not null]
+  workout_revision_id uuid
+  nutrition_template_day_id uuid [unique, not null]
+
+  indexes {
+    (week_id, position) [unique]
+  }
+}
+
+Table workouts {
+  id uuid [pk]
+  slug text [unique, not null]
+  created_at timestamptz [not null]
+}
+
+Table workout_revisions {
+  id uuid [pk]
+  workout_id uuid [not null]
+  version integer [not null]
+  revision integer [not null]
+  status text [not null]
+  title text [not null]
+  description text [not null]
+
+  indexes {
+    (workout_id, version) [unique]
+  }
+}
+
+Table workout_exercises {
+  id uuid [pk]
+  workout_revision_id uuid [not null]
+  exercise_revision_id uuid [not null]
+  position integer [not null]
+  set_count integer [not null]
+  reps_min integer
+  reps_max integer
+  duration_seconds integer
+  rest_seconds integer [not null]
+
+  indexes {
+    (workout_revision_id, position) [unique]
+  }
+}
+
+Table nutrition_plans {
+  id uuid [pk]
+  slug text [unique, not null]
+  created_at timestamptz [not null]
+}
+
+Table nutrition_plan_versions {
+  id uuid [pk]
+  nutrition_plan_id uuid [not null]
+  version integer [not null]
+  revision integer [not null]
+  duration_days integer [not null]
+  status text [not null]
+
+  indexes {
+    (id, nutrition_plan_id) [unique]
+    (nutrition_plan_id, version) [unique]
+  }
+}
+
+Table nutrition_template_days {
+  id uuid [pk]
+  nutrition_plan_version_id uuid [not null]
+  day_position integer [not null]
+
+  indexes {
+    (id, nutrition_plan_version_id) [unique]
+    (nutrition_plan_version_id, day_position) [unique]
+  }
+}
+
+Table meal_slots {
+  id uuid [pk]
+  template_day_id uuid [not null]
+  position integer [not null]
+  meal_type text [not null]
+  local_time "time without time zone" [not null]
+  default_meal_version_id uuid [not null]
+
+  indexes {
+    (template_day_id, position) [unique]
+  }
+}
+
+// ===== AI MATCHING, FITTING AND PROGRAM ENROLLMENTS =====
+
+Table matching_rulesets {
+  id uuid [pk]
+  status text [not null]
+  active bool [not null]
+  instruction_version text [not null]
+  instructions text [not null]
+  model text [not null]
+  policy_version text [not null]
+  schema_version text [not null]
+  evaluation_reference text
+  created_at timestamptz [not null]
+  published_at timestamptz
+}
+
+Table recommendation_runs {
+  id uuid [pk]
+  user_id uuid
+  ruleset_id uuid
+  kind text [not null]
+  status text [not null]
+  input_hash text [not null]
+  profile_snapshot jsonb [not null]
+  metrics_snapshot jsonb [not null]
+  candidates jsonb [not null]
+  decision jsonb
+  failure_code text
+  attempts integer [not null]
+  lease_token uuid
+  lease_expires_at timestamptz
+  available_at timestamptz [not null]
+  created_at timestamptz [not null]
+  completed_at timestamptz
+  duration_ms integer
+}
+
+Table program_enrollments {
+  id uuid [pk]
+  user_id uuid [not null]
+  recommendation_run_id uuid [unique, not null]
+  program_version_id uuid [not null]
+  starts_on date [not null]
+  timezone text [not null]
+  training_weekdays text[] [not null]
+  created_at timestamptz [not null]
+  ended_at timestamptz
+}
+
+Table scheduled_days {
+  id uuid [pk]
+  enrollment_id uuid [not null]
+  plan_day_id uuid [not null]
+  nutrition_template_day_id uuid [not null]
+  local_date date [not null]
+  status text [not null]
+  created_at timestamptz [not null]
+  resolved_at timestamptz
+  exemption_fitting_run_id uuid
+  completion_fitting_run_id uuid
+
+  indexes {
+    (enrollment_id, local_date) [unique]
+    (enrollment_id, nutrition_template_day_id) [unique]
+    (enrollment_id, plan_day_id) [unique]
+  }
+}
+
+Table completed_training_months {
+  enrollment_id uuid [not null]
+  monthly_plan_id uuid [not null]
+  completed_at timestamptz [not null]
+
+  indexes {
+    (enrollment_id, monthly_plan_id) [pk]
+  }
+}
+
+Table daily_fitting_runs {
+  id uuid [pk]
+  scheduled_day_id uuid [not null]
+  injury_revision integer [not null]
+  content_hash text [not null]
+  policy_version text [not null]
+  status text [not null]
+  decisions jsonb [not null]
+  attempts smallint [not null]
+  available_at timestamptz [not null]
+  lease_token uuid
+  lease_expires_at timestamptz
+  model_version text
+  failure_code text
+  completed_at timestamptz
+  created_at timestamptz [not null]
+
+  indexes {
+    (scheduled_day_id, injury_revision, content_hash, policy_version) [unique]
+  }
+}
+
+Table ai_rewrite_runs {
+  id uuid [pk]
+  user_id uuid
+  status text [not null]
+  model_version text
+  instruction_version text [not null]
+  duration_ms integer [not null]
+  failure_code text
+  created_at timestamptz [not null]
+}
+
+// ===== WORKOUTS, MEAL EXECUTION AND DAILY ACTIVITY =====
+
+Table workout_sessions {
+  id uuid [pk]
+  user_id uuid [not null]
+  scheduled_day_id uuid [unique, not null]
+  status text [not null]
+  started_at timestamptz [not null]
+  completed_at timestamptz
+}
+
+Table workout_set_logs {
+  session_id uuid [not null]
+  workout_exercise_id uuid [not null]
+  set_number integer [not null]
+  status text [not null]
+  actual_reps integer
+  weight_kg numeric
+  duration_seconds integer
+
+  indexes {
+    (session_id, workout_exercise_id, set_number) [pk]
+  }
+}
+
+Table workout_manual_completions {
+  session_id uuid [not null]
+  workout_exercise_id uuid [not null]
+
+  indexes {
+    (session_id, workout_exercise_id) [pk]
+  }
+}
+
+Table nutrition_days {
+  id uuid [pk]
+  enrollment_id uuid [not null]
+  template_day_id uuid [not null]
+  day_number integer [not null]
+  local_date date [not null]
+  created_at timestamptz [not null]
+
+  indexes {
+    (enrollment_id, day_number) [unique]
+    (enrollment_id, local_date) [unique]
+    (enrollment_id, template_day_id) [unique]
+  }
+}
+
+Table scheduled_meals {
+  id uuid [pk]
+  nutrition_day_id uuid [not null]
+  meal_slot_id uuid [not null]
+  position integer [not null]
+  meal_type text [not null]
+  local_time "time without time zone" [not null]
+  original_meal_version_id uuid [not null]
+  selected_meal_version_id uuid [not null]
+  selection_version integer [not null]
+  version integer [not null]
+  status text [not null]
+  completed_at timestamptz
+
+  indexes {
+    (nutrition_day_id, meal_slot_id) [unique]
+    (nutrition_day_id, position) [unique]
+  }
+}
+
+Table scheduled_meal_items {
+  id uuid [pk]
+  scheduled_meal_id uuid [not null]
+  selection_version integer [not null]
+  position integer [not null]
+  original_exchange_member_id uuid [not null]
+  selected_exchange_member_id uuid [not null]
+  exchange_units numeric [not null]
+  portion_g numeric [not null]
+  version integer [not null]
+  status text [not null]
+  completed_at timestamptz
+
+  indexes {
+    (scheduled_meal_id, selection_version, position) [unique]
+  }
+}
+
+Table meal_substitutions {
+  id uuid [pk]
+  scheduled_meal_id uuid [not null]
+  from_meal_version_id uuid [not null]
+  to_meal_version_id uuid [not null]
+  previous_selection_version integer [not null]
+  resulting_selection_version integer [not null]
+  preference_revision integer [not null]
+  created_at timestamptz [not null]
+
+  indexes {
+    (scheduled_meal_id, resulting_selection_version) [unique]
+  }
+}
+
+Table meal_item_substitutions {
+  id uuid [pk]
+  scheduled_meal_item_id uuid [not null]
+  from_member_id uuid [not null]
+  to_member_id uuid [not null]
+  resulting_item_version integer [not null]
+  portion_g numeric [not null]
+  preference_revision integer [not null]
+  created_at timestamptz [not null]
+
+  indexes {
+    (scheduled_meal_item_id, resulting_item_version) [unique]
+  }
+}
+
+Table daily_steps {
+  user_id uuid [not null]
+  local_date date [not null]
+  steps integer [not null]
+  manually_completed bool [not null]
+
+  indexes {
+    (user_id, local_date) [pk]
+  }
+}
+
+Table water_logs {
+  id uuid [pk]
+  user_id uuid [not null]
+  local_date date [not null]
+  milliliters integer [not null]
+  created_at timestamptz [not null]
+}
+
+// ===== NOTIFICATIONS, SUPPORT, JOBS AND SYSTEM HEALTH =====
+
+Table notifications {
+  id uuid [pk]
+  user_id uuid [not null]
+  type text [not null]
+  title text [not null]
+  body text [not null]
+  payload jsonb [not null]
+  read_at timestamptz
+  created_at timestamptz [not null]
+}
+
+Table user_push_tokens {
+  id uuid [pk]
+  user_id uuid [not null]
+  token text [unique, not null]
+  platform text [not null]
+  device_id text
+  app_version text
+  locale text
+  last_seen_at timestamptz [not null]
+  created_at timestamptz [not null]
+  updated_at timestamptz [not null]
+}
+
+Table faq_entries {
+  id uuid [pk]
+  category text [not null]
+  display_order integer [not null]
+  active bool [not null]
+  created_at timestamptz [not null]
+  question_ar text [not null]
+  answer_ar text [not null]
+  question_en text [not null]
+  answer_en text [not null]
+}
+
+Table legal_documents {
+  id uuid [pk]
+  type text [not null]
+  version text [not null]
+  locale text [not null]
+  title text [not null]
+  content text [not null]
+  active bool [not null]
+  published_at timestamptz [not null]
+
+  indexes {
+    (type, version, locale) [unique]
+  }
+}
+
+Table legal_acceptances {
+  id uuid [pk]
+  user_id uuid [not null]
+  legal_document_id uuid [not null]
+  accepted_at timestamptz [not null]
+
+  indexes {
+    (user_id, legal_document_id) [unique]
+  }
+}
+
+Table jobs {
+  id uuid [pk]
+  kind text [not null]
+  user_id uuid
+  payload jsonb [not null]
+  attempts integer [not null]
+  available_at timestamptz [not null]
+  lease_token uuid
+  lease_expires_at timestamptz
+  completed_at timestamptz
+  last_error_code text
+  created_at timestamptz [not null]
+}
+
+Table domain_events {
+  id uuid [pk]
+  user_id uuid
+  type text [not null]
+  revision integer [not null]
+  created_at timestamptz [not null]
+}
+
+Table ai_usage_logs {
+  id uuid [pk]
+  operation text [not null]
+  model text [not null]
+  status text [not null]
+  input_tokens integer [not null]
+  output_tokens integer [not null]
+  total_tokens integer [not null]
+  estimated_cost_usd "numeric(12,6)" [not null]
+  latency_ms integer [not null]
+  failure_code text
+  created_at timestamptz [not null]
+}
+
+Table uptime_checks {
+  id uuid [pk]
+  database_ok bool [not null]
+  database_latency_ms integer [not null]
+  ai_service_status text [not null]
+  ai_service_latency_ms integer
+  api_uptime_seconds integer [not null]
+  checked_at timestamptz [not null]
+}
+
+// ===== TABLE GROUPS =====
+
+TableGroup Auth_And_Accounts {
+  users
+  roles
+  user_roles
+  auth_sessions
+  auth_refresh_tokens
+  auth_challenges
+  auth_identities
+  verification_tokens
+  account_deletions
+  rate_limits
+  media_assets
+}
+
+TableGroup Lookups_And_Profiles {
+  genders
+  primary_goals
+  fitness_levels
+  allergens
+  body_areas_injuries
+  food_reference_items
+  available_food_references
+  user_profiles
+  user_settings
+  user_restriction_states
+  user_food_preferences
+  user_injuries
+  user_allergies
+  user_disliked_foods
+  weight_logs
+  user_check_ins
+}
+
+TableGroup Content_And_Nutrition_Library {
+  exercises
+  exercise_revisions
+  ingredients
+  ingredient_allergens
+  foods
+  food_versions
+  food_ingredients
+  food_exchange_groups
+  food_exchange_group_versions
+  food_exchange_members
+  meal_sections
+  meals
+  meal_versions
+  meal_items
+  content_seed_imports
+}
+
+TableGroup Programs_And_Templates {
+  programs
+  program_versions
+  program_version_supported_goals
+  program_version_supported_levels
+  program_hint_versions
+  monthly_plans
+  plan_weeks
+  plan_days
+  workouts
+  workout_revisions
+  workout_exercises
+  nutrition_plans
+  nutrition_plan_versions
+  nutrition_template_days
+  meal_slots
+}
+
+TableGroup AI_Matching_And_Enrollments {
+  matching_rulesets
+  recommendation_runs
+  program_enrollments
+  scheduled_days
+  completed_training_months
+  daily_fitting_runs
+  ai_rewrite_runs
+}
+
+TableGroup Workouts_Nutrition_And_Activity {
+  workout_sessions
+  workout_set_logs
+  workout_manual_completions
+  nutrition_days
+  scheduled_meals
+  scheduled_meal_items
+  meal_substitutions
+  meal_item_substitutions
+  daily_steps
+  water_logs
+}
+
+TableGroup Notifications_Support_And_Operations {
+  notifications
+  user_push_tokens
+  faq_entries
+  legal_documents
+  legal_acceptances
+  jobs
+  domain_events
+  ai_usage_logs
+  uptime_checks
+}
+
+// ===== FOREIGN KEY RELATIONSHIPS (112) =====
+
+Ref: account_deletions.user_id - users.id [delete: set null]
+Ref: ai_rewrite_runs.user_id > users.id [delete: cascade]
+Ref: auth_challenges.user_id > users.id [delete: cascade]
+Ref: auth_identities.user_id > users.id [delete: cascade]
+Ref: auth_refresh_tokens.parent_token_id - auth_refresh_tokens.id [delete: cascade]
+Ref: auth_refresh_tokens.session_id > auth_sessions.id [delete: cascade]
+Ref: auth_sessions.user_id > users.id [delete: cascade]
+Ref: body_areas_injuries.parent_code > body_areas_injuries.code
+Ref: completed_training_months.enrollment_id > program_enrollments.id [delete: cascade]
+Ref: completed_training_months.monthly_plan_id > monthly_plans.id
+Ref: daily_fitting_runs.scheduled_day_id > scheduled_days.id [delete: cascade]
+Ref: daily_steps.user_id > users.id [delete: cascade]
+Ref: domain_events.user_id > users.id [delete: cascade]
+Ref: exercise_revisions.exercise_id > exercises.id
+Ref: exercise_revisions.media_id > media_assets.id
+Ref: food_exchange_group_versions.group_id > food_exchange_groups.id
+Ref: food_exchange_members.food_version_id > food_versions.id
+Ref: food_exchange_members.group_version_id > food_exchange_group_versions.id
+Ref: food_ingredients.food_version_id > food_versions.id [delete: cascade]
+Ref: food_ingredients.ingredient_id > ingredients.id
+Ref: food_versions.food_id > foods.id
+Ref: food_versions.media_id > media_assets.id
+Ref: foods.id - food_reference_items.id
+Ref: ingredient_allergens.allergen_code > allergens.code
+Ref: ingredient_allergens.ingredient_id > ingredients.id
+Ref: ingredients.id - food_reference_items.id
+Ref: jobs.user_id > users.id [delete: cascade]
+Ref: legal_acceptances.legal_document_id > legal_documents.id [delete: cascade]
+Ref: legal_acceptances.user_id > users.id [delete: cascade]
+Ref: meal_item_substitutions.from_member_id > food_exchange_members.id
+Ref: meal_item_substitutions.scheduled_meal_item_id > scheduled_meal_items.id [delete: cascade]
+Ref: meal_item_substitutions.to_member_id > food_exchange_members.id
+Ref: meal_items.default_exchange_member_id > food_exchange_members.id
+Ref: meal_items.meal_version_id > meal_versions.id [delete: cascade]
+Ref: meal_slots.default_meal_version_id > meal_versions.id
+Ref: meal_slots.template_day_id > nutrition_template_days.id
+Ref: meal_substitutions.from_meal_version_id > meal_versions.id
+Ref: meal_substitutions.scheduled_meal_id > scheduled_meals.id [delete: cascade]
+Ref: meal_substitutions.to_meal_version_id > meal_versions.id
+Ref: meal_versions.meal_id > meals.id
+Ref: meal_versions.section_id > meal_sections.id
+Ref: media_assets.owner_user_id > users.id [delete: cascade]
+Ref: monthly_plans.program_version_id > program_versions.id
+Ref: notifications.user_id > users.id [delete: cascade]
+Ref: nutrition_days.enrollment_id > program_enrollments.id [delete: cascade]
+Ref: nutrition_days.template_day_id > nutrition_template_days.id
+Ref: nutrition_plan_versions.nutrition_plan_id > nutrition_plans.id
+Ref: nutrition_template_days.nutrition_plan_version_id > nutrition_plan_versions.id
+Ref: plan_days.nutrition_template_day_id - nutrition_template_days.id
+Ref: plan_days.week_id > plan_weeks.id
+Ref: plan_days.workout_revision_id > workout_revisions.id
+Ref: plan_weeks.monthly_plan_id > monthly_plans.id
+Ref: program_enrollments.program_version_id > program_versions.id
+Ref: program_enrollments.recommendation_run_id - recommendation_runs.id
+Ref: program_enrollments.user_id > users.id [delete: cascade]
+Ref: program_hint_versions.approved_by > users.id [delete: set null]
+Ref: program_hint_versions.program_version_id > program_versions.id
+Ref: program_version_supported_goals.primary_goal_code > primary_goals.code
+Ref: program_version_supported_goals.program_version_id > program_versions.id [delete: cascade]
+Ref: program_version_supported_levels.fitness_level_code > fitness_levels.code
+Ref: program_version_supported_levels.program_version_id > program_versions.id [delete: cascade]
+Ref: program_versions.approved_hint_version_id > program_hint_versions.id
+Ref: program_versions.ideal_level > fitness_levels.code
+Ref: program_versions.nutrition_plan_version_id - nutrition_plan_versions.id
+Ref: program_versions.primary_goal > primary_goals.code
+Ref: program_versions.program_id > programs.id
+Ref: recommendation_runs.ruleset_id > matching_rulesets.id
+Ref: recommendation_runs.user_id > users.id [delete: cascade]
+Ref: scheduled_days.completion_fitting_run_id > daily_fitting_runs.id
+Ref: scheduled_days.enrollment_id > program_enrollments.id [delete: cascade]
+Ref: scheduled_days.exemption_fitting_run_id > daily_fitting_runs.id
+Ref: scheduled_days.nutrition_template_day_id > nutrition_template_days.id
+Ref: scheduled_days.plan_day_id > plan_days.id
+Ref: scheduled_meal_items.original_exchange_member_id > food_exchange_members.id
+Ref: scheduled_meal_items.scheduled_meal_id > scheduled_meals.id [delete: cascade]
+Ref: scheduled_meal_items.selected_exchange_member_id > food_exchange_members.id
+Ref: scheduled_meals.meal_slot_id > meal_slots.id
+Ref: scheduled_meals.nutrition_day_id > nutrition_days.id [delete: cascade]
+Ref: scheduled_meals.original_meal_version_id > meal_versions.id
+Ref: scheduled_meals.selected_meal_version_id > meal_versions.id
+Ref: user_allergies.allergen_code > allergens.code
+Ref: user_allergies.user_id > users.id [delete: cascade]
+Ref: user_check_ins.enrollment_id > program_enrollments.id [delete: set null]
+Ref: user_check_ins.user_id > users.id [delete: cascade]
+Ref: user_disliked_foods.food_id > food_reference_items.id
+Ref: user_disliked_foods.user_id > users.id [delete: cascade]
+Ref: user_food_preferences.user_id - users.id [delete: cascade]
+Ref: user_injuries.body_area_code > body_areas_injuries.code
+Ref: user_injuries.user_id > users.id [delete: cascade]
+Ref: user_profiles.avatar_media_id > media_assets.id [delete: set null]
+Ref: user_profiles.fitness_level > fitness_levels.code
+Ref: user_profiles.gender > genders.code
+Ref: user_profiles.primary_goal > primary_goals.code
+Ref: user_profiles.user_id - users.id [delete: cascade]
+Ref: user_push_tokens.user_id > users.id [delete: cascade]
+Ref: user_restriction_states.user_id - users.id [delete: cascade]
+Ref: user_roles.role_code > roles.code
+Ref: user_roles.user_id > users.id [delete: cascade]
+Ref: user_settings.user_id - users.id [delete: cascade]
+Ref: verification_tokens.session_id > auth_sessions.id [delete: cascade]
+Ref: verification_tokens.user_id > users.id [delete: cascade]
+Ref: water_logs.user_id > users.id [delete: cascade]
+Ref: weight_logs.user_id > users.id [delete: cascade]
+Ref: workout_exercises.exercise_revision_id > exercise_revisions.id
+Ref: workout_exercises.workout_revision_id > workout_revisions.id
+Ref: workout_manual_completions.session_id > workout_sessions.id [delete: cascade]
+Ref: workout_manual_completions.workout_exercise_id > workout_exercises.id
+Ref: workout_revisions.workout_id > workouts.id
+Ref: workout_sessions.scheduled_day_id - scheduled_days.id [delete: cascade]
+Ref: workout_sessions.user_id > users.id [delete: cascade]
+Ref: workout_set_logs.session_id > workout_sessions.id [delete: cascade]
+Ref: workout_set_logs.workout_exercise_id > workout_exercises.id
