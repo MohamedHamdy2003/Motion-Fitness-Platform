@@ -9,7 +9,7 @@ import {
   Post,
   UseGuards,
 } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiError, parse } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
@@ -72,7 +72,7 @@ export class LookupAdminController {
     const value = parse(createValue, body);
     this.assertParentField(table, value.parent_code);
     if (table === 'body-areas-injuries')
-      await this.validateParent(value.parent_code, value.code);
+      await this.validateParent(this.db, value.parent_code, value.code);
     try {
       const result = await query(
         this.db,
@@ -117,29 +117,34 @@ export class LookupAdminController {
         'Use DELETE to deactivate a lookup value.',
       );
     this.assertParentField(table, value.parent_code);
-    if (table === 'body-areas-injuries' && value.parent_code !== undefined)
-      await this.validateParent(value.parent_code, key);
-    const fields: [string, unknown][] = [];
-    if (value.label !== undefined) fields.push(['label', value.label]);
-    if (value.display_order !== undefined)
-      fields.push(['display_order', value.display_order]);
-    if (table === 'body-areas-injuries' && value.parent_code !== undefined)
-      fields.push(['parent_code', value.parent_code]);
-    if (value.active === true) fields.push(['active', true]);
-    let result;
-    try {
-      result = await query(
-        this.db,
-        `UPDATE ${tables[table]} SET ${fields.map(([name], index) => `${name}=$${index + 2}`).join(',')} WHERE code=$1 RETURNING code,label,display_order${table === 'body-areas-injuries' ? ',parent_code' : ''},active`,
-        [key, ...fields.map(([, fieldValue]) => fieldValue)],
-      );
-    } catch (error) {
-      if (this.pgCode(error) === '23505')
-        throw new ApiError('LOOKUP_DISPLAY_ORDER_EXISTS', 409);
-      throw error;
-    }
-    if (!result.length) throw new ApiError('NOT_FOUND', 404);
-    return result[0];
+    return this.db.transaction(async (m) => {
+      await query(m, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `lookup:${table}`,
+      ]);
+      if (table === 'body-areas-injuries' && value.parent_code !== undefined)
+        await this.validateParent(m, value.parent_code, key);
+      const fields: [string, unknown][] = [];
+      if (value.label !== undefined) fields.push(['label', value.label]);
+      if (value.display_order !== undefined)
+        fields.push(['display_order', value.display_order]);
+      if (table === 'body-areas-injuries' && value.parent_code !== undefined)
+        fields.push(['parent_code', value.parent_code]);
+      if (value.active === true) fields.push(['active', true]);
+      let result;
+      try {
+        result = await query(
+          m,
+          `UPDATE ${tables[table]} SET ${fields.map(([name], index) => `${name}=$${index + 2}`).join(',')} WHERE code=$1 RETURNING code,label,display_order${table === 'body-areas-injuries' ? ',parent_code' : ''},active`,
+          [key, ...fields.map(([, fieldValue]) => fieldValue)],
+        );
+      } catch (error) {
+        if (this.pgCode(error) === '23505')
+          throw new ApiError('LOOKUP_DISPLAY_ORDER_EXISTS', 409);
+        throw error;
+      }
+      if (!result.length) throw new ApiError('NOT_FOUND', 404);
+      return result[0];
+    });
   }
 
   @Delete(':table/:code')
@@ -156,43 +161,48 @@ export class LookupAdminController {
         'Roles cannot be modified through admin lookup endpoints.',
       );
     const key = parse(code, inputCode);
-    if (
-      [
-        'genders',
-        'primary-goals',
-        'fitness-levels',
-        'allergens',
-        'body-areas-injuries',
-      ].includes(table)
-    ) {
-      const [count] = await query(
-        this.db,
-        `SELECT count(*)::integer AS active_count FROM ${tables[table]} WHERE active AND code<>$1`,
-        [key],
-      );
-      if (count.active_count === 0)
-        throw new ApiError('LOOKUP_LAST_ACTIVE_VALUE', 409);
-    }
-    if (table === 'body-areas-injuries') {
-      const [child] = await query(
-        this.db,
-        `SELECT code FROM body_areas_injuries WHERE parent_code=$1 AND active LIMIT 1`,
-        [key],
-      );
-      if (child)
-        throw new ApiError(
-          'LOOKUP_VALUE_IN_USE',
-          409,
-          'Move or deactivate this body area’s child areas first.',
+    return this.db.transaction(async (m) => {
+      await query(m, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `lookup:${table}`,
+      ]);
+      if (
+        [
+          'genders',
+          'primary-goals',
+          'fitness-levels',
+          'allergens',
+          'body-areas-injuries',
+        ].includes(table)
+      ) {
+        const [count] = await query(
+          m,
+          `SELECT count(*)::integer AS active_count FROM ${tables[table]} WHERE active AND code<>$1`,
+          [key],
         );
-    }
-    const result = await query(
-      this.db,
-      `UPDATE ${tables[table]} SET active=false WHERE code=$1 AND active RETURNING code,active`,
-      [key],
-    );
-    if (!result.length) throw new ApiError('NOT_FOUND', 404);
-    return { ...result[0], deleted: true };
+        if (count.active_count === 0)
+          throw new ApiError('LOOKUP_LAST_ACTIVE_VALUE', 409);
+      }
+      if (table === 'body-areas-injuries') {
+        const [child] = await query(
+          m,
+          `SELECT code FROM body_areas_injuries WHERE parent_code=$1 AND active LIMIT 1`,
+          [key],
+        );
+        if (child)
+          throw new ApiError(
+            'LOOKUP_VALUE_IN_USE',
+            409,
+            'Move or deactivate this body area’s child areas first.',
+          );
+      }
+      const result = await query(
+        m,
+        `UPDATE ${tables[table]} SET active=false WHERE code=$1 AND active RETURNING code,active`,
+        [key],
+      );
+      if (!result.length) throw new ApiError('NOT_FOUND', 404);
+      return { ...result[0], deleted: true };
+    });
   }
 
   private assertParentField(
@@ -208,19 +218,20 @@ export class LookupAdminController {
   }
 
   private async validateParent(
+    db: DataSource | EntityManager,
     parent: string | null | undefined,
     child: string,
   ) {
     if (parent === child) throw new ApiError('INVALID_LOOKUP_PARENT', 422);
     if (parent) {
       const [row] = await query(
-        this.db,
+        db,
         `SELECT code FROM body_areas_injuries WHERE code=$1 AND active`,
         [parent],
       );
       if (!row) throw new ApiError('INVALID_LOOKUP_PARENT', 422);
       const [cycle] = await query(
-        this.db,
+        db,
         `WITH RECURSIVE descendants(code) AS (SELECT code FROM body_areas_injuries WHERE code=$1 UNION ALL SELECT child.code FROM body_areas_injuries child JOIN descendants parent_row ON child.parent_code=parent_row.code) SELECT EXISTS(SELECT 1 FROM descendants WHERE code=$2) AS invalid`,
         [child, parent],
       );

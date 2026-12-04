@@ -365,7 +365,7 @@ export class PushNotificationService {
         };
       }
 
-      const accessToken = await this.getAccessToken(key, creds);
+      let accessToken = await this.getAccessToken(key, creds);
       const endpoint = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(
         creds.projectId,
       )}/messages:send`;
@@ -377,15 +377,32 @@ export class PushNotificationService {
       await Promise.all(
         devices.map(async ({ token }) => {
           try {
-            const response = await fetch(endpoint, {
+            const payloadBody = JSON.stringify(
+              buildFcmMessage(token, notification),
+            );
+            let response = await fetch(endpoint, {
               method: 'POST',
               headers: {
                 authorization: `Bearer ${accessToken}`,
                 'content-type': 'application/json',
               },
-              body: JSON.stringify(buildFcmMessage(token, notification)),
+              body: payloadBody,
               signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             });
+
+            if (response.status === 401) {
+              this.cachedAccessToken = null;
+              accessToken = await this.getAccessToken(key, creds);
+              response = await fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${accessToken}`,
+                  'content-type': 'application/json',
+                },
+                body: payloadBody,
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+              });
+            }
 
             if (response.ok) {
               sent += 1;

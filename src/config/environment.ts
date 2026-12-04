@@ -40,6 +40,13 @@ const schema = z.object({
   DELETION_RETENTION_APPROVED: z.enum(['true', 'false']).default('false'),
   CORS_ORIGINS: z.string().default(''),
   TRUST_PROXY: z.enum(['true', 'false']).default('false'),
+  API_RATE_LIMIT_PER_MINUTE: z.coerce
+    .number()
+    .int()
+    .min(10)
+    .max(100000)
+    .default(600),
+  SWAGGER_ENABLED: z.enum(['true', 'false']).default('true'),
   S3_AUTH_MODE: z.enum(['static', 'iam']).default('static'),
   S3_ENDPOINT: z.string().default(''),
   S3_PUBLIC_ENDPOINT: z.string().default(''),

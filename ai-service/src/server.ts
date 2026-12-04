@@ -7,7 +7,7 @@ import {
 import { AiTokenUsage } from './agents/usage.js';
 import 'dotenv/config';
 import { createServer } from 'node:http';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { inputSchema, rewrite } from './agents/ai-rewriter.js';
 
 if (process.env.GEMINI_API_KEY && !process.env.GOOGLE_GENERATIVE_AI_API_KEY) {
@@ -31,35 +31,41 @@ const FALLBACK_MODELS = [
 let activeModel = configuredModel;
 
 const secret = process.env.AI_SERVICE_TOKEN || '';
+const apiKey = (process.env.GOOGLE_GENERATIVE_AI_API_KEY || '').trim();
 if (
   secret.length < 32 ||
   !configuredModel ||
+  !apiKey ||
   process.env.AI_RETENTION_APPROVED !== 'true' ||
   process.env.DATABASE_URL
 )
   throw new Error('Private AI configuration incomplete or unsafe');
 
+const expectedAuthDigest = createHash('sha256')
+  .update(`Bearer ${secret}`)
+  .digest();
+
 async function runWithModelFallback<T>(
   runner: (model: string) => Promise<T>,
+  signal?: AbortSignal,
 ): Promise<{ result: T; modelUsed: string }> {
   const candidates = [
-    activeModel,
-    ...FALLBACK_MODELS.filter((m) => m !== activeModel),
+    configuredModel,
+    ...FALLBACK_MODELS.filter((m) => m !== configuredModel),
   ];
   let lastError: unknown;
   for (let i = 0; i < candidates.length; i += 1) {
+    if (signal?.aborted) {
+      throw new Error('AI_REQUEST_ABORTED');
+    }
     const candidate = candidates[i]!;
     try {
       const result = await runner(candidate);
-      if (candidate !== activeModel) {
-        console.warn(
-          `[ai-service] switched active model from ${activeModel} to ${candidate}`,
-        );
-        activeModel = candidate;
-      }
+      activeModel = candidate;
       return { result, modelUsed: candidate };
     } catch (error) {
       lastError = error;
+      if (signal?.aborted) throw error;
       const code = classifyAiErrorCode(error);
       if (code === 'MODEL_NOT_FOUND' && i < candidates.length - 1) {
         console.warn(
@@ -104,7 +110,10 @@ function classifyAiErrorCode(error: unknown, url?: string): string {
   ) {
     return 'GEMINI_RATE_LIMITED';
   }
-  if (err?.statusCode === 404 || upper.includes('NOT FOUND')) {
+  if (
+    err?.statusCode === 404 ||
+    (upper.includes('MODEL') && upper.includes('NOT FOUND'))
+  ) {
     return 'MODEL_NOT_FOUND';
   }
   return url === '/internal/v1/match'
@@ -163,12 +172,10 @@ const server = createServer(async (req, res) => {
     );
     return;
   }
-  const supplied = Buffer.from(req.headers.authorization || '');
-  const expected = Buffer.from(`Bearer ${secret}`);
-  if (
-    supplied.length !== expected.length ||
-    !timingSafeEqual(supplied, expected)
-  ) {
+  const suppliedDigest = createHash('sha256')
+    .update(req.headers.authorization || '')
+    .digest();
+  if (!timingSafeEqual(suppliedDigest, expectedAuthDigest)) {
     res.writeHead(401).end(JSON.stringify({ code: 'UNAUTHENTICATED' }));
     return;
   }
@@ -183,6 +190,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end(JSON.stringify({ code: 'NOT_FOUND' }));
     return;
   }
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) abortController.abort();
+  });
   const started = Date.now();
   stats.requestsTotal += 1;
   try {
@@ -195,11 +206,13 @@ const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req) {
-      const bytes = Buffer.from(chunk);
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += bytes.length;
       if (size > limit) {
         stats.requestsFailed += 1;
+        res.setHeader('connection', 'close');
         res.writeHead(413).end(JSON.stringify({ code: 'PAYLOAD_TOO_LARGE' }));
+        req.destroy();
         return;
       }
       chunks.push(bytes);
@@ -224,10 +237,17 @@ const server = createServer(async (req, res) => {
         res.writeHead(400).end(JSON.stringify({ code: 'INVALID_INPUT' }));
         return;
       }
-      const { result, modelUsed } = await runWithModelFallback((model) =>
-        matchProgram(model, { ...parsed.data, model }, (u) => {
-          usage = u;
-        }),
+      const { result, modelUsed } = await runWithModelFallback(
+        (model) =>
+          matchProgram(
+            model,
+            { ...parsed.data, model },
+            (u) => {
+              usage = u;
+            },
+            abortController.signal,
+          ),
+        abortController.signal,
       );
       recordUsageHeaders(res, modelUsed, usage, Date.now() - started);
       res.end(JSON.stringify(result));
@@ -240,10 +260,17 @@ const server = createServer(async (req, res) => {
         res.writeHead(400).end(JSON.stringify({ code: 'INVALID_INPUT' }));
         return;
       }
-      const { result, modelUsed } = await runWithModelFallback((model) =>
-        fitProgram(model, parsed.data, (u) => {
-          usage = u;
-        }),
+      const { result, modelUsed } = await runWithModelFallback(
+        (model) =>
+          fitProgram(
+            model,
+            parsed.data,
+            (u) => {
+              usage = u;
+            },
+            abortController.signal,
+          ),
+        abortController.signal,
       );
       recordUsageHeaders(res, modelUsed, usage, Date.now() - started);
       res.end(JSON.stringify(result));
@@ -257,10 +284,17 @@ const server = createServer(async (req, res) => {
       res.writeHead(400).end(JSON.stringify({ code: 'INVALID_INPUT' }));
       return;
     }
-    const { result: output, modelUsed } = await runWithModelFallback((model) =>
-      rewrite(model, input, (u) => {
-        usage = u;
-      }),
+    const { result: output, modelUsed } = await runWithModelFallback(
+      (model) =>
+        rewrite(
+          model,
+          input,
+          (u) => {
+            usage = u;
+          },
+          abortController.signal,
+        ),
+      abortController.signal,
     );
     recordUsageHeaders(res, modelUsed, usage, Date.now() - started);
     res.end(JSON.stringify(output));
@@ -294,6 +328,8 @@ server.listen(
 );
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
+    server.closeIdleConnections?.();
     server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
   });
 }

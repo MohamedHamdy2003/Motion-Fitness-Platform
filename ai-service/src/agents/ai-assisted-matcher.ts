@@ -74,6 +74,7 @@ export async function matchProgram(
   model: string,
   input: z.infer<typeof matchingInput>,
   onUsage?: (usage: AiTokenUsage) => void,
+  signal?: AbortSignal,
 ) {
   const resolvedModel = normalizeModelId(model);
   if (normalizeModelId(input.model) !== resolvedModel)
@@ -93,12 +94,15 @@ ${input.instructions}`,
   });
   const { instructions: guidance, ...data } = input;
   void guidance;
+  const abortSignal = signal
+    ? AbortSignal.any([AbortSignal.timeout(25000), signal])
+    : AbortSignal.timeout(25000);
   const response = await mastra
     .getAgent('aiAssistedMatcher')
     .generate(JSON.stringify(data), {
       structuredOutput: { schema: matchingOutput },
       maxSteps: 1,
-      abortSignal: AbortSignal.timeout(25000),
+      abortSignal,
       tracingOptions: { hideInput: true, hideOutput: true },
     });
   if (onUsage) {

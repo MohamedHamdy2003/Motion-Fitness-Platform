@@ -160,12 +160,12 @@ export class DashboardService {
           'The start date must not be after the end date.',
         );
       }
-      const [span] = await query(
-        manager,
-        'SELECT ($2::date - $1::date + 1)::integer AS days',
-        [from, to],
-      );
-      if (span.days > 93) {
+      const spanDays =
+        Math.floor(
+          (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+            86_400_000,
+        ) + 1;
+      if (spanDays > 93) {
         throw new ApiError(
           'DATE_RANGE_TOO_LARGE',
           422,
@@ -305,6 +305,18 @@ export class DashboardService {
           'INVALID_DATE_RANGE',
           422,
           'The start date must not be after the end date.',
+        );
+      }
+      const spanDays =
+        Math.floor(
+          (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
+            86_400_000,
+        ) + 1;
+      if (spanDays > 366) {
+        throw new ApiError(
+          'INVALID_DATE_RANGE',
+          422,
+          'Weight history range cannot exceed 366 days.',
         );
       }
       return this.readWeightHistory(

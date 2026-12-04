@@ -110,6 +110,18 @@ export class NotificationsService {
         input.locale ?? null,
       ],
     );
+    await query(
+      this.db,
+      `DELETE FROM user_push_tokens
+       WHERE user_id = $1
+         AND id NOT IN (
+           SELECT id FROM user_push_tokens
+           WHERE user_id = $1
+           ORDER BY updated_at DESC, id DESC
+           LIMIT 20
+         )`,
+      [userId],
+    );
     return {
       ...saved,
       pushConfigured: Boolean(this.push?.isConfigured()),

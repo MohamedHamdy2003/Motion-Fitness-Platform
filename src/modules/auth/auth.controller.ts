@@ -205,7 +205,11 @@ export class AuthController {
           })
           .strict(),
         social.extend({
-          method: z.enum(['GOOGLE', 'APPLE']),
+          method: z.literal('GOOGLE'),
+          purpose: z.enum(['LINK', 'DELETE']),
+        }),
+        social.required({ authorizationCode: true }).extend({
+          method: z.literal('APPLE'),
           purpose: z.enum(['LINK', 'DELETE']),
         }),
       ]),
@@ -228,7 +232,13 @@ export class AuthController {
       z.enum(['GOOGLE', 'APPLE']),
       provider.toUpperCase(),
     ) as Provider;
-    const b = parse(social.extend({ reauthenticationToken: token }), body);
+    const linkSchema =
+      p === 'APPLE'
+        ? social
+            .required({ authorizationCode: true })
+            .extend({ reauthenticationToken: token })
+        : social.extend({ reauthenticationToken: token });
+    const b = parse(linkSchema, body);
     await this.limit(req, 'link', req.principal.userId);
     return this.social.link(req.principal, p, b, b.reauthenticationToken);
   }

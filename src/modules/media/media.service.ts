@@ -182,14 +182,22 @@ export class MediaService {
         }),
       );
       const rawBytes = Buffer.from(await uploaded.Body!.transformToByteArray());
-      if (!matchesMagicBytes(media.mime, rawBytes))
+      if (!matchesMagicBytes(media.mime, rawBytes)) {
+        await this.erase(media.upload_key).catch(() => undefined);
         throw new ApiError('UPLOAD_CONTENT_TYPE_MISMATCH', 422);
+      }
 
-      const optimized = await optimizeUploadedImage(
-        rawBytes,
-        media.mime,
-        library ? 'library' : 'avatar',
-      );
+      let optimized;
+      try {
+        optimized = await optimizeUploadedImage(
+          rawBytes,
+          media.mime,
+          library ? 'library' : 'avatar',
+        );
+      } catch (error) {
+        await this.erase(media.upload_key).catch(() => undefined);
+        throw error;
+      }
       finalMime = optimized.mime;
       finalSize = optimized.size;
       optimizedMeta = {
@@ -218,8 +226,10 @@ export class MediaService {
         }),
       );
       const bytes = Buffer.from(await prefix.Body!.transformToByteArray());
-      if (!matchesMagicBytes(media.mime, bytes))
+      if (!matchesMagicBytes(media.mime, bytes)) {
+        await this.erase(media.upload_key).catch(() => undefined);
         throw new ApiError('UPLOAD_CONTENT_TYPE_MISMATCH', 422);
+      }
 
       await client.send(
         new CopyObjectCommand({
