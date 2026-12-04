@@ -26,6 +26,7 @@ import { ErrorNotice, PaginationBar, Status } from './ui';
 import './analytics.css';
 
 const CALLS_PAGE_SIZE = 10;
+const HOSTINGER_RENEWAL_WARNING_DAYS = 5;
 
 const RANGE_OPTIONS = [
   { days: 7, label: '7 أيام' },
@@ -149,9 +150,9 @@ function formatRenewalBadge(renewal) {
     return { pill: 'is-red', label: 'التجديد غداً', title };
   }
   if (d === 2) {
-    return { pill: 'is-red', label: 'التجديد بعد يومين', title };
+    return { pill: 'is-amber', label: 'التجديد بعد يومين', title };
   }
-  if (d <= 7) {
+  if (d <= HOSTINGER_RENEWAL_WARNING_DAYS) {
     return { pill: 'is-amber', label: `التجديد بعد ${d} أيام`, title };
   }
   return {
@@ -240,6 +241,26 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
   );
 
   const renewalBadge = formatRenewalBadge(hostinger?.renewal);
+  const renewalDays =
+    hostinger?.renewal?.daysRemaining !== null &&
+    hostinger?.renewal?.daysRemaining !== undefined
+      ? Number(hostinger.renewal.daysRemaining)
+      : null;
+  const renewalWarning =
+    renewalDays !== null && renewalDays <= HOSTINGER_RENEWAL_WARNING_DAYS
+      ? {
+          tone: renewalDays <= 1 ? 'is-danger' : 'is-warning',
+          text:
+            renewalDays < 0
+              ? `تحذير: تأخر تجديد اشتراك Hostinger (${renewalBadge.label})`
+              : renewalDays === 0
+                ? 'تحذير: اليوم هو موعد تجديد اشتراك Hostinger'
+                : renewalDays === 1
+                  ? 'تحذير: غداً موعد تجديد اشتراك Hostinger'
+                  : `تحذير: اقترب موعد تجديد اشتراك Hostinger (${renewalBadge.label})`,
+          title: renewalBadge.title,
+        }
+      : null;
 
   const liveAlerts = [];
   if (uptime) {
@@ -268,17 +289,6 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
         key: 'storage-down',
         tone: 'is-danger',
         text: 'خدمة تخزين الوسائط على Hostinger لا تستجيب حالياً',
-      });
-    }
-    if (
-      hostinger?.renewal?.daysRemaining !== null &&
-      hostinger?.renewal?.daysRemaining !== undefined &&
-      hostinger.renewal.daysRemaining <= 3
-    ) {
-      liveAlerts.push({
-        key: 'hostinger-renewal',
-        tone: 'is-warning',
-        text: `تجديد خادم Hostinger قريب (${renewalBadge.label})`,
       });
     }
     if (summary?.latestCallFailed) {
@@ -458,6 +468,17 @@ export function AnalyticsStudio({ api, onNavigate, realtimeTick = 0 }) {
                   )}
                 </div>
               </div>
+
+              {renewalWarning && (
+                <div
+                  className={`rst-alert-pill ${renewalWarning.tone}`}
+                  role="alert"
+                  title={renewalWarning.title}
+                >
+                  <CalendarClock size={15} aria-hidden="true" />
+                  <span>{renewalWarning.text}</span>
+                </div>
+              )}
             </div>
 
             <div className="rst-controls">
