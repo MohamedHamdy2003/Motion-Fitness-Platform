@@ -14,6 +14,7 @@ vi.mock('@mastra/core/agent', () => ({
   },
 }));
 import { rewrite, inputSchema } from '../src/agents/ai-rewriter';
+import { extractTokenUsage } from '../src/agents/usage';
 describe('private injury and program-hints rewriter', () => {
   it('returns validated structured output with versions for injury descriptions', async () => {
     generate.mockResolvedValue({
@@ -174,5 +175,32 @@ describe('private injury and program-hints rewriter', () => {
         userId: 'secret',
       }).success,
     ).toBe(false);
+  });
+
+  it('extracts token usage reliably from totalUsage, steps, and raw provider metadata', () => {
+    expect(
+      extractTokenUsage({
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        totalUsage: { inputTokens: 420, outputTokens: 115, totalTokens: 535 },
+      }),
+    ).toEqual({ inputTokens: 420, outputTokens: 115, totalTokens: 535 });
+    expect(
+      extractTokenUsage({
+        usage: {
+          raw: {
+            raw: {
+              promptTokenCount: 600,
+              candidatesTokenCount: 150,
+              totalTokenCount: 750,
+            },
+          },
+        },
+      }),
+    ).toEqual({ inputTokens: 600, outputTokens: 150, totalTokens: 750 });
+    expect(
+      extractTokenUsage({
+        steps: [{ usage: { promptTokens: 200, completionTokens: 80 } }],
+      }),
+    ).toEqual({ inputTokens: 200, outputTokens: 80, totalTokens: 280 });
   });
 });

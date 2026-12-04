@@ -104,7 +104,7 @@ export async function fitProgram(
     tracingOptions: { hideInput: true, hideOutput: true },
   });
   if (onUsage) {
-    onUsage(extractTokenUsage((response as { usage?: unknown }).usage));
+    onUsage(extractTokenUsage(response));
   }
   const parsed = fitterOutput.safeParse(response.object);
   if (!parsed.success) throw new InvalidFittingOutput('INVALID_FITTING_OUTPUT');
