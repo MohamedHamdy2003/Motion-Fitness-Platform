@@ -50,7 +50,7 @@ export class QueryIndexTuning1793448033000 implements MigrationInterface {
       CREATE INDEX IF NOT EXISTS weight_logs_user_date_idx
         ON weight_logs (user_id, local_date DESC);
       CREATE INDEX IF NOT EXISTS program_version_months_idx
-        ON program_months (program_version_id, position);
+        ON monthly_plans (program_version_id, position);
       CREATE INDEX IF NOT EXISTS nutrition_day_version_idx
         ON nutrition_template_days (nutrition_plan_version_id, day_position);
       CREATE INDEX IF NOT EXISTS injuries_user
