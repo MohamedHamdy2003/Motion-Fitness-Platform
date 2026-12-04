@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Play, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Play,
+  Sparkles,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { getCachedReference, listAll } from './api';
 import { readableCode } from './program';
 import {
@@ -54,11 +62,15 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
     targetWeightKg: 76,
   });
   const [simulating, setSimulating] = useState(false);
+  const [rewriting, setRewriting] = useState(false);
+  const [rewritePreview, setRewritePreview] = useState(null);
   const simAbortRef = useRef(null);
+  const rewriteAbortRef = useRef(null);
 
   useEffect(() => {
     return () => {
       simAbortRef.current?.abort();
+      rewriteAbortRef.current?.abort();
     };
   }, []);
   const [simResult, setSimResult] = useState(null);
@@ -125,13 +137,54 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
           evaluationReference: 'admin-portal-active-instructions',
         },
       });
-      setNotice('تم حفظ وتفعيل تعليمات المطابقة النشطة بنجاح.');
+      setNotice('تم حفظ وتفعيل قواعد المطابقة بنجاح.');
+      setRewritePreview(null);
       setReload((v) => v + 1);
     } catch (reason) {
       setError(reason);
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleRewriteRules() {
+    const trimmed = instructions.trim();
+    if (trimmed.length < 5) {
+      setError(
+        new Error('يرجى كتابة مسودة لقواعد المطابقة أولاً (5 أحرف على الأقل).'),
+      );
+      return;
+    }
+    setError(null);
+    setNotice('');
+    rewriteAbortRef.current?.abort();
+    const controller = new AbortController();
+    rewriteAbortRef.current = controller;
+    setRewriting(true);
+    try {
+      const preview = await api('/admin/matching/rulesets/rewrite', {
+        method: 'POST',
+        signal: controller.signal,
+        body: { instructions: trimmed },
+      });
+      if (!controller.signal.aborted) {
+        setRewritePreview(preview);
+      }
+    } catch (reason) {
+      if (reason?.name === 'AbortError' || controller.signal.aborted) return;
+      setError(reason);
+    } finally {
+      if (!controller.signal.aborted) setRewriting(false);
+    }
+  }
+
+  function applyRewrittenRules() {
+    if (!rewritePreview?.rewrittenInstructions) return;
+    setInstructions(rewritePreview.rewrittenInstructions);
+    setRewritePreview(null);
+    setNotice(
+      'تم نقل القواعد المنسّقة إلى المحرر. راجعها ثم اضغط «حفظ وتفعيل القواعد» وجرّبها في المحاكي.',
+    );
   }
 
   async function handleSimulate(event) {
@@ -218,7 +271,7 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
           <div className="editor-body">
             <div className="section-heading">
               <div>
-                <h2>تعليمات المطابقة النشطة</h2>
+                <h2>قواعد المطابقة</h2>
                 <p>
                   التوجيهات التي يعتمد عليها الذكاء الاصطناعي للمفاضلة بين
                   البرامج المؤهلة لكل متدرب جديد.
@@ -237,12 +290,12 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
             <form onSubmit={handleSaveAndActivate}>
               <Field
                 label="إرشادات المقارنة للموديل"
-                hint="عند الحفظ يتم تفعيل هذه التعليمات تلقائياً لجميع عمليات المطابقة الجديدة."
+                hint="يمكنك كتابة القواعد بالعربية أو الإنجليزية ثم الضغط على «مراجعة وصياغة بالذكاء الاصطناعي» لتنظيمها وكشف أي تعارضات قبل الحفظ."
                 full
               >
                 <textarea
-                  dir="ltr"
-                  rows="8"
+                  dir="auto"
+                  rows="9"
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
                   required
@@ -253,16 +306,141 @@ export function MatchingStudio({ api, realtimeTick = 0 }) {
                   type="submit"
                   className="button primary"
                   disabled={
-                    saving || (!isDirty && Boolean(activeRuleset?.active))
+                    saving ||
+                    rewriting ||
+                    (!isDirty && Boolean(activeRuleset?.active))
                   }
                 >
                   <ButtonContent busy={saving}>
                     <CheckCircle2 size={17} aria-hidden="true" />
-                    <span>حفظ وتفعيل التعليمات</span>
+                    <span>حفظ وتفعيل القواعد</span>
+                  </ButtonContent>
+                </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={
+                    rewriting || saving || instructions.trim().length < 5
+                  }
+                  onClick={() => void handleRewriteRules()}
+                >
+                  <ButtonContent busy={rewriting}>
+                    <Wand2 size={16} aria-hidden="true" />
+                    <span>مراجعة وصياغة بالذكاء الاصطناعي</span>
                   </ButtonContent>
                 </button>
               </div>
             </form>
+
+            {rewritePreview && (
+              <div
+                className="rules-rewrite-preview schedule-section"
+                role="region"
+                aria-label="معاينة مراجعة وإعادة صياغة قواعد المطابقة"
+              >
+                <div className="candidate-header">
+                  <h3>
+                    <Wand2 size={16} className="heading-icon" />
+                    معاينة الصياغة المقترحة (AiRewriter)
+                  </h3>
+                  <Status
+                    value={
+                      rewritePreview.conflicts?.length > 0
+                        ? 'DRAFT'
+                        : 'PUBLISHED'
+                    }
+                    customLabel={
+                      rewritePreview.conflicts?.length > 0
+                        ? `تم كشف ${rewritePreview.conflicts.length} ${rewritePreview.conflicts.length === 1 ? 'تعارض' : 'تعارضات'}`
+                        : 'متوافقة مع قيود النظام'
+                    }
+                  />
+                </div>
+
+                {rewritePreview.conflicts?.length > 0 && (
+                  <div className="rewrite-conflicts" role="alert">
+                    <div className="rewrite-subhead is-warning">
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>
+                        تعارضات وملاحظات تم اكتشافها وتصحيحها تلقائياً
+                      </span>
+                    </div>
+                    <ul className="rewrite-conflict-list">
+                      {rewritePreview.conflicts.map((conflict, idx) => (
+                        <li key={idx} className="rewrite-conflict-item">
+                          <div className="rewrite-conflict-excerpt">
+                            «{conflict.originalExcerpt}»
+                          </div>
+                          <div className="rewrite-conflict-detail">
+                            <strong>السبب:</strong> {conflict.reason}
+                          </div>
+                          <div className="rewrite-conflict-detail">
+                            <strong>التصحيح:</strong> {conflict.resolution}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="rewrite-sections">
+                  <div className="rewrite-subhead">
+                    القواعد المقسّمة والمنسّقة للموديل (قاعدة في كل سطر)
+                  </div>
+                  <div className="rewrite-section-cards">
+                    {(rewritePreview.sections || []).map((section, sIdx) => (
+                      <div
+                        key={sIdx}
+                        className="rewrite-section-card"
+                        dir="ltr"
+                      >
+                        <div className="rewrite-section-title">
+                          [{section.title}]
+                        </div>
+                        <ol className="rewrite-rule-list">
+                          {(section.rules || []).map((rule, rIdx) => (
+                            <li key={rIdx}>{rule}</li>
+                          ))}
+                        </ol>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {rewritePreview.improvements?.length > 0 && (
+                  <div className="rewrite-improvements">
+                    <div className="rewrite-subhead">التحسينات المطبّقة</div>
+                    <ul>
+                      {rewritePreview.improvements.map((item, idx) => (
+                        <li key={idx}>
+                          <Check size={14} aria-hidden="true" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="actions panel-spaced-sm">
+                  <button
+                    type="button"
+                    className="button primary"
+                    onClick={applyRewrittenRules}
+                  >
+                    <Check size={16} aria-hidden="true" />
+                    <span>اعتماد الصياغة في المحرر</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => setRewritePreview(null)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                    <span>تجاهل المعاينة</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
