@@ -8,6 +8,7 @@ const startedAt = new Date().toISOString();
 
 @Controller('health')
 export class HealthController {
+  private migrationsVerified = false;
   constructor(@Inject(DataSource) private db: DataSource) {}
   @Get() live() {
     return {
@@ -28,8 +29,11 @@ export class HealthController {
         `SELECT code FROM roles WHERE code='USER'`,
       );
       if (!lookup) throw Error();
-      const pending = await this.db.showMigrations();
-      if (pending) throw Error();
+      if (!this.migrationsVerified) {
+        const pending = await this.db.showMigrations();
+        if (pending) throw Error();
+        this.migrationsVerified = true;
+      }
     } catch {
       throw new ApiError('NOT_READY', 503);
     }

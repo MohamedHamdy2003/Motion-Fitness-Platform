@@ -426,7 +426,7 @@ export class ProgramEnrollmentService {
   async day(userId: string, date: string) {
     const [day] = await query(
       this.db,
-      `SELECT sd.id,sd.local_date::text AS date,d.kind,sd.status,sd.nutrition_template_day_id AS "nutritionTemplateDayId",
+      `SELECT sd.id,sd.enrollment_id AS "enrollmentId",sd.local_date::text AS date,d.kind,sd.status,sd.nutrition_template_day_id AS "nutritionTemplateDayId",
               wr.id AS "workoutRevisionId",wr.title AS "workoutTitle",wr.description AS "workoutDescription",
               sd.local_date<=(now() AT TIME ZONE e.timezone)::date AS "isDue",
               ws.id AS "sessionId",ws.status AS "sessionStatus",
@@ -441,6 +441,7 @@ export class ProgramEnrollmentService {
     if (!day) throw new ApiError('NOT_FOUND', 404);
 
     const {
+      enrollmentId,
       workoutRevisionId,
       workoutTitle,
       workoutDescription,
@@ -450,7 +451,7 @@ export class ProgramEnrollmentService {
       sessionCompletedAt,
       ...summary
     } = day;
-    const meals = await query(
+    const mealsPromise = query(
       this.db,
       `SELECT ms.id,ms.position,ms.meal_type AS "mealType",ms.local_time::text AS "localTime",
               COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id) AS "mealVersionId",
@@ -458,13 +459,11 @@ export class ProgramEnrollmentService {
               sm.id AS "scheduledMealId",
               COALESCE(sm.status,'PENDING') AS status
        FROM meal_slots ms
-       LEFT JOIN nutrition_days nd ON nd.template_day_id=ms.template_day_id AND nd.enrollment_id=(
-         SELECT enrollment_id FROM scheduled_days WHERE id=$2
-       )
+       LEFT JOIN nutrition_days nd ON nd.template_day_id=ms.template_day_id AND nd.enrollment_id=$2
        LEFT JOIN scheduled_meals sm ON sm.nutrition_day_id=nd.id AND sm.meal_slot_id=ms.id
        JOIN meal_versions mv ON mv.id=COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id)
        WHERE ms.template_day_id=$1 ORDER BY ms.position`,
-      [day.nutritionTemplateDayId, day.id],
+      [day.nutritionTemplateDayId, enrollmentId],
     );
     const workoutSession = sessionId
       ? {
@@ -478,27 +477,32 @@ export class ProgramEnrollmentService {
     if (!workoutRevisionId) {
       return {
         ...summary,
-        meals,
+        meals: await mealsPromise,
         workout: null,
         workoutSession,
         fitting: null,
       };
     }
 
-    const exercises = await query(
-      this.db,
-      `SELECT we.id,we.exercise_revision_id AS "exerciseRevisionId",we.position,
-              we.set_count AS "setCount",we.reps_min AS "repsMin",we.reps_max AS "repsMax",
-              we.duration_seconds AS "durationSeconds",we.rest_seconds AS "restSeconds",
-              er.content->>'title' AS title,er.content->>'description' AS description,
-              er.content->'instructions' AS instructions,er.content->'muscleGroups' AS "muscleGroups",
-              er.content->'equipment' AS equipment,ma.id AS "videoMediaId"
-       FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
-       LEFT JOIN media_assets ma ON ma.id=er.media_id AND ma.mime='video/mp4' AND ma.status='READY'
-           AND ma.library_asset AND NOT ma.library_archived
-       WHERE we.workout_revision_id=$1 ORDER BY we.position`,
-      [workoutRevisionId],
-    );
+    const [meals, exercises] = await Promise.all([
+      mealsPromise,
+      query(
+        this.db,
+        `SELECT we.id,we.exercise_revision_id AS "exerciseRevisionId",we.position,
+                we.set_count AS "setCount",we.reps_min AS "repsMin",we.reps_max AS "repsMax",
+                we.duration_seconds AS "durationSeconds",we.rest_seconds AS "restSeconds",
+                er.content->>'title' AS title,er.content->>'description' AS description,
+                er.content->'instructions' AS instructions,er.content->'muscleGroups' AS "muscleGroups",
+                er.content->'equipment' AS equipment,
+                ma.id AS "videoMediaId",ma.mime AS "videoMime",ma.size AS "videoSize",
+                ma.status AS "videoStatus",ma.storage_key AS "videoStorageKey"
+         FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
+         LEFT JOIN media_assets ma ON ma.id=er.media_id AND ma.mime='video/mp4' AND ma.status='READY'
+             AND ma.library_asset AND NOT ma.library_archived
+         WHERE we.workout_revision_id=$1 ORDER BY we.position`,
+        [workoutRevisionId],
+      ),
+    ]);
 
     if (!day.isDue) {
       return {
@@ -508,10 +512,23 @@ export class ProgramEnrollmentService {
           id: workoutRevisionId,
           title: workoutTitle,
           description: workoutDescription,
-          exercises: exercises.map(({ videoMediaId, ...exercise }) => {
-            void videoMediaId;
-            return { ...exercise, restrictionStatus: null, video: null };
-          }),
+          exercises: exercises.map(
+            ({
+              videoMediaId,
+              videoMime,
+              videoSize,
+              videoStatus,
+              videoStorageKey,
+              ...exercise
+            }) => {
+              void videoMediaId;
+              void videoMime;
+              void videoSize;
+              void videoStatus;
+              void videoStorageKey;
+              return { ...exercise, restrictionStatus: null, video: null };
+            },
+          ),
         },
         workoutSession,
         fitting: null,
@@ -530,27 +547,44 @@ export class ProgramEnrollmentService {
       'NOT_REQUIRED',
     ].includes(fitting.status);
     const items = await Promise.all(
-      exercises.map(async ({ videoMediaId, ...exercise }) => {
-        const restrictionStatus = decisions.get(exercise.id) ?? null;
-        let video = null;
-        if (
-          videoMediaId &&
-          hasActionableDecisions &&
-          restrictionStatus === 'NO_IDENTIFIED_CONFLICT'
-        ) {
-          try {
-            video = await this.media.get(null, videoMediaId);
-          } catch (error) {
-            if (!(
-              error instanceof ApiError &&
-              error.code === 'STORAGE_NOT_CONFIGURED'
-            )) {
-              throw error;
+      exercises.map(
+        async ({
+          videoMediaId,
+          videoMime,
+          videoSize,
+          videoStatus,
+          videoStorageKey,
+          ...exercise
+        }) => {
+          const restrictionStatus = decisions.get(exercise.id) ?? null;
+          let video = null;
+          if (
+            videoMediaId &&
+            videoStorageKey &&
+            hasActionableDecisions &&
+            restrictionStatus === 'NO_IDENTIFIED_CONFLICT'
+          ) {
+            try {
+              const signed = await this.media.presignReadyKey(videoStorageKey);
+              video = {
+                id: videoMediaId,
+                mime: videoMime,
+                size: videoSize,
+                status: videoStatus,
+                ...signed,
+              };
+            } catch (error) {
+              if (!(
+                error instanceof ApiError &&
+                error.code === 'STORAGE_NOT_CONFIGURED'
+              )) {
+                throw error;
+              }
             }
           }
-        }
-        return { ...exercise, restrictionStatus, video };
-      }),
+          return { ...exercise, restrictionStatus, video };
+        },
+      ),
     );
     return {
       ...summary,

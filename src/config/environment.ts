@@ -77,7 +77,12 @@ function isInternalDatabaseHost(databaseUrl: string): boolean {
   }
 }
 
+let cachedProdEnvironment: Environment | null = null;
+
 export function environment(): Environment {
+  if (process.env.NODE_ENV === 'production' && cachedProdEnvironment !== null) {
+    return cachedProdEnvironment;
+  }
   const result = schema.safeParse(process.env);
   if (!result.success)
     throw new Error(
@@ -104,5 +109,8 @@ export function environment(): Environment {
     (!env.SMTP_USER || !env.SMTP_PASSWORD || !env.MAIL_FROM)
   )
     throw new Error('SMTP configuration incomplete');
+  if (!process.env.VITEST && env.NODE_ENV === 'production') {
+    cachedProdEnvironment = env;
+  }
   return env;
 }

@@ -57,6 +57,7 @@ export class AdminUsersService {
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
+    const hasFilter = Boolean(options.status || options.search);
     const [rows, filteredCountRows, counts] = await Promise.all([
       query(
         this.db,
@@ -97,14 +98,16 @@ export class AdminUsersService {
          LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         [...params, limit, offset],
       ),
-      query(
-        this.db,
-        `SELECT count(*)::integer AS total
-         FROM users u
-         LEFT JOIN user_profiles p ON p.user_id = u.id
-         WHERE ${where}`,
-        params,
-      ),
+      hasFilter
+        ? query(
+            this.db,
+            `SELECT count(*)::integer AS total
+             FROM users u
+             LEFT JOIN user_profiles p ON p.user_id = u.id
+             WHERE ${where}`,
+            params,
+          )
+        : Promise.resolve(null),
       query(
         this.db,
         `SELECT
@@ -118,12 +121,18 @@ export class AdminUsersService {
       ),
     ]);
 
+    const summary = counts[0] ?? {
+      total: 0,
+      active: 0,
+      suspended: 0,
+      onboarded: 0,
+    };
     return {
       items: rows as TraineeRow[],
-      total: filteredCountRows[0]?.total ?? 0,
+      total: hasFilter ? (filteredCountRows?.[0]?.total ?? 0) : summary.total,
       limit,
       offset,
-      summary: counts[0] ?? { total: 0, active: 0, suspended: 0, onboarded: 0 },
+      summary,
     };
   }
 

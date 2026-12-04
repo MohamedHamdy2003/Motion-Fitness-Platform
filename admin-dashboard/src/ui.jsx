@@ -16,7 +16,14 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 const THEME_STAGES = [
   {
@@ -920,5 +927,44 @@ export function ContentList({
         ))
       )}
     </section>
+  );
+}
+
+export function VersionSelect({ value, items = [], loadOptions, onChange }) {
+  const formatOption = useCallback(
+    (item) => ({
+      value: item.value,
+      label: `${item.label}${item.status === 'DRAFT' ? ' (مسودة)' : ''}`,
+    }),
+    [],
+  );
+
+  const selectOptions = useMemo(
+    () => [
+      ...(value && !items.some((item) => item.value === value)
+        ? [{ value, label: `إصدار محدد مسبقاً (${value.slice(0, 8)})` }]
+        : []),
+      ...items.map(formatOption),
+    ],
+    [value, items, formatOption],
+  );
+
+  const asyncLoader = useCallback(
+    async (query) => {
+      if (!loadOptions) return selectOptions;
+      const loaded = await loadOptions(query);
+      return (loaded || []).map(formatOption);
+    },
+    [loadOptions, formatOption, selectOptions],
+  );
+
+  return (
+    <CustomSelect
+      value={value}
+      onChange={onChange}
+      placeholder="اختر عنصراً…"
+      options={selectOptions}
+      loadOptions={loadOptions ? asyncLoader : undefined}
+    />
   );
 }
