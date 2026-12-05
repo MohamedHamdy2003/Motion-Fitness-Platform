@@ -13,6 +13,7 @@ export type AdminRealtimeTopic =
   | 'users'
   | 'programs'
   | 'exercises'
+  | 'videos'
   | 'meals'
   | 'meal-sections'
   | 'food-sections'
@@ -56,6 +57,9 @@ export function routeToRealtimeTopics(
   }
   if (path.startsWith('/api/v1/admin/exercises')) {
     return ['exercises', 'analytics'];
+  }
+  if (path.startsWith('/api/v1/admin/media')) {
+    return ['videos', 'exercises', 'foods'];
   }
   if (path.startsWith('/api/v1/admin/meals')) {
     return ['meals', 'analytics'];

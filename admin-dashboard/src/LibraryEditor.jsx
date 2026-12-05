@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowRight, Plus, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, Film, Play, Plus, Trash2, Upload, X } from 'lucide-react';
 import { fetchPage, listAll } from './api';
 import { compressImageFile, formatBytes } from './imageCompress';
-import { makeAutoSlug, splitList } from './program';
+import {
+  GYM_EQUIPMENT_OPTIONS,
+  MUSCLE_GROUP_OPTIONS,
+  formatDuration,
+  makeAutoSlug,
+  splitList,
+} from './program';
 import {
   ConfirmDialog,
   CustomSelect,
@@ -12,6 +18,12 @@ import {
   Status,
   VersionSelect,
 } from './ui';
+import {
+  TagChoiceGroup,
+  VideoPickerModal,
+  VideoPreviewModal,
+  VideoUploadModal,
+} from './VideosStudio';
 
 const emptyMealItem = () => ({ memberId: '', exchangeUnits: 1 });
 const emptyFoodIngredient = () => ({ ingredientId: '', quantityG: 100 });
@@ -61,14 +73,19 @@ function contentForm(kind, item) {
       slug: item?.slug || '',
       title: content?.title || '',
       description: content?.description || '',
-      instructions: content?.instructions.join('\n') || '',
-      muscleGroups: content?.muscleGroups.join(', ') || '',
-      equipment: content?.equipment.join(', ') || '',
-      sourceTitle: content?.source?.title || 'Motion Fitness Library',
+      instructions: content?.instructions?.join('\n') || '',
+      muscleGroups: Array.isArray(content?.muscleGroups)
+        ? content.muscleGroups.map((code) => String(code).toUpperCase())
+        : [],
+      equipment: Array.isArray(content?.equipment)
+        ? content.equipment.map((code) => String(code).toUpperCase())
+        : [],
+      sourceTitle: content?.source?.title || 'Motion Gym Exercise Library',
       sourceReference:
-        content?.source?.reference || 'https://motion.app/library',
+        content?.source?.reference || 'https://motionkw.tech/library/exercises',
       sourceLicense:
-        content?.source?.licenseNotes || 'Internal curated exercise guide',
+        content?.source?.licenseNotes ||
+        'Motion-authored gym exercise instructions.',
       mediaId: content?.mediaId || '',
     };
   }
@@ -159,13 +176,20 @@ function payload(kind, form, creating) {
   }
   if (kind === 'exercises') {
     const instructions = toLines(form.instructions);
-    const muscleGroups = splitList(form.muscleGroups);
+    const muscleGroups = Array.isArray(form.muscleGroups)
+      ? form.muscleGroups.filter(Boolean)
+      : splitList(form.muscleGroups);
+    const equipment = Array.isArray(form.equipment)
+      ? form.equipment.filter(Boolean)
+      : splitList(form.equipment);
     if (
       !form.description.trim() ||
       !instructions.length ||
       !muscleGroups.length
     ) {
-      throw new Error('يرجى إدخال الوصف وخطوات الأداء والمجموعات العضلية.');
+      throw new Error(
+        'يرجى إدخال الوصف وخطوات الأداء واختيار مجموعة عضلية واحدة على الأقل.',
+      );
     }
     return {
       ...slug,
@@ -174,13 +198,15 @@ function payload(kind, form, creating) {
         description: form.description,
         instructions,
         muscleGroups,
-        equipment: splitList(form.equipment),
+        equipment,
         source: {
-          title: form.sourceTitle?.trim() || 'Motion Fitness Library',
+          title: form.sourceTitle?.trim() || 'Motion Gym Exercise Library',
           reference:
-            form.sourceReference?.trim() || 'https://motion.app/library',
+            form.sourceReference?.trim() ||
+            'https://motionkw.tech/library/exercises',
           licenseNotes:
-            form.sourceLicense?.trim() || 'Internal curated exercise guide',
+            form.sourceLicense?.trim() ||
+            'Motion-authored gym exercise instructions.',
         },
         mediaId: form.mediaId || null,
       },
@@ -280,8 +306,11 @@ function mapMediaOption(file) {
   };
 }
 
-async function loadMediaOptions(api) {
-  const files = await listAll(api, '/admin/media');
+async function loadMediaOptions(api, kindFilter) {
+  const path = kindFilter
+    ? `/admin/media?kind=${encodeURIComponent(kindFilter)}&includeArchived=false`
+    : '/admin/media?includeArchived=false';
+  const files = await listAll(api, path);
   return files
     .filter((file) => !file.library_archived && file.status === 'READY')
     .map(mapMediaOption);
@@ -321,9 +350,11 @@ async function getOptions(api, kind, loadedItem) {
     };
   }
   if (kind === 'exercises') {
-    return {
-      media: await loadMediaOptions(api),
-    };
+    const mediaId = loadedItem?.versions?.[0]?.content?.mediaId;
+    const selectedVideo = mediaId
+      ? await api(`/admin/media/${mediaId}`).catch(() => null)
+      : null;
+    return { selectedVideo };
   }
   if (kind === 'foods') {
     const usedIngIds = [
@@ -346,7 +377,7 @@ async function getOptions(api, kind, loadedItem) {
             extra: { ids: usedIngIds.join(',') },
           })
         : Promise.resolve({ items: [] }),
-      loadMediaOptions(api),
+      loadMediaOptions(api, 'image'),
     ]);
     return {
       ingredients: dedupeOptions([
@@ -732,11 +763,11 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
             </Field>
             {kind === 'exercises' ? (
               <ExerciseFields
+                api={api}
                 form={form}
                 change={change}
                 update={update}
-                options={options}
-                onUploadImage={uploadLibraryImage}
+                initialVideo={options?.selectedVideo || null}
               />
             ) : kind === 'foods' ? (
               <FoodFields
@@ -1001,7 +1032,45 @@ function MediaPickerField({ value, items, onChange, onUploadImage }) {
   );
 }
 
-function ExerciseFields({ form, change, update, options, onUploadImage }) {
+function ExerciseFields({ api, form, change, update, initialVideo }) {
+  const [selectedVideo, setSelectedVideo] = useState(initialVideo);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectedVideo(initialVideo);
+  }, [initialVideo]);
+
+  useEffect(() => {
+    if (!form.mediaId) {
+      setSelectedVideo(null);
+      return;
+    }
+    if (selectedVideo?.id === form.mediaId) return;
+    let alive = true;
+    api(`/admin/media/${form.mediaId}`)
+      .then((asset) => {
+        if (alive) setSelectedVideo(asset);
+      })
+      .catch(() => {
+        if (alive) setSelectedVideo(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [api, form.mediaId, selectedVideo?.id]);
+
+  function attachVideo(video) {
+    setSelectedVideo(video);
+    update({ mediaId: video.id });
+    setPickerOpen(false);
+    setUploadOpen(false);
+  }
+
+  const thumbUrl =
+    selectedVideo?.thumbnail_url || selectedVideo?.thumbnailUrl || '';
+
   return (
     <>
       <Field label="الوصف" full>
@@ -1020,21 +1089,134 @@ function ExerciseFields({ form, change, update, options, onUploadImage }) {
           onChange={change}
         />
       </Field>
-      <Field label="المجموعات العضلية" hint="افصل بينها بفاصلة.">
-        <input
-          name="muscleGroups"
-          value={form.muscleGroups}
-          onChange={change}
-        />
-      </Field>
-      <Field
-        label="أجهزة ومعدات الجيم"
-        hint="اختياري — الأجهزة أو الأوزان داخل الجيم (مثال: DUMBBELL, BENCH, CABLE_MACHINE)."
-      >
-        <input name="equipment" value={form.equipment} onChange={change} />
-      </Field>
+
+      <div className="full exercise-video-box">
+        <div className="exercise-video-head">
+          <div>
+            <h3>فيديو التمرين التوضيحي</h3>
+            <p className="inline-help">
+              اربط هذا التمرين بمقطع فيديو (MP4) من مكتبة الفيديوهات أو ارفع
+              فيديو جديداً مباشرة ليظهر للمتدربين.
+            </p>
+          </div>
+          <div className="actions">
+            <button
+              type="button"
+              className="button secondary compact"
+              onClick={() => setPickerOpen(true)}
+            >
+              <Film size={15} aria-hidden="true" />
+              <span>
+                {form.mediaId
+                  ? 'تغيير من المكتبة'
+                  : 'اختيار من مكتبة الفيديوهات'}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="button primary compact"
+              onClick={() => setUploadOpen(true)}
+            >
+              <Upload size={15} aria-hidden="true" />
+              <span>رفع فيديو جديد</span>
+            </button>
+          </div>
+        </div>
+
+        {form.mediaId ? (
+          <div className="exercise-video-linked">
+            <div className="exercise-video-thumb">
+              {thumbUrl ? (
+                <img
+                  src={thumbUrl}
+                  alt={selectedVideo?.title || 'صورة مصغّرة للفيديو'}
+                />
+              ) : (
+                <div className="video-thumb-placeholder">
+                  <Film size={24} aria-hidden="true" />
+                </div>
+              )}
+              {selectedVideo?.duration_seconds ? (
+                <span className="video-duration-badge">
+                  {formatDuration(selectedVideo.duration_seconds)}
+                </span>
+              ) : null}
+            </div>
+            <div className="exercise-video-info">
+              <strong>
+                {selectedVideo?.title ||
+                  `فيديو مرتبط (${form.mediaId.slice(0, 8)})`}
+              </strong>
+              {selectedVideo?.description && (
+                <p className="video-card-desc">{selectedVideo.description}</p>
+              )}
+              <div className="video-preview-submeta">
+                {selectedVideo?.duration_seconds ? (
+                  <span>
+                    المدة: {formatDuration(selectedVideo.duration_seconds)}
+                  </span>
+                ) : null}
+                {selectedVideo?.width && selectedVideo?.height ? (
+                  <span dir="ltr">
+                    {selectedVideo.width}×{selectedVideo.height}
+                  </span>
+                ) : null}
+                {selectedVideo?.size ? (
+                  <span dir="ltr">{formatBytes(selectedVideo.size)}</span>
+                ) : null}
+              </div>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="button secondary compact"
+                  onClick={() => setPreviewOpen(true)}
+                >
+                  <Play size={14} aria-hidden="true" />
+                  <span>معاينة الفيديو</span>
+                </button>
+                <button
+                  type="button"
+                  className="remove-btn"
+                  onClick={() => {
+                    setSelectedVideo(null);
+                    update({ mediaId: '' });
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                  <span>إزالة الربط</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="exercise-video-empty">
+            <Film size={22} aria-hidden="true" />
+            <span>
+              لم يتم ربط فيديو توضيحي بهذا التمرين بعد — اختر من مكتبة
+              الفيديوهات أو ارفع مقطعاً قصيراً (10–30 ثانية).
+            </span>
+          </div>
+        )}
+      </div>
+
+      <TagChoiceGroup
+        legend="المجموعات العضلية المستهدفة"
+        options={MUSCLE_GROUP_OPTIONS}
+        selected={form.muscleGroups}
+        onChange={(muscleGroups) => update({ muscleGroups })}
+        hint="اختر مجموعة عضلية واحدة على الأقل يستهدفها هذا التمرين."
+      />
+
+      <TagChoiceGroup
+        legend="أجهزة ومعدات الجيم"
+        options={GYM_EQUIPMENT_OPTIONS}
+        selected={form.equipment}
+        onChange={(equipment) => update({ equipment })}
+        hint="حدد الأجهزة أو الأوزان المستخدمة داخل الجيم فقط."
+      />
+
       <details className="advanced-box">
-        <summary>إعدادات متقدمة للمصدر والوسائط (اختياري)</summary>
+        <summary>إعدادات متقدمة لمصدر التمرين (اختياري)</summary>
         <div className="advanced-box-grid">
           <Field label="اسم المصدر">
             <input
@@ -1051,21 +1233,43 @@ function ExerciseFields({ form, change, update, options, onUploadImage }) {
               onChange={change}
             />
           </Field>
-          <Field label="ملاحظات الترخيص">
+          <Field label="ملاحظات الترخيص" full>
             <input
               name="sourceLicense"
               value={form.sourceLicense}
               onChange={change}
             />
           </Field>
-          <MediaPickerField
-            value={form.mediaId}
-            items={options.media}
-            onChange={(mediaId) => update({ mediaId })}
-            onUploadImage={onUploadImage}
-          />
         </div>
       </details>
+
+      {pickerOpen && (
+        <VideoPickerModal
+          api={api}
+          selectedId={form.mediaId}
+          exerciseMuscles={form.muscleGroups}
+          exerciseEquipment={form.equipment}
+          onSelect={attachVideo}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+
+      {uploadOpen && (
+        <VideoUploadModal
+          api={api}
+          onClose={() => setUploadOpen(false)}
+          onSaved={attachVideo}
+        />
+      )}
+
+      {previewOpen && form.mediaId && (
+        <VideoPreviewModal
+          api={api}
+          videoId={form.mediaId}
+          initialVideo={selectedVideo}
+          onClose={() => setPreviewOpen(false)}
+        />
+      )}
     </>
   );
 }

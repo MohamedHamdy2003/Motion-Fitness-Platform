@@ -24,6 +24,16 @@ describe('routeToRealtimeTopics', () => {
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/matching/rulesets'),
     ).toEqual(['matching', 'analytics']);
+    expect(routeToRealtimeTopics('PATCH', '/api/v1/admin/media/abc')).toEqual([
+      'videos',
+      'exercises',
+      'foods',
+    ]);
+    expect(routeToRealtimeTopics('PATCH', '/api/v1/admin/media/abc')).toEqual([
+      'videos',
+      'exercises',
+      'foods',
+    ]);
   });
 
   it('maps customer activity mutations to users and analytics topics', () => {

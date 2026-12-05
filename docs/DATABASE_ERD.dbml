@@ -118,6 +118,14 @@ Table media_assets {
   upload_key text [not null]
   library_asset bool [not null]
   library_archived bool [not null]
+  title text
+  description text
+  muscle_groups text[] [not null]
+  equipment text[] [not null]
+  duration_seconds numeric(6,2)
+  width integer
+  height integer
+  thumbnail_media_id uuid
 }
 
 // ===== LOOKUPS, USER PROFILES AND RESTRICTIONS =====
@@ -1112,6 +1120,7 @@ Ref: meal_substitutions.to_meal_version_id > meal_versions.id
 Ref: meal_versions.meal_id > meals.id
 Ref: meal_versions.section_id > meal_sections.id
 Ref: media_assets.owner_user_id > users.id [delete: cascade]
+Ref: media_assets.thumbnail_media_id > media_assets.id [delete: set null]
 Ref: monthly_plans.program_version_id > program_versions.id
 Ref: notifications.user_id > users.id [delete: cascade]
 Ref: nutrition_days.enrollment_id > program_enrollments.id [delete: cascade]

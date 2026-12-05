@@ -1,12 +1,12 @@
 -- Motion Fitness Platform — PostgreSQL Schema & Relationship Reference
--- Synchronized with PostgreSQL 17 (82 tables, 1 view, 112 foreign keys).
+-- Synchronized with PostgreSQL 17 (82 tables, 1 view, 113 foreign keys).
 -- Read-only documentation + live inspection query; changes no data.
 
 /*
 FOREIGN KEY RELATIONSHIP MAP BY DOMAIN
 ======================================
 
-ACCOUNTS, AUTHENTICATION AND SECURITY (11 FKs)
+ACCOUNTS, AUTHENTICATION AND SECURITY (12 FKs)
 ----------------------------------------------
 account_deletions(user_id) -> users(id) [ON DELETE SET NULL]
 auth_challenges(user_id) -> users(id) [ON DELETE CASCADE]
@@ -15,6 +15,7 @@ auth_refresh_tokens(parent_token_id) -> auth_refresh_tokens(id) [ON DELETE CASCA
 auth_refresh_tokens(session_id) -> auth_sessions(id) [ON DELETE CASCADE]
 auth_sessions(user_id) -> users(id) [ON DELETE CASCADE]
 media_assets(owner_user_id) -> users(id) [ON DELETE CASCADE]
+media_assets(thumbnail_media_id) -> media_assets(id) [ON DELETE SET NULL]
 user_roles(role_code) -> roles(code)
 user_roles(user_id) -> users(id) [ON DELETE CASCADE]
 verification_tokens(session_id) -> auth_sessions(id) [ON DELETE CASCADE]

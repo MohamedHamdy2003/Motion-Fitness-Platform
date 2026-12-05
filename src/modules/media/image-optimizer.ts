@@ -6,7 +6,7 @@ export type ImageOptimizationProfile = 'avatar' | 'library';
 
 export const MAX_AVATAR_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MiB
 export const MAX_LIBRARY_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MiB
-export const MAX_LIBRARY_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MiB
+export const MAX_LIBRARY_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MiB
 
 export const AVATAR_MAX_DIMENSION = 1024;
 export const LIBRARY_MAX_DIMENSION = 1920;
