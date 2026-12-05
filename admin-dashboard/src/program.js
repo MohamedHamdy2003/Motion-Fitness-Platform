@@ -71,6 +71,20 @@ export function emptyMonth(index) {
   };
 }
 
+export const ARABIC_DAY_ORDINALS = [
+  'الأول',
+  'الثاني',
+  'الثالث',
+  'الرابع',
+  'الخامس',
+  'السادس',
+  'السابع',
+];
+
+export function dayOrdinal(index) {
+  return ARABIC_DAY_ORDINALS[index] || String(index + 1);
+}
+
 export function emptyProgram() {
   return {
     slug: '',
@@ -82,7 +96,6 @@ export function emptyProgram() {
     supportedLevels: [],
     trainingDaysPerWeek: 3,
     editorialPriority: 0,
-    requiredEquipment: [],
     intendedAudience: null,
     months: [emptyMonth(0)],
   };
@@ -99,7 +112,6 @@ export function fromProgram(data) {
     supportedLevels: data.supported_levels || [],
     trainingDaysPerWeek: data.training_days_per_week,
     editorialPriority: data.editorial_priority,
-    requiredEquipment: data.required_equipment || [],
     intendedAudience: data.intended_audience || null,
     months: data.months.map((month) => ({
       title: month.title,

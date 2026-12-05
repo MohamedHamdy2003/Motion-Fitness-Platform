@@ -25,7 +25,6 @@ export type Candidate = {
   primaryGoal: string;
   supportedLevels: string[];
   trainingDaysPerWeek: number;
-  requiredEquipment: string[];
   intendedAudience: string | null;
   approvedHints: unknown;
 };

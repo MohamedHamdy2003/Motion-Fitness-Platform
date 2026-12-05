@@ -21,7 +21,6 @@ type ProgramSpec = {
   trainingDaysPerWeek: 2 | 3 | 4 | 5 | 6;
   editorialPriority: number;
   description: string;
-  requiredEquipment: string[];
   intendedAudience: string;
   hintText: string;
   suitabilityNotes: string[];
@@ -53,16 +52,15 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 3,
     editorialPriority: 10,
     description:
-      'A structured 3-day full-body fat loss program emphasizing controlled bodyweight and light-dumbbell movements, steady calorie expenditure, and joint-friendly progressions.',
-    requiredEquipment: ['DUMBBELL', 'MAT'],
+      'A structured 3-day full-body gym fat loss program emphasizing joint-friendly machine, cable, and free-weight movements, steady calorie expenditure, and controlled progressions.',
     intendedAudience:
-      'Beginners and returning athletes seeking sustainable fat loss with low-impact exercises and 3 weekly training days',
+      'Beginners and returning gym trainees seeking sustainable fat loss with joint-friendly gym exercises across 3 weekly training days',
     hintText:
-      'Ideal for users starting a fat-loss journey or with higher initial weight who prefer joint-friendly compound movements 3 days per week.',
+      'Ideal for gym trainees starting a fat-loss journey or with higher initial weight who prefer joint-friendly gym compound movements 3 days per week.',
     suitabilityNotes: [
-      'Low-impact squat, hinge, bridge, and incline push patterns',
+      'Joint-friendly gym squat, hinge, bridge, and upper-body patterns',
       'Balanced recovery with 4 rest days per week',
-      'Suitable for higher BMI or gradual conditioning progression',
+      'Suitable for higher BMI or gradual gym conditioning progression',
     ],
     monthTitles: [
       'Month 1: Movement & Metabolic Base',
@@ -102,11 +100,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Full-Body Metabolic C',
         description:
-          'Unilateral leg work, upper-body pulling, and trunk endurance.',
+          'Unilateral leg work, upper-body cable pulling, and trunk endurance.',
         exerciseSlugs: [
           'reverse-lunge',
           'dumbbell-floor-press',
-          'resistance-band-row',
+          'lat-pulldown',
           'glute-bridge',
           'front-plank',
         ],
@@ -132,16 +130,15 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 3,
     editorialPriority: 8,
     description:
-      'Higher-intensity 3-day resistance training program designed to preserve lean muscle tissue while reducing body fat through heavy compound dumbbell and cable lifts.',
-    requiredEquipment: ['DUMBBELL', 'BENCH', 'CABLE_MACHINE'],
+      'Higher-intensity 3-day gym resistance training program designed to preserve lean muscle tissue while reducing body fat through heavy compound dumbbell, bench, and cable lifts.',
     intendedAudience:
-      'Intermediate and experienced trainees or moderate-BMI athletes looking to cut fat while maintaining strength on a 3-day schedule',
+      'Intermediate and experienced gym trainees or moderate-BMI athletes looking to cut fat while maintaining strength on a 3-day gym schedule',
     hintText:
-      'Prefer this over Fat Loss Foundation when the user has intermediate/advanced experience or wants heavier resistance work to retain muscle while cutting.',
+      'Prefer this over Fat Loss Foundation when the gym trainee has intermediate/advanced experience or wants heavier resistance work to retain muscle while cutting.',
     suitabilityNotes: [
       'Higher mechanical tension to preserve lean mass during fat loss',
-      'Combines dumbbell compound lifts with cable pulling',
-      'Best for users comfortable with full push-ups, lunges, and weighted squats',
+      'Combines gym dumbbell compound lifts with cable pulling',
+      'Best for gym trainees comfortable with weighted squats, lunges, and progressive overload',
     ],
     monthTitles: [
       'Month 1: Strength-Preserving Cut',
@@ -211,14 +208,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 2,
     editorialPriority: 9,
     description:
-      'Time-efficient 2-day full-body fat loss program covering all major movement patterns twice weekly paired with a consistent 7-day nutrition plan.',
-    requiredEquipment: ['DUMBBELL', 'MAT'],
+      'Time-efficient 2-day full-body gym fat loss program covering all major movement patterns twice weekly with free weights and cables, paired with a consistent 7-day nutrition plan.',
     intendedAudience:
-      'Busy individuals with 2 available training days per week focused on steady weight reduction',
+      'Busy gym trainees with 2 available training days per week focused on steady weight reduction',
     hintText:
-      'Primary choice for any user selecting FAT_LOSS with 2 training days per week.',
+      'Primary choice for any gym trainee selecting FAT_LOSS with 2 training days per week.',
     suitabilityNotes: [
-      'Complete full-body coverage in just two weekly sessions',
+      'Complete full-body gym coverage in just two weekly sessions',
       'Accessible progressions for all experience levels',
     ],
     monthTitles: ['Month 1: Two-Day Full-Body Foundation'],
@@ -240,12 +236,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Full-Body Session 2',
-        description: 'Hinge, lunge, vertical press, and plank.',
+        description: 'Hinge, lunge, vertical press, cable pull, and plank.',
         exerciseSlugs: [
           'dumbbell-romanian-deadlift',
           'reverse-lunge',
           'dumbbell-overhead-press',
-          'resistance-band-row',
+          'lat-pulldown',
           'front-plank',
         ],
         setCount: 3,
@@ -270,14 +266,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 4,
     editorialPriority: 9,
     description:
-      'Four-day upper/lower metabolic split maximizing weekly work output and recovery while supporting consistent fat loss.',
-    requiredEquipment: ['DUMBBELL', 'BENCH'],
+      'Four-day upper/lower gym metabolic split maximizing weekly work output and recovery while supporting consistent fat loss with structured gym strength sessions.',
     intendedAudience:
-      'Users training 4 days per week with a primary goal of losing weight while staying strong and athletic',
+      'Gym trainees training 4 days per week with a primary goal of losing weight while staying strong and athletic',
     hintText:
-      'Recommended for 4-day fat loss candidates across beginner to advanced levels.',
+      'Recommended for 4-day fat loss gym candidates across beginner to advanced levels.',
     suitabilityNotes: [
-      'Alternates upper-body and lower-body sessions to limit localized fatigue',
+      'Alternates upper-body and lower-body gym sessions to limit localized fatigue',
       'Short rest intervals keep calorie expenditure high',
     ],
     monthTitles: ['Month 1: Upper/Lower Metabolic Split'],
@@ -330,10 +325,10 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Upper Body Metabolic B',
         description:
-          'Floor press, band row, triceps, and posterior chain stability.',
+          'Dumbbell press, cable lat pulldown, triceps, and posterior chain stability.',
         exerciseSlugs: [
           'dumbbell-floor-press',
-          'resistance-band-row',
+          'lat-pulldown',
           'dumbbell-overhead-triceps-extension',
           'bird-dog',
         ],
@@ -359,14 +354,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 5,
     editorialPriority: 8,
     description:
-      'Five-day high-frequency conditioning and resistance program with managed daily volume for consistent daily energy expenditure.',
-    requiredEquipment: ['DUMBBELL', 'MAT'],
+      'Five-day high-frequency gym conditioning and resistance program with managed daily volume for consistent daily energy expenditure.',
     intendedAudience:
-      'Active users who prefer 5 shorter, focused workouts per week for weight loss',
+      'Active gym trainees who prefer 5 shorter, focused gym workouts per week for weight loss',
     hintText:
-      'Best fit for users selecting 5 training days per week with a FAT_LOSS goal.',
+      'Best fit for gym trainees selecting 5 training days per week with a FAT_LOSS goal.',
     suitabilityNotes: [
-      'Distributes volume across 5 days to prevent overtraining',
+      'Distributes gym volume across 5 days to prevent overtraining',
       'Includes dedicated core and mobility-friendly movement days',
     ],
     monthTitles: ['Month 1: Five-Day Metabolic Frequency'],
@@ -415,12 +409,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Day 4: Upper Pull & Arms',
-        description: 'Back, rear shoulders, and biceps.',
+        description: 'Back, rear shoulders, biceps, and core stability.',
         exerciseSlugs: [
           'one-arm-dumbbell-row',
-          'resistance-band-row',
           'lat-pulldown',
           'dumbbell-biceps-curl',
+          'front-plank',
         ],
         setCount: 3,
         repsMin: 10,
@@ -458,10 +452,9 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 3,
     editorialPriority: 10,
     description:
-      'Foundational 3-day full-body hypertrophy and strength program training every major muscle group three times per week with compound lifts and protein-rich meals.',
-    requiredEquipment: ['DUMBBELL', 'BENCH'],
+      'Foundational 3-day full-body gym hypertrophy and strength program training every major muscle group three times per week with compound free-weight and cable lifts plus protein-rich meals.',
     intendedAudience:
-      'Beginner and early-intermediate lifters looking to build muscle and foundational strength 3 days a week',
+      'Beginner and early-intermediate gym lifters looking to build muscle and foundational strength 3 days a week',
     hintText:
       'Select this for beginner or early-intermediate users with a STRENGTH_HYPERTROPHY goal and 3 training days per week.',
     suitabilityNotes: [
@@ -537,15 +530,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 3,
     editorialPriority: 9,
     description:
-      'High-volume 3-day hypertrophy specialization program for experienced lifters seeking maximum muscular hypertrophy within a 3-day weekly schedule.',
-    requiredEquipment: ['DUMBBELL', 'BENCH', 'CABLE_MACHINE', 'LAT_BAR'],
+      'High-volume 3-day gym hypertrophy specialization program for experienced lifters seeking maximum muscular hypertrophy within a 3-day weekly gym schedule.',
     intendedAudience:
-      'Intermediate and advanced lifters training 3 days per week who need higher set volume for muscle growth',
+      'Intermediate and advanced gym lifters training 3 days per week who need higher set volume for muscle growth',
     hintText:
-      'Choose this over the beginner 3-day muscle foundation when the user is ADVANCED (or INTERMEDIATE with significant muscle-gain ambition).',
+      'Choose this over the beginner 3-day muscle foundation when the gym lifter is ADVANCED (or INTERMEDIATE with significant muscle-gain ambition).',
     suitabilityNotes: [
-      '4-set prescriptions on primary compound and isolation lifts',
-      'Requires familiarity with weighted hinges, presses, and cable machines',
+      '4-set prescriptions on primary gym compound and isolation lifts',
+      'Tailored for experienced gym trainees comfortable with weighted hinges, presses, and cable machines',
     ],
     monthTitles: [
       'Month 1: Volume Accumulation',
@@ -589,7 +581,7 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
           'reverse-lunge',
           'lat-pulldown',
           'dumbbell-floor-press',
-          'resistance-band-row',
+          'one-arm-dumbbell-row',
           'side-plank',
         ],
         setCount: 4,
@@ -614,15 +606,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 4,
     editorialPriority: 10,
     description:
-      'Classic 4-day Upper/Lower hypertrophy program balancing mechanical tension and metabolic volume across two upper-body and two lower-body sessions per week.',
-    requiredEquipment: ['DUMBBELL', 'BENCH', 'CABLE_MACHINE'],
+      'Classic 4-day Upper/Lower gym hypertrophy program balancing mechanical tension and metabolic volume across two upper-body and two lower-body gym sessions per week.',
     intendedAudience:
-      'Lifters committing to 4 training days per week focused on building muscle mass and strength',
+      'Gym lifters committing to 4 training days per week focused on building muscle mass and strength',
     hintText:
-      'Gold-standard choice for STRENGTH_HYPERTROPHY with 4 training days per week.',
+      'Gold-standard gym choice for STRENGTH_HYPERTROPHY with 4 training days per week.',
     suitabilityNotes: [
       'Each muscle group trained twice every 7 days with optimal 48–72h recovery',
-      'Dedicated upper and lower sessions allow focused accessory work',
+      'Dedicated upper and lower gym sessions allow focused accessory work',
     ],
     monthTitles: ['Month 1: Hypertrophy Base', 'Month 2: Progressive Overload'],
     workoutFocuses: [
@@ -659,11 +650,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Upper Body Hypertrophy B',
-        description: 'Push-ups, rows, triceps extension, and curls.',
+        description:
+          'Push-ups, rows, cable pulldowns, triceps extension, and curls.',
         exerciseSlugs: [
           'push-up',
           'one-arm-dumbbell-row',
-          'resistance-band-row',
+          'lat-pulldown',
           'dumbbell-overhead-triceps-extension',
           'dumbbell-biceps-curl',
         ],
@@ -704,14 +696,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 5,
     editorialPriority: 10,
     description:
-      'High-volume 5-day hybrid Push/Pull/Legs + Upper/Lower split designed for dedicated muscle growth and progressive strength.',
-    requiredEquipment: ['DUMBBELL', 'BENCH', 'CABLE_MACHINE', 'LAT_BAR'],
+      'High-volume 5-day hybrid gym Push/Pull/Legs + Upper/Lower split designed for dedicated muscle growth and progressive gym strength.',
     intendedAudience:
-      'Dedicated lifters with 5 training days per week aiming for maximum hypertrophy',
+      'Dedicated gym lifters with 5 training days per week aiming for maximum hypertrophy',
     hintText:
-      'Primary program for users selecting STRENGTH_HYPERTROPHY with 5 training days per week.',
+      'Primary gym program for users selecting STRENGTH_HYPERTROPHY with 5 training days per week.',
     suitabilityNotes: [
-      'Combines PPL specialization with twice-weekly frequency',
+      'Combines PPL specialization with twice-weekly gym frequency',
       'Paired with high-protein daily meals',
     ],
     monthTitles: ['Month 1: Five-Day Hypertrophy Hybrid'],
@@ -732,12 +723,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Pull — Back, Rear Delts & Biceps',
-        description: 'Vertical and horizontal pulling plus elbow flexion.',
+        description:
+          'Vertical and horizontal pulling, core stability, and elbow flexion.',
         exerciseSlugs: [
           'lat-pulldown',
           'one-arm-dumbbell-row',
-          'resistance-band-row',
           'dumbbell-biceps-curl',
+          'bird-dog',
         ],
         setCount: 4,
         repsMin: 8,
@@ -803,13 +795,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 3,
     editorialPriority: 10,
     description:
-      'Balanced 3-day full-body toning, posture, and core definition program combining moderate resistance training with core stability.',
-    requiredEquipment: ['DUMBBELL', 'MAT'],
+      'Balanced 3-day full-body gym toning, posture, and core definition program combining moderate gym resistance training with core stability.',
     intendedAudience:
-      'All fitness levels seeking improved muscle tone, core stability, and balanced daily energy on a 3-day schedule',
-    hintText: 'Primary match for GET_FIT_TONED users training 3 days per week.',
+      'Gym trainees of all fitness levels seeking improved muscle tone, core stability, and balanced daily energy on a 3-day gym schedule',
+    hintText:
+      'Primary match for GET_FIT_TONED gym trainees training 3 days per week.',
     suitabilityNotes: [
-      'Emphasizes glutes, core posture, and balanced upper/lower muscle tone',
+      'Emphasizes glutes, core posture, and balanced upper/lower muscle tone in the gym',
       'Moderate rep ranges (12–15) with controlled tempo',
     ],
     monthTitles: ['Month 1: Total Body Tone & Core Alignment'],
@@ -831,10 +823,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Sculpt & Core B',
-        description: 'Unilateral legs, upper back posture, and lateral core.',
+        description:
+          'Unilateral legs, upper back cable pull, and lateral core.',
         exerciseSlugs: [
           'reverse-lunge',
-          'resistance-band-row',
+          'lat-pulldown',
           'dumbbell-overhead-press',
           'side-plank',
           'bird-dog',
@@ -876,13 +869,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 4,
     editorialPriority: 10,
     description:
-      'Four-day functional fitness and toning program pairing upper/lower sculpting with core endurance.',
-    requiredEquipment: ['DUMBBELL', 'MAT', 'RESISTANCE_BAND'],
+      'Four-day gym functional fitness and toning program pairing upper/lower gym sculpting with core endurance.',
     intendedAudience:
-      'Users training 4 days per week for body recomposition, toning, and functional fitness',
-    hintText: 'Primary match for GET_FIT_TONED users training 4 days per week.',
+      'Gym trainees training 4 days per week for body recomposition, toning, and athletic definition',
+    hintText:
+      'Primary match for GET_FIT_TONED gym trainees training 4 days per week.',
     suitabilityNotes: [
-      '4-day structure balances muscular definition and active recovery',
+      '4-day gym structure balances muscular definition and active recovery',
     ],
     monthTitles: ['Month 1: Four-Day Functional Sculpt'],
     workoutFocuses: [
@@ -930,9 +923,9 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Arms, Back & Total Core',
-        description: 'Upper back, biceps, triceps, and dead bug.',
+        description: 'Upper back cable pull, biceps, triceps, and dead bug.',
         exerciseSlugs: [
-          'resistance-band-row',
+          'lat-pulldown',
           'dumbbell-biceps-curl',
           'dumbbell-overhead-triceps-extension',
           'dead-bug',
@@ -959,25 +952,25 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 3,
     editorialPriority: 10,
     description:
-      'Three-day high-repetition muscular endurance and stamina program with short rest periods to elevate cardiovascular and muscular work capacity.',
-    requiredEquipment: ['DUMBBELL', 'MAT'],
+      'Three-day high-repetition gym muscular endurance and stamina program with short rest periods to elevate cardiovascular and muscular work capacity.',
     intendedAudience:
-      'Athletes of any level training 3 days per week to boost stamina, work capacity, and muscular endurance',
+      'Gym athletes of any level training 3 days per week to boost stamina, work capacity, and muscular endurance',
     hintText:
-      'Primary match for IMPROVE_ENDURANCE users training 3 days per week.',
+      'Primary match for IMPROVE_ENDURANCE gym athletes training 3 days per week.',
     suitabilityNotes: [
       'Higher repetition ranges (15–20) with 30-second rest intervals',
-      'Builds local muscular stamina and trunk fatigue resistance',
+      'Builds local muscular stamina and trunk fatigue resistance in the gym',
     ],
     monthTitles: ['Month 1: Stamina & Work Capacity Foundation'],
     workoutFocuses: [
       {
         title: 'Endurance Circuit A',
-        description: 'High-rep squats, incline push-ups, rows, and core.',
+        description:
+          'High-rep squats, incline push-ups, cable pulldowns, and core.',
         exerciseSlugs: [
           'bodyweight-squat',
           'incline-push-up',
-          'resistance-band-row',
+          'lat-pulldown',
           'glute-bridge',
           'front-plank',
         ],
@@ -1033,14 +1026,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     trainingDaysPerWeek: 6,
     editorialPriority: 10,
     description:
-      'Six-day Push/Pull/Legs twice-weekly training schedule with structured nutrition for high-frequency athletes.',
-    requiredEquipment: ['DUMBBELL', 'BENCH', 'CABLE_MACHINE', 'LAT_BAR'],
+      'Six-day Push/Pull/Legs twice-weekly gym training schedule with structured nutrition for high-frequency gym athletes.',
     intendedAudience:
-      'Committed athletes training 6 days per week for muscle development and conditioning',
+      'Committed gym athletes training 6 days per week for muscle development and conditioning',
     hintText:
-      'Primary match for users selecting 6 training days per week with STRENGTH_HYPERTROPHY.',
+      'Primary match for gym athletes selecting 6 training days per week with STRENGTH_HYPERTROPHY.',
     suitabilityNotes: [
-      'Six weekly training sessions organized in a rotating Push/Pull/Legs split',
+      'Six weekly gym training sessions organized in a rotating Push/Pull/Legs split',
     ],
     monthTitles: ['Month 1: Six-Day PPL Rotation'],
     workoutFocuses: [
@@ -1060,12 +1052,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Pull A',
-        description: 'Back and biceps.',
+        description: 'Back, biceps, and core stability.',
         exerciseSlugs: [
           'lat-pulldown',
           'one-arm-dumbbell-row',
-          'resistance-band-row',
           'dumbbell-biceps-curl',
+          'front-plank',
         ],
         setCount: 3,
         repsMin: 8,
@@ -1139,7 +1131,7 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
 
 export async function seedPublishedProgramsAndRuleset(
   db: DataSource,
-  model = process.env.AI_MODEL || 'google/gemini-2.5-flash',
+  model = process.env.AI_MODEL || 'google/gemini-3.5-flash-lite',
 ) {
   const [counts] = await query(
     db,
@@ -1267,8 +1259,8 @@ export async function seedPublishedProgramsAndRuleset(
         `INSERT INTO program_versions(
            id,program_id,version,title,primary_goal,ideal_level,
            training_days_per_week,editorial_priority,description,
-           required_equipment,intended_audience,nutrition_plan_version_id
-         ) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+           intended_audience,nutrition_plan_version_id
+         ) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10)`,
         [
           versionId,
           programId,
@@ -1278,7 +1270,6 @@ export async function seedPublishedProgramsAndRuleset(
           spec.trainingDaysPerWeek,
           spec.editorialPriority,
           spec.description,
-          spec.requiredEquipment,
           spec.intendedAudience,
           nutritionVersionId,
         ],

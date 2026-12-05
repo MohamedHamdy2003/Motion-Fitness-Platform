@@ -13,7 +13,6 @@ const goal = z
   .trim()
   .toUpperCase()
   .regex(/^[A-Z][A-Z0-9_]{1,49}$/);
-const tags = z.array(z.string().trim().min(1).max(100)).max(50);
 
 const prescription = z.discriminatedUnion('mode', [
   z
@@ -90,7 +89,6 @@ const programFields = z
     ]),
     editorialPriority: z.number().int().min(-1000).max(1000),
     description: text,
-    requiredEquipment: tags,
     intendedAudience: z.string().trim().max(500).nullable(),
     months: z.array(month).min(1).max(12),
   })

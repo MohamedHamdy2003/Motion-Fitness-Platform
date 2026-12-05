@@ -856,57 +856,69 @@ function FoodSectionFields({ form, update, options, searchFoods }) {
           </p>
         </div>
       </div>
-      {form.members.map((member, i) => (
-        <div className="inline-fields meal-row" key={i}>
-          <Field label="إصدار الطعام">
-            <VersionSelect
-              value={member.foodVersionId}
-              items={options.foods}
-              loadOptions={searchFoods}
-              onChange={(foodVersionId) => setMember(i, { foodVersionId })}
-            />
-          </Field>
-          <Field label="جرام لكل وحدة">
-            <input
-              type="number"
-              min="1"
-              step="any"
-              value={member.portionGPerUnit}
-              onChange={(e) =>
-                setMember(i, { portionGPerUnit: Number(e.target.value) })
-              }
-            />
-          </Field>
-          <Field label="وصف الحصة الظاهر">
-            <input
-              value={member.displayPortion}
-              onChange={(e) => setMember(i, { displayPortion: e.target.value })}
-            />
-          </Field>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label="إزالة البديل"
-            title="إزالة البديل"
-            onClick={() =>
-              update({
-                members: form.members.filter((_, idx) => idx !== i),
-              })
-            }
-          >
-            <Trash2 size={17} />
-          </button>
-        </div>
-      ))}
-      <button
-        className="button secondary compact"
-        type="button"
-        onClick={() =>
-          update({ members: [...form.members, emptySectionMember()] })
-        }
-      >
-        <Plus size={16} /> إضافة بديل
-      </button>
+      <div className="repeatable-list">
+        {form.members.map((member, i) => (
+          <div className="repeatable-card" key={i}>
+            <div className="repeatable-card-head">
+              <span className="repeatable-card-title">بديل {i + 1}</span>
+              <button
+                className="remove-btn"
+                type="button"
+                aria-label={`إزالة البديل ${i + 1}`}
+                onClick={() =>
+                  update({
+                    members: form.members.filter((_, idx) => idx !== i),
+                  })
+                }
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>إزالة</span>
+              </button>
+            </div>
+            <div className="repeatable-fields exchange-member-fields">
+              <Field label="إصدار الطعام">
+                <VersionSelect
+                  value={member.foodVersionId}
+                  items={options.foods}
+                  loadOptions={searchFoods}
+                  onChange={(foodVersionId) => setMember(i, { foodVersionId })}
+                />
+              </Field>
+              <Field label="جرام لكل وحدة">
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={member.portionGPerUnit}
+                  onChange={(e) =>
+                    setMember(i, { portionGPerUnit: Number(e.target.value) })
+                  }
+                />
+              </Field>
+              <Field label="وصف الحصة الظاهر">
+                <input
+                  value={member.displayPortion}
+                  onChange={(e) =>
+                    setMember(i, { displayPortion: e.target.value })
+                  }
+                />
+              </Field>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="section-actions">
+        <button
+          className="button secondary compact"
+          type="button"
+          onClick={() =>
+            update({ members: [...form.members, emptySectionMember()] })
+          }
+        >
+          <Plus size={16} aria-hidden="true" />
+          <span>إضافة بديل</span>
+        </button>
+      </div>
     </div>
   );
 }
@@ -1015,7 +1027,10 @@ function ExerciseFields({ form, change, update, options, onUploadImage }) {
           onChange={change}
         />
       </Field>
-      <Field label="الأدوات المطلوبة">
+      <Field
+        label="أجهزة ومعدات الجيم"
+        hint="اختياري — الأجهزة أو الأوزان داخل الجيم (مثال: DUMBBELL, BENCH, CABLE_MACHINE)."
+      >
         <input name="equipment" value={form.equipment} onChange={change} />
       </Field>
       <details className="advanced-box">
@@ -1194,53 +1209,67 @@ function FoodFields({
             </p>
           </div>
         </div>
-        {form.ingredients.map((item, i) => (
-          <div className="inline-fields meal-item-row" key={i}>
-            <Field label="المكوّن">
-              <VersionSelect
-                value={item.ingredientId}
-                items={options.ingredients}
-                loadOptions={searchIngredients}
-                onChange={(ingredientId) => setIngredient(i, { ingredientId })}
-              />
-            </Field>
-            <Field label="الكمية (جم)">
-              <input
-                type="number"
-                min="0.1"
-                step="any"
-                value={item.quantityG}
-                onChange={(e) =>
-                  setIngredient(i, { quantityG: Number(e.target.value) })
-                }
-              />
-            </Field>
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="إزالة المكوّن"
-              title="إزالة المكوّن"
-              onClick={() =>
-                update({
-                  ingredients: form.ingredients.filter((_, idx) => idx !== i),
-                })
-              }
-            >
-              <Trash2 size={17} />
-            </button>
-          </div>
-        ))}
-        <button
-          className="button secondary compact"
-          type="button"
-          onClick={() =>
-            update({
-              ingredients: [...form.ingredients, emptyFoodIngredient()],
-            })
-          }
-        >
-          <Plus size={16} /> إضافة مكوّن
-        </button>
+        <div className="repeatable-list">
+          {form.ingredients.map((item, i) => (
+            <div className="repeatable-card" key={i}>
+              <div className="repeatable-card-head">
+                <span className="repeatable-card-title">مكوّن {i + 1}</span>
+                <button
+                  className="remove-btn"
+                  type="button"
+                  aria-label={`إزالة المكوّن ${i + 1}`}
+                  onClick={() =>
+                    update({
+                      ingredients: form.ingredients.filter(
+                        (_, idx) => idx !== i,
+                      ),
+                    })
+                  }
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>إزالة</span>
+                </button>
+              </div>
+              <div className="repeatable-fields ingredient-row-fields">
+                <Field label="المكوّن">
+                  <VersionSelect
+                    value={item.ingredientId}
+                    items={options.ingredients}
+                    loadOptions={searchIngredients}
+                    onChange={(ingredientId) =>
+                      setIngredient(i, { ingredientId })
+                    }
+                  />
+                </Field>
+                <Field label="الكمية (جم)">
+                  <input
+                    type="number"
+                    min="0.1"
+                    step="any"
+                    value={item.quantityG}
+                    onChange={(e) =>
+                      setIngredient(i, { quantityG: Number(e.target.value) })
+                    }
+                  />
+                </Field>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="section-actions">
+          <button
+            className="button secondary compact"
+            type="button"
+            onClick={() =>
+              update({
+                ingredients: [...form.ingredients, emptyFoodIngredient()],
+              })
+            }
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>إضافة مكوّن</span>
+          </button>
+        </div>
       </div>
     </>
   );
@@ -1290,49 +1319,61 @@ function MealFields({
             <p>اختر الأطعمة من أقسام التبادل الغذائي وحدد عدد وحدات الحصة.</p>
           </div>
         </div>
-        {form.items.map((item, i) => (
-          <div className="inline-fields meal-item-row" key={i}>
-            <Field label="الطعام">
-              <VersionSelect
-                value={item.memberId}
-                items={options.members}
-                loadOptions={searchExchangeMembers}
-                onChange={(memberId) => setItem(i, { memberId })}
-              />
-            </Field>
-            <Field label="وحدات التبادل">
-              <input
-                type="number"
-                min="0.01"
-                max="10000"
-                step="any"
-                value={item.exchangeUnits}
-                onChange={(event) =>
-                  setItem(i, { exchangeUnits: Number(event.target.value) })
-                }
-              />
-            </Field>
-            <button
-              className="icon-button"
-              type="button"
-              aria-label="إزالة العنصر"
-              title="إزالة العنصر"
-              onClick={() =>
-                update({ items: form.items.filter((_, index) => index !== i) })
-              }
-            >
-              <Trash2 size={17} />
-            </button>
-          </div>
-        ))}
-        <button
-          className="button secondary compact"
-          type="button"
-          disabled={form.items.length >= 100}
-          onClick={() => update({ items: [...form.items, emptyMealItem()] })}
-        >
-          <Plus size={16} /> إضافة عنصر غذائي
-        </button>
+        <div className="repeatable-list">
+          {form.items.map((item, i) => (
+            <div className="repeatable-card" key={i}>
+              <div className="repeatable-card-head">
+                <span className="repeatable-card-title">عنصر {i + 1}</span>
+                <button
+                  className="remove-btn"
+                  type="button"
+                  aria-label={`إزالة العنصر ${i + 1}`}
+                  onClick={() =>
+                    update({
+                      items: form.items.filter((_, index) => index !== i),
+                    })
+                  }
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>إزالة</span>
+                </button>
+              </div>
+              <div className="repeatable-fields ingredient-row-fields">
+                <Field label="الطعام">
+                  <VersionSelect
+                    value={item.memberId}
+                    items={options.members}
+                    loadOptions={searchExchangeMembers}
+                    onChange={(memberId) => setItem(i, { memberId })}
+                  />
+                </Field>
+                <Field label="وحدات التبادل">
+                  <input
+                    type="number"
+                    min="0.01"
+                    max="10000"
+                    step="any"
+                    value={item.exchangeUnits}
+                    onChange={(event) =>
+                      setItem(i, { exchangeUnits: Number(event.target.value) })
+                    }
+                  />
+                </Field>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="section-actions">
+          <button
+            className="button secondary compact"
+            type="button"
+            disabled={form.items.length >= 100}
+            onClick={() => update({ items: [...form.items, emptyMealItem()] })}
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>إضافة عنصر غذائي</span>
+          </button>
+        </div>
       </div>
     </>
   );

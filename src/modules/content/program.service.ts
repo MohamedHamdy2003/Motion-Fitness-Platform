@@ -79,7 +79,7 @@ export class ProgramService {
   private async readProgram(manager: EntityManager, id: string) {
     const [program] = await query(
       manager,
-      `SELECT p.*,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.editorial_priority,pv.description,pv.required_equipment,pv.intended_audience,pv.nutrition_plan_version_id,pv.approved_hint_version_id,npv.duration_days FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id ORDER BY version DESC LIMIT 1) pv ON true JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id WHERE p.id=$1`,
+      `SELECT p.*,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.editorial_priority,pv.description,pv.intended_audience,pv.nutrition_plan_version_id,pv.approved_hint_version_id,npv.duration_days FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id ORDER BY version DESC LIMIT 1) pv ON true JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id WHERE p.id=$1`,
       [id],
     );
     if (!program) throw new ApiError('NOT_FOUND', 404);
@@ -331,7 +331,6 @@ export class ProgramService {
       this.db,
       `SELECT pv.title,pv.description,pv.primary_goal AS "primaryGoal",
               pv.training_days_per_week AS "trainingDaysPerWeek",
-              pv.required_equipment AS "requiredEquipment",
               pv.intended_audience AS "intendedAudience",
               ARRAY(SELECT fitness_level_code FROM program_version_supported_levels WHERE program_version_id=pv.id ORDER BY fitness_level_code) AS "supportedLevels"
        FROM program_versions pv JOIN programs p ON p.id=pv.program_id
@@ -402,7 +401,7 @@ export class ProgramService {
     );
     await query(
       m,
-      `INSERT INTO program_versions(id,program_id,version,title,primary_goal,ideal_level,training_days_per_week,editorial_priority,description,required_equipment,intended_audience,nutrition_plan_version_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      `INSERT INTO program_versions(id,program_id,version,title,primary_goal,ideal_level,training_days_per_week,editorial_priority,description,intended_audience,nutrition_plan_version_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [
         versionId,
         programId,
@@ -413,7 +412,6 @@ export class ProgramService {
         input.trainingDaysPerWeek,
         input.editorialPriority,
         input.description,
-        input.requiredEquipment,
         input.intendedAudience,
         nutritionVersionId,
       ],
@@ -445,7 +443,7 @@ export class ProgramService {
   ) {
     await query(
       m,
-      `UPDATE program_versions SET title=$2,primary_goal=$3,ideal_level=$4,training_days_per_week=$5,editorial_priority=$6,description=$7,required_equipment=$8,intended_audience=$9,approved_hint_version_id=NULL WHERE id=$1`,
+      `UPDATE program_versions SET title=$2,primary_goal=$3,ideal_level=$4,training_days_per_week=$5,editorial_priority=$6,description=$7,intended_audience=$8,approved_hint_version_id=NULL WHERE id=$1`,
       [
         id,
         input.title,
@@ -454,7 +452,6 @@ export class ProgramService {
         input.trainingDaysPerWeek,
         input.editorialPriority,
         input.description,
-        input.requiredEquipment,
         input.intendedAudience,
       ],
     );

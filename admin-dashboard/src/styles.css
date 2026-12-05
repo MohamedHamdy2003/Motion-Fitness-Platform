@@ -276,6 +276,17 @@ fieldset,
   background: #a52430;
 }
 
+.button.ghost-danger {
+  background: var(--brand-error-bg);
+  border-color: var(--brand-error-border);
+  color: var(--brand-error);
+}
+
+.button.ghost-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-error), transparent 82%);
+  border-color: var(--brand-error);
+}
+
 .button.compact {
   font-size: 13.5px;
   min-height: 38px;
@@ -1047,7 +1058,7 @@ fieldset,
 }
 
 .editor-body {
-  padding: 22px 24px;
+  padding: 28px;
 }
 
 .panel-spaced {
@@ -1248,8 +1259,20 @@ fieldset,
   color: var(--on-primary);
 }
 
+.editor-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 28px;
+  background: var(--surface-tint);
+  border-bottom: 1px solid var(--brand-border);
+  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+}
+
 .editor-tabs {
-  margin-bottom: 18px;
+  margin: 0;
 }
 
 .search {
@@ -1537,7 +1560,14 @@ tbody tr:hover {
 .field-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 20px;
+  gap: 20px 24px;
+}
+
+.detail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
 .matching-stack {
@@ -1587,42 +1617,82 @@ tbody tr:hover {
 }
 
 .schedule {
-  display: grid;
-  gap: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
 }
 
 .schedule-section {
-  padding-top: 20px;
-  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 24px;
+  margin-top: 8px;
   border-top: 1px solid var(--brand-border);
 }
 
-.schedule-top {
+.schedule-section > .section-heading {
+  margin-bottom: 0;
+}
+
+.schedule-month-bar {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.4fr) auto;
+  gap: 16px 20px;
   align-items: end;
 }
 
+.schedule-month-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .schedule-weeks {
-  display: grid;
-  gap: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.days-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .days {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 10px;
 }
 
 .days button {
-  padding: 10px 8px;
-  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 11px;
   border: 1px solid var(--brand-border);
   background: var(--surface-input);
   color: var(--brand-text);
   font-size: 13.5px;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.days button .day-kind-tag {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--brand-muted);
+}
+
+.days button.is-training .day-kind-tag {
+  color: var(--brand-primary-ink);
 }
 
 .days button:hover {
@@ -1637,13 +1707,121 @@ tbody tr:hover {
   box-shadow: var(--primary-shadow);
 }
 
+.days button[aria-pressed='true'] .day-kind-tag {
+  color: var(--on-primary);
+  opacity: 0.92;
+}
+
+.schedule-summary {
+  margin: 0;
+}
+
 .day-editor {
-  display: grid;
-  gap: 18px;
-  padding: 20px;
-  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px;
+  border-radius: 16px;
   background: var(--surface-subtle);
   border: 1px solid var(--brand-border);
+}
+
+.day-editor > .schedule-section:first-child {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+
+.day-editor > .schedule-section + .schedule-section {
+  padding-top: 24px;
+  margin-top: 0;
+  border-top: 1px solid var(--brand-border);
+}
+
+.day-section-heading {
+  align-items: center;
+}
+
+.day-kind-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.day-kind-label {
+  font-size: var(--dashboard-type-label);
+  font-weight: 600;
+  color: var(--brand-text);
+  white-space: nowrap;
+}
+
+.day-kind-control .cselect {
+  width: auto;
+  min-width: 176px;
+}
+
+.repeatable-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.repeatable-card {
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--brand-surface);
+  border: 1px solid var(--brand-border);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.repeatable-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--brand-border-soft);
+}
+
+.repeatable-card-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+
+.remove-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--brand-error-border);
+  background: var(--brand-error-bg);
+  color: var(--brand-error);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out);
+}
+
+.remove-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-error), transparent 80%);
+  border-color: var(--brand-error);
+}
+
+.section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 4px;
 }
 
 .exercise-row {
@@ -1789,26 +1967,45 @@ tbody tr:hover {
   margin-top: 3px;
 }
 
-.inline-fields {
+.repeatable-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px;
-  align-items: end;
+  gap: 16px 20px;
+  align-items: start;
 }
 
-.meal-row,
-.meal-item-row {
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+.exercise-select-row {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+}
+
+.meal-slot-fields {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 0.85fr);
+}
+
+.exchange-member-fields {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 0.9fr) minmax(0, 1.2fr);
+}
+
+.ingredient-row-fields {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 0.9fr);
 }
 
 .prescription-numbers {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
 }
 
 .choice-group {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.choice-group legend {
+  width: 100%;
+  padding: 0;
+  margin-bottom: 10px;
+  font-size: var(--dashboard-type-label);
+  font-weight: 600;
+  color: var(--brand-text);
 }
 
 .choice-group label {
@@ -2068,7 +2265,7 @@ tbody tr:hover {
 .cselect {
   position: relative;
   width: 100%;
-  min-width: 0;
+  min-width: 140px;
 }
 
 .cselect-trigger {
@@ -2135,6 +2332,7 @@ tbody tr:hover {
   position: absolute;
   top: calc(100% + 6px);
   inset-inline: 0;
+  min-width: 100%;
   z-index: 60;
   background: var(--select-menu-bg);
   border: 1px solid var(--brand-border-accent);
@@ -2142,6 +2340,7 @@ tbody tr:hover {
   box-shadow: var(--select-menu-shadow);
   padding: 6px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   animation: cselect-in 180ms var(--ease-out);
   transform-origin: top center;
@@ -2182,8 +2381,10 @@ tbody tr:hover {
   margin: 0;
   padding: 0;
   max-height: 248px;
+  overflow-x: hidden;
   overflow-y: auto;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   scrollbar-width: thin;
   scrollbar-color: var(--brand-border-soft) transparent;
@@ -2256,7 +2457,7 @@ tbody tr:hover {
   border: 1px dashed var(--brand-border);
   border-radius: 13px;
   background: var(--surface-subtle);
-  padding: 12px 16px;
+  padding: 16px 20px;
 }
 
 .advanced-box summary {
@@ -2277,13 +2478,13 @@ tbody tr:hover {
 
 .advanced-box[open] summary {
   color: var(--brand-primary-ink);
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .advanced-box-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 18px;
+  gap: 18px 20px;
 }
 
 .media-picker {
@@ -2402,6 +2603,16 @@ tbody tr:hover {
   .sim-field-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .schedule-month-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .schedule-month-actions {
+    grid-column: 1 / -1;
+  }
+  .meal-slot-fields,
+  .exchange-member-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 960px) {
@@ -2487,18 +2698,36 @@ tbody tr:hover {
     flex-direction: column;
     align-items: stretch;
   }
+  .editor-body {
+    padding: 20px;
+  }
+  .editor-tabs-bar {
+    padding: 14px 20px;
+  }
+  .day-editor {
+    padding: 18px;
+  }
+  .repeatable-card {
+    padding: 16px;
+  }
+  .day-kind-control {
+    width: 100%;
+    justify-content: space-between;
+  }
   .field-grid,
   .sim-field-grid,
-  .schedule-top,
-  .meal-row,
-  .meal-item-row {
+  .schedule-month-bar,
+  .exercise-select-row,
+  .meal-slot-fields,
+  .exchange-member-fields,
+  .ingredient-row-fields {
     grid-template-columns: 1fr;
   }
   .prescription-numbers {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .days {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .list-controls {
     flex-direction: column;
