@@ -59,6 +59,17 @@ function matchesMagicBytes(mime: string, bytes: Buffer): boolean {
     bytes.subarray(8, 12).toString() === 'WEBP'
   );
 }
+export interface MediaMetadataInput {
+  title?: string | null;
+  description?: string | null;
+  muscleGroups?: string[];
+  equipment?: string[];
+  durationSeconds?: number | null;
+  width?: number | null;
+  height?: number | null;
+  thumbnailMediaId?: string | null;
+}
+
 @Injectable()
 export class MediaService {
   private readonly s3ClientCache = new Map<string, S3Client>();
@@ -102,7 +113,13 @@ export class MediaService {
     return this.buildClient(e.S3_PUBLIC_ENDPOINT || e.S3_ENDPOINT);
   }
 
-  async intent(id: string, mime: string, size: number, library = false) {
+  async intent(
+    id: string,
+    mime: string,
+    size: number,
+    library = false,
+    metadata?: MediaMetadataInput,
+  ) {
     const client = this.presignClient();
     const mediaId = randomUUID();
     const key = `uploads/${library ? 'library' : 'avatars'}/${id}/${mediaId}`;
@@ -118,8 +135,26 @@ export class MediaService {
     );
     await query(
       this.db,
-      `INSERT INTO media_assets(id,owner_user_id,storage_key,upload_key,mime,size,status,library_asset) VALUES($1,$2,$3,$3,$4,$5,'PENDING',$6)`,
-      [mediaId, id, key, mime, size, library],
+      `INSERT INTO media_assets(
+         id,owner_user_id,storage_key,upload_key,mime,size,status,library_asset,
+         title,description,muscle_groups,equipment,duration_seconds,width,height,thumbnail_media_id
+       ) VALUES($1,$2,$3,$3,$4,$5,'PENDING',$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [
+        mediaId,
+        id,
+        key,
+        mime,
+        size,
+        library,
+        metadata?.title ?? null,
+        metadata?.description ?? null,
+        metadata?.muscleGroups ?? [],
+        metadata?.equipment ?? [],
+        metadata?.durationSeconds ?? null,
+        metadata?.width ?? null,
+        metadata?.height ?? null,
+        metadata?.thumbnailMediaId ?? null,
+      ],
     );
     return {
       id: mediaId,
@@ -129,7 +164,40 @@ export class MediaService {
       expiresIn: 300,
     };
   }
-  async finalize(userId: string, id: string, library = false) {
+
+  async updateMetadata(id: string, metadata: MediaMetadataInput) {
+    const sets: string[] = [];
+    const params: unknown[] = [id];
+    const push = (col: string, val: unknown) => {
+      params.push(val);
+      sets.push(`${col}=$${params.length}`);
+    };
+    if (metadata.title !== undefined) push('title', metadata.title);
+    if (metadata.description !== undefined)
+      push('description', metadata.description);
+    if (metadata.muscleGroups !== undefined)
+      push('muscle_groups', metadata.muscleGroups);
+    if (metadata.equipment !== undefined) push('equipment', metadata.equipment);
+    if (metadata.durationSeconds !== undefined)
+      push('duration_seconds', metadata.durationSeconds);
+    if (metadata.width !== undefined) push('width', metadata.width);
+    if (metadata.height !== undefined) push('height', metadata.height);
+    if (metadata.thumbnailMediaId !== undefined)
+      push('thumbnail_media_id', metadata.thumbnailMediaId);
+    if (!sets.length) return;
+    await query(
+      this.db,
+      `UPDATE media_assets SET ${sets.join(',')} WHERE id=$1 AND NOT library_archived`,
+      params,
+    );
+  }
+
+  async finalize(
+    userId: string,
+    id: string,
+    library = false,
+    metadata?: MediaMetadataInput,
+  ) {
     const client = this.client();
     const [media] = await query(
       this.db,
@@ -137,8 +205,12 @@ export class MediaService {
       [id, userId, library],
     );
     if (!media) throw new ApiError('NOT_FOUND', 404);
-    if (media.status === 'READY')
+    if (media.status === 'READY') {
+      if (metadata && Object.keys(metadata).length > 0) {
+        await this.updateMetadata(id, metadata);
+      }
       return { id, status: 'READY', mime: media.mime, size: media.size };
+    }
     let result;
     try {
       result = await client.send(
@@ -253,8 +325,22 @@ export class MediaService {
 
     const [updated] = await query(
       this.db,
-      `UPDATE media_assets SET status='READY',storage_key=$3,mime=$4,size=$5,owner_user_id=CASE WHEN library_asset THEN NULL ELSE owner_user_id END WHERE id=$1 AND owner_user_id=$2 AND status='PENDING' AND NOT library_archived AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND status='ACTIVE') RETURNING id`,
-      [id, userId, finalKey, finalMime, finalSize],
+      `UPDATE media_assets
+       SET status='READY',storage_key=$3,mime=$4,size=$5,
+           width=COALESCE($6,width),height=COALESCE($7,height),
+           owner_user_id=CASE WHEN library_asset THEN NULL ELSE owner_user_id END
+       WHERE id=$1 AND owner_user_id=$2 AND status='PENDING' AND NOT library_archived
+         AND EXISTS(SELECT 1 FROM users WHERE id=$2 AND status='ACTIVE')
+       RETURNING id`,
+      [
+        id,
+        userId,
+        finalKey,
+        finalMime,
+        finalSize,
+        optimizedMeta?.width ?? null,
+        optimizedMeta?.height ?? null,
+      ],
     );
     if (!updated) {
       await this.erase(finalKey);
@@ -271,25 +357,86 @@ export class MediaService {
         size: current.size,
       };
     }
+    if (metadata && Object.keys(metadata).length > 0) {
+      await this.updateMetadata(id, metadata);
+    }
     await this.erase(media.upload_key);
+    const [fresh] = await query(
+      this.db,
+      `SELECT m.title,m.description,m.muscle_groups,m.equipment,
+              m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
+              th.storage_key AS thumbnail_storage_key
+       FROM media_assets m
+       LEFT JOIN media_assets th
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+       WHERE m.id=$1`,
+      [id],
+    );
+    const thumbnailUrl = fresh?.thumbnail_storage_key
+      ? await this.tryPresignReadyKey(fresh.thumbnail_storage_key)
+      : null;
     return {
       id,
       status: 'READY',
       mime: finalMime,
       size: finalSize,
+      ...(library && fresh
+        ? {
+            title: fresh.title,
+            description: fresh.description,
+            muscle_groups: fresh.muscle_groups ?? [],
+            equipment: fresh.equipment ?? [],
+            duration_seconds:
+              fresh.duration_seconds == null
+                ? null
+                : Number(fresh.duration_seconds),
+            width: fresh.width,
+            height: fresh.height,
+            thumbnail_media_id: fresh.thumbnail_media_id,
+            ...(thumbnailUrl ? { thumbnail_url: thumbnailUrl } : {}),
+          }
+        : {}),
       ...(optimizedMeta ?? {}),
     };
   }
   async get(userId: string | null, id: string) {
     const [m] = await query(
       this.db,
-      `SELECT id,mime,size,status,storage_key FROM media_assets WHERE id=$1 AND owner_user_id IS NOT DISTINCT FROM $2::uuid AND NOT library_archived AND library_asset=($2::uuid IS NULL)`,
+      `SELECT m.id,m.mime,m.size,m.status,m.storage_key,m.created_at,
+              m.title,m.description,m.muscle_groups,m.equipment,
+              m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
+              th.storage_key AS thumbnail_storage_key
+       FROM media_assets m
+       LEFT JOIN media_assets th
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+       WHERE m.id=$1 AND m.owner_user_id IS NOT DISTINCT FROM $2::uuid
+         AND NOT m.library_archived AND m.library_asset=($2::uuid IS NULL)`,
       [id, userId],
     );
     if (!m) throw new ApiError('NOT_FOUND', 404);
-    const { storage_key, ...metadata } = m;
+    const { storage_key, thumbnail_storage_key, ...rest } = m;
+    const base =
+      userId === null
+        ? {
+            ...rest,
+            duration_seconds:
+              rest.duration_seconds == null
+                ? null
+                : Number(rest.duration_seconds),
+          }
+        : {
+            id: rest.id,
+            mime: rest.mime,
+            size: rest.size,
+            status: rest.status,
+          };
+    const thumbnailUrl =
+      userId === null && thumbnail_storage_key
+        ? await this.tryPresignReadyKey(thumbnail_storage_key)
+        : null;
     return {
-      ...metadata,
+      ...base,
+      ...(thumbnailUrl ? { thumbnailUrl, thumbnail_url: thumbnailUrl } : {}),
       ...(m.status === 'READY'
         ? {
             downloadUrl: await getSignedUrl(
@@ -304,6 +451,14 @@ export class MediaService {
           }
         : {}),
     };
+  }
+  async tryPresignReadyKey(storageKey: string): Promise<string | null> {
+    try {
+      const signed = await this.presignReadyKey(storageKey);
+      return signed.downloadUrl;
+    } catch {
+      return null;
+    }
   }
   async presignReadyKey(storageKey: string): Promise<{
     downloadUrl: string;

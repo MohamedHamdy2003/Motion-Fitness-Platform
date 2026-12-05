@@ -552,6 +552,7 @@ export function SideNav({
       keys: [
         'programs',
         'exercises',
+        'videos',
         'meals',
         'meal-sections',
         'food-sections',

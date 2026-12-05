@@ -25,6 +25,7 @@ import {
   ArrowLeft,
   Boxes,
   Dumbbell,
+  Film,
   FolderKanban,
   HelpCircle,
   Layers3,
@@ -40,7 +41,7 @@ import {
 import { fetchPage, hasStoredSession, login, restoreSession } from './api';
 import { LogoutConfirmation } from './LogoutConfirmation';
 import { Presence } from './presence';
-import { readableCode } from './program';
+import { gymEquipmentLabel, muscleGroupLabel, readableCode } from './program';
 import { useAdminRealtime } from './realtime';
 import {
   Brand,
@@ -69,6 +70,9 @@ const SupportStudio = lazy(() =>
 );
 const UsersStudio = lazy(() =>
   import('./UsersStudio').then((m) => ({ default: m.UsersStudio })),
+);
+const VideosStudio = lazy(() =>
+  import('./VideosStudio').then((m) => ({ default: m.VideosStudio })),
 );
 
 const sections = [
@@ -100,7 +104,16 @@ const sections = [
     label: 'مكتبة التمارين',
     singular: 'تمرين',
     Icon: Dumbbell,
-    intro: 'إدارة التمارين المشتركة، التعليمات، والعضلات المستهدفة.',
+    intro:
+      'إدارة تمارين الجيم، خطوات الأداء، العضلات، الأجهزة، وربط الفيديوهات التوضيحية.',
+  },
+  {
+    key: 'videos',
+    label: 'مكتبة الفيديوهات',
+    singular: 'فيديو',
+    Icon: Film,
+    intro:
+      'رفع وإدارة الفيديوهات التوضيحية للتمارين (MP4) مع العناوين والأوصاف والعضلات والأجهزة.',
   },
   {
     key: 'meals',
@@ -172,7 +185,17 @@ const columns = {
   exercises: [
     {
       label: 'المجموعات العضلية',
-      value: (item) => item.content?.muscleGroups?.join('، ') || '—',
+      value: (item) =>
+        item.content?.muscleGroups?.map(muscleGroupLabel).join('، ') || '—',
+    },
+    {
+      label: 'أجهزة الجيم',
+      value: (item) =>
+        item.content?.equipment?.map(gymEquipmentLabel).join('، ') || '—',
+    },
+    {
+      label: 'الفيديو',
+      value: (item) => (item.content?.mediaId ? 'مرتبط بفيديو' : 'بدون فيديو'),
     },
     { label: 'الإصدار', value: (item) => `v${item.version}` },
   ],
@@ -223,6 +246,7 @@ const columns = {
 const studioOnlySections = new Set([
   'analytics',
   'users',
+  'videos',
   'matching',
   'support',
 ]);
@@ -730,6 +754,11 @@ function App() {
                   api={session.api}
                   onNavigate={navigate}
                   realtimeTick={revisions.users || 0}
+                />
+              ) : section.key === 'videos' ? (
+                <VideosStudio
+                  api={session.api}
+                  realtimeTick={revisions.videos || 0}
                 />
               ) : section.key === 'matching' ? (
                 <MatchingStudio

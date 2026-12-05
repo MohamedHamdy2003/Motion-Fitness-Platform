@@ -47,6 +47,14 @@ const datePathParam = (
   example: '2026-11-22',
 });
 
+const queryParam = (name: string, description: string): ParamSpec => ({
+  name,
+  in: 'query',
+  required: false,
+  description,
+  schema: { type: 'string' },
+});
+
 const paginationParams = (): ParamSpec[] => [
   {
     name: 'limit',
@@ -1786,9 +1794,17 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/media',
     audience: 'admin',
     tag: '08. Admin — Shared Media Library',
-    summary: 'List shared library media assets (videos & images)',
+    summary:
+      'List shared library media assets (videos & images) with metadata, search, and filters',
     auth: 'bearer',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('kind', 'Filter by media kind (video | image)'),
+      queryParam('search', 'Search by title or description'),
+      queryParam('muscleGroup', 'Filter videos by target muscle group code'),
+      queryParam('equipment', 'Filter videos by gym equipment code'),
+      queryParam('includeArchived', 'Include archived assets (true | false)'),
+    ],
   },
   {
     method: 'post',
@@ -1796,10 +1812,20 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '08. Admin — Shared Media Library',
     summary:
-      'Request a presigned S3 upload URL for shared exercise/food media (images up to 15 MB, MP4 videos up to 100 MB)',
+      'Request a presigned S3 upload URL for shared exercise videos (MP4 up to 50 MB) or images (up to 15 MB) with optional metadata',
     auth: 'bearer',
     successStatus: 201,
-    bodyExample: { mime: 'image/webp', size: 245000 },
+    bodyExample: {
+      mime: 'video/mp4',
+      size: 4250000,
+      title: 'Barbell Bench Press Demo',
+      description: '10-second side-angle gym demonstration.',
+      muscleGroups: ['CHEST', 'TRICEPS', 'SHOULDERS'],
+      equipment: ['BARBELL', 'BENCH'],
+      durationSeconds: 10.5,
+      width: 1080,
+      height: 1920,
+    },
   },
   {
     method: 'post',
@@ -1816,9 +1842,25 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/media/:id',
     audience: 'admin',
     tag: '08. Admin — Shared Media Library',
-    summary: 'Get shared media asset metadata and signed URL',
+    summary: 'Get shared media asset metadata, thumbnail URL, and signed URL',
     auth: 'bearer',
     params: [uuidParam('id', 'Media asset ID')],
+  },
+  {
+    method: 'patch',
+    path: '/admin/media/:id',
+    audience: 'admin',
+    tag: '08. Admin — Shared Media Library',
+    summary:
+      'Update descriptive metadata (title, description, muscle groups, gym equipment, duration, dimensions, thumbnail) for a shared library media asset',
+    auth: 'bearer',
+    params: [uuidParam('id', 'Media asset ID')],
+    bodyExample: {
+      title: 'Barbell Bench Press Demo',
+      description: '10-second side-angle gym demonstration.',
+      muscleGroups: ['CHEST', 'TRICEPS', 'SHOULDERS'],
+      equipment: ['BARBELL', 'BENCH'],
+    },
   },
   {
     method: 'delete',

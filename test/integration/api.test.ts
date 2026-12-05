@@ -2258,6 +2258,77 @@ it('finalizes shared video atomically, protects referenced media and blocks athl
   );
 });
 
+it('stores, filters, updates, and protects video library metadata and thumbnails', async () => {
+  const user = await register();
+  const headers = bearer(user.accessToken);
+  await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [user.user.id]);
+
+  const thumbId = crypto.randomUUID();
+  const videoId = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO media_assets(id,owner_user_id,storage_key,upload_key,mime,size,status,library_asset,width,height)
+     VALUES($1,NULL,$2,$2,'image/webp',1200,'READY',true,720,405)`,
+    [thumbId, 'library/fixture/' + thumbId],
+  );
+  await db.query(
+    `INSERT INTO media_assets(
+       id,owner_user_id,storage_key,upload_key,mime,size,status,library_asset,
+       title,description,muscle_groups,equipment,duration_seconds,width,height,thumbnail_media_id
+     ) VALUES(
+       $1,NULL,$2,$2,'video/mp4',4200000,'READY',true,
+       'Barbell Bench Press Demo','Side angle gym press',ARRAY['CHEST','TRICEPS'],ARRAY['BARBELL','BENCH'],
+       12.5,1080,1920,$3
+     )`,
+    [videoId, 'library/fixture/' + videoId, thumbId],
+  );
+
+  const filtered = await api
+    .get(
+      prefix +
+        '/admin/media?kind=video&includeArchived=false&search=Bench&muscleGroup=chest&equipment=barbell',
+    )
+    .set(headers);
+  expect(filtered.status, filtered.text).toBe(200);
+  const found = filtered.body.find((row: any) => row.id === videoId);
+  expect(found).toBeDefined();
+  expect(found.title).toBe('Barbell Bench Press Demo');
+  expect(found.muscle_groups).toEqual(['CHEST', 'TRICEPS']);
+  expect(found.equipment).toEqual(['BARBELL', 'BENCH']);
+  expect(found.duration_seconds).toBe(12.5);
+  expect(found.width).toBe(1080);
+  expect(found.height).toBe(1920);
+  expect(found.thumbnail_media_id).toBe(thumbId);
+
+  const thumbDeleteBlocked = await api
+    .delete(prefix + '/admin/media/' + thumbId)
+    .set(headers)
+    .send({});
+  expect(thumbDeleteBlocked.status).toBe(409);
+  expect(thumbDeleteBlocked.body.code).toBe('MEDIA_IN_USE');
+
+  const patched = await api
+    .patch(prefix + '/admin/media/' + videoId)
+    .set(headers)
+    .send({
+      title: 'Incline Bench Press Demo',
+      description: 'Updated description',
+      muscleGroups: ['chest', 'shoulders'],
+      equipment: ['dumbbell', 'bench'],
+      thumbnailMediaId: null,
+    });
+  expect(patched.status, patched.text).toBe(200);
+  expect(patched.body.title).toBe('Incline Bench Press Demo');
+  expect(patched.body.muscle_groups).toEqual(['CHEST', 'SHOULDERS']);
+  expect(patched.body.equipment).toEqual(['DUMBBELL', 'BENCH']);
+  expect(patched.body.thumbnail_media_id).toBeNull();
+
+  const thumbDeleteOk = await api
+    .delete(prefix + '/admin/media/' + thumbId)
+    .set(headers)
+    .send({});
+  expect(thumbDeleteOk.status, thumbDeleteOk.text).toBe(200);
+});
+
 it('preserves ingredient descriptions when omitted and clears them only with explicit null', async () => {
   const user = await register();
   const headers = bearer(user.accessToken);

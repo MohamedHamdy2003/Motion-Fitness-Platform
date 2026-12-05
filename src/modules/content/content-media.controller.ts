@@ -1,13 +1,13 @@
-import { page } from './content.dto';
 import {
   Body,
   Controller,
-  Get,
-  Query,
   Delete,
+  Get,
   Inject,
   Param,
+  Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -21,8 +21,93 @@ import {
   MAX_LIBRARY_VIDEO_BYTES,
   isOptimizableImageMime,
 } from '../media/image-optimizer';
-import { MediaService } from '../media/media.service';
+import { MediaMetadataInput, MediaService } from '../media/media.service';
 import { ContentGuard } from './content.guard';
+
+const tagCode = z.string().trim().min(1).max(60);
+
+const metadataFields = {
+  title: z.string().trim().min(1).max(160).nullable().optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  muscleGroups: z.array(tagCode).max(20).optional(),
+  equipment: z.array(tagCode).max(20).optional(),
+  durationSeconds: z.number().positive().max(600).nullable().optional(),
+  width: z.number().int().positive().max(8192).nullable().optional(),
+  height: z.number().int().positive().max(8192).nullable().optional(),
+  thumbnailMediaId: uuid.nullable().optional(),
+};
+
+const uploadIntentSchema = z
+  .object({
+    mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4']),
+    size: z.number().int().min(1).max(MAX_LIBRARY_VIDEO_BYTES),
+    ...metadataFields,
+  })
+  .strict()
+  .refine(
+    (v) => !isOptimizableImageMime(v.mime) || v.size <= MAX_LIBRARY_IMAGE_BYTES,
+    {
+      message: 'Image uploads must be 15 MB or smaller',
+      path: ['size'],
+    },
+  );
+
+const finalizeSchema = z.object(metadataFields).strict();
+
+const patchMetadataSchema = z
+  .object(metadataFields)
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, {
+    message: 'At least one metadata field is required',
+  });
+
+const listQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    offset: z.coerce.number().int().min(0).default(0),
+    kind: z.enum(['video', 'image']).optional(),
+    search: z.string().trim().max(120).optional(),
+    muscleGroup: z.string().trim().max(60).optional(),
+    equipment: z.string().trim().max(60).optional(),
+    includeArchived: z.enum(['true', 'false']).optional(),
+  })
+  .strict();
+
+function normalizeMetadata(input: MediaMetadataInput): MediaMetadataInput {
+  const out: MediaMetadataInput = {};
+  if (input.title !== undefined) {
+    out.title = input.title && input.title.trim() ? input.title.trim() : null;
+  }
+  if (input.description !== undefined) {
+    out.description =
+      input.description && input.description.trim()
+        ? input.description.trim()
+        : null;
+  }
+  if (input.muscleGroups !== undefined) {
+    out.muscleGroups = [
+      ...new Set(input.muscleGroups.map((item) => item.trim().toUpperCase())),
+    ];
+  }
+  if (input.equipment !== undefined) {
+    out.equipment = [
+      ...new Set(input.equipment.map((item) => item.trim().toUpperCase())),
+    ];
+  }
+  if (input.durationSeconds !== undefined) {
+    out.durationSeconds =
+      input.durationSeconds === null
+        ? null
+        : Number(input.durationSeconds.toFixed(2));
+  }
+  if (input.width !== undefined) out.width = input.width;
+  if (input.height !== undefined) out.height = input.height;
+  if (input.thumbnailMediaId !== undefined) {
+    out.thumbnailMediaId = input.thumbnailMediaId;
+  }
+  return out;
+}
+
 @Controller('admin/media')
 @UseGuards(AuthGuard, ContentGuard)
 export class ContentMediaController {
@@ -30,74 +115,201 @@ export class ContentMediaController {
     @Inject(MediaService) private media: MediaService,
     @Inject(DataSource) private db: DataSource,
   ) {}
-  @Post('upload-intents') async intent(
-    @Req() req: ApiRequest,
-    @Body() body: unknown,
+
+  private async ensureValidThumbnail(
+    thumbnailId: string | null | undefined,
+    selfId?: string,
   ) {
-    const b = parse(
-      z
-        .object({
-          mime: z.enum(['image/jpeg', 'image/png', 'image/webp', 'video/mp4']),
-          size: z.number().int().min(1).max(MAX_LIBRARY_VIDEO_BYTES),
-        })
-        .strict()
-        .refine(
-          (v) =>
-            !isOptimizableImageMime(v.mime) ||
-            v.size <= MAX_LIBRARY_IMAGE_BYTES,
-          {
-            message: 'Image uploads must be 15 MB or smaller',
-            path: ['size'],
-          },
-        ),
-      body,
+    if (!thumbnailId) return;
+    if (selfId && thumbnailId === selfId) {
+      throw new ApiError('INVALID_THUMBNAIL', 422);
+    }
+    const [thumb] = await query(
+      this.db,
+      `SELECT id FROM media_assets
+       WHERE id=$1 AND library_asset AND NOT library_archived
+         AND status='READY' AND owner_user_id IS NULL AND mime LIKE 'image/%'`,
+      [thumbnailId],
     );
-    const result = await this.media.intent(
-      req.principal.userId,
-      b.mime,
-      b.size,
-      true,
-    );
-    return result;
+    if (!thumb) throw new ApiError('CONTENT_MEDIA_NOT_READY', 422);
   }
-  @Post(':id/finalize') async finalize(
+
+  private async formatAssetRow(row: Record<string, any>) {
+    const thumbnailUrl = row.thumbnail_storage_key
+      ? await this.media.tryPresignReadyKey(row.thumbnail_storage_key)
+      : null;
+    const { thumbnail_storage_key, ...rest } = row;
+    void thumbnail_storage_key;
+    return {
+      ...rest,
+      duration_seconds:
+        rest.duration_seconds == null ? null : Number(rest.duration_seconds),
+      usage_count: Number(rest.usage_count ?? 0),
+      ...(thumbnailUrl ? { thumbnail_url: thumbnailUrl } : {}),
+    };
+  }
+
+  @Post('upload-intents')
+  async intent(@Req() req: ApiRequest, @Body() body: unknown) {
+    const b = parse(uploadIntentSchema, body);
+    const { mime, size, ...rawMeta } = b;
+    const meta = normalizeMetadata(rawMeta);
+    await this.ensureValidThumbnail(meta.thumbnailMediaId);
+    return this.media.intent(req.principal.userId, mime, size, true, meta);
+  }
+
+  @Post(':id/finalize')
+  async finalize(
     @Req() req: ApiRequest,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    parse(empty, body);
+    const rawMeta = parse(finalizeSchema, body ?? {});
+    const meta = normalizeMetadata(rawMeta);
     id = parse(uuid, id);
+    await this.ensureValidThumbnail(meta.thumbnailMediaId, id);
     const [asset] = await query(
       this.db,
       `SELECT * FROM media_assets WHERE id=$1 AND library_asset=true AND NOT library_archived`,
       [id],
     );
     if (!asset) throw new ApiError('NOT_FOUND', 404);
-    if (asset.status === 'READY' && asset.owner_user_id === null)
-      return { id, status: 'READY', mime: asset.mime, size: asset.size };
-    const result = await this.media.finalize(req.principal.userId, id, true);
+    if (asset.status === 'READY' && asset.owner_user_id === null) {
+      if (Object.keys(meta).length > 0) {
+        await this.media.updateMetadata(id, meta);
+      }
+      return this.get(req, id);
+    }
+    const result = await this.media.finalize(
+      req.principal.userId,
+      id,
+      true,
+      meta,
+    );
     return result;
   }
-  @Get() async list(@Req() req: ApiRequest, @Query() input: unknown) {
-    const p = parse(page, input);
-    return query(
+
+  @Get()
+  async list(@Req() req: ApiRequest, @Query() input: unknown) {
+    const q = parse(listQuerySchema, input);
+    const params: unknown[] = [req.principal.userId];
+    const where: string[] = [
+      `m.library_asset`,
+      `(m.owner_user_id IS NULL OR m.owner_user_id=$1)`,
+    ];
+    if (q.includeArchived === 'false') {
+      where.push(`NOT m.library_archived`);
+    }
+    if (q.kind === 'video') {
+      where.push(`m.mime='video/mp4'`);
+    } else if (q.kind === 'image') {
+      where.push(`m.mime LIKE 'image/%'`);
+    }
+    if (q.search) {
+      params.push(`%${q.search}%`);
+      where.push(
+        `(COALESCE(m.title,'') ILIKE $${params.length} OR COALESCE(m.description,'') ILIKE $${params.length})`,
+      );
+    }
+    if (q.muscleGroup) {
+      params.push(q.muscleGroup.toUpperCase());
+      where.push(`$${params.length} = ANY(m.muscle_groups)`);
+    }
+    if (q.equipment) {
+      params.push(q.equipment.toUpperCase());
+      where.push(`$${params.length} = ANY(m.equipment)`);
+    }
+    params.push(q.limit, q.offset);
+    const rows = await query(
       this.db,
-      `SELECT id,mime,size,status,library_archived,created_at FROM media_assets WHERE library_asset AND (owner_user_id IS NULL OR owner_user_id=$1) ORDER BY created_at DESC,id LIMIT $2 OFFSET $3`,
-      [req.principal.userId, p.limit, p.offset],
+      `SELECT m.id,m.mime,m.size,m.status,m.library_archived,m.created_at,
+              m.title,m.description,m.muscle_groups,m.equipment,
+              m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
+              th.storage_key AS thumbnail_storage_key,
+              (
+                (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
+                (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
+              ) AS usage_count
+       FROM media_assets m
+       LEFT JOIN media_assets th
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+       WHERE ${where.join(' AND ')}
+       ORDER BY m.created_at DESC,m.id
+       LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      params,
     );
-  }
-  @Get(':id') async get(@Req() req: ApiRequest, @Param('id') id: string) {
-    id = parse(uuid, id);
-    const [asset] = await query(
-      this.db,
-      `SELECT id,mime,size,status FROM media_assets WHERE id=$1 AND library_asset AND NOT library_archived AND owner_user_id=$2`,
-      [id, req.principal.userId],
-    );
-    if (asset) return asset;
-    return this.media.get(null, id);
+    return Promise.all(rows.map((row) => this.formatAssetRow(row)));
   }
 
-  @Delete(':id') async archive(@Param('id') id: string, @Body() body: unknown) {
+  @Get(':id')
+  async get(@Req() req: ApiRequest, @Param('id') id: string) {
+    id = parse(uuid, id);
+    const [pending] = await query(
+      this.db,
+      `SELECT m.id,m.mime,m.size,m.status,m.created_at,
+              m.title,m.description,m.muscle_groups,m.equipment,
+              m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
+              th.storage_key AS thumbnail_storage_key,
+              0 AS usage_count
+       FROM media_assets m
+       LEFT JOIN media_assets th
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+       WHERE m.id=$1 AND m.library_asset AND NOT m.library_archived AND m.owner_user_id=$2`,
+      [id, req.principal.userId],
+    );
+    if (pending) return this.formatAssetRow(pending);
+    const asset = await this.media.get(null, id);
+    const [usage] = await query(
+      this.db,
+      `SELECT (
+         (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=$1) +
+         (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=$1)
+       ) AS usage_count`,
+      [id],
+    );
+    return { ...asset, usage_count: Number(usage?.usage_count ?? 0) };
+  }
+
+  @Patch(':id')
+  async update(
+    @Req() req: ApiRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    id = parse(uuid, id);
+    const rawMeta = parse(patchMetadataSchema, body);
+    const meta = normalizeMetadata(rawMeta);
+    await this.ensureValidThumbnail(meta.thumbnailMediaId, id);
+    const [existing] = await query(
+      this.db,
+      `SELECT id FROM media_assets
+       WHERE id=$1 AND library_asset AND NOT library_archived
+         AND (owner_user_id IS NULL OR owner_user_id=$2)`,
+      [id, req.principal.userId],
+    );
+    if (!existing) throw new ApiError('NOT_FOUND', 404);
+    await this.media.updateMetadata(id, meta);
+    const [row] = await query(
+      this.db,
+      `SELECT m.id,m.mime,m.size,m.status,m.library_archived,m.created_at,
+              m.title,m.description,m.muscle_groups,m.equipment,
+              m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
+              th.storage_key AS thumbnail_storage_key,
+              (
+                (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
+                (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
+              ) AS usage_count
+       FROM media_assets m
+       LEFT JOIN media_assets th
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+       WHERE m.id=$1`,
+      [id],
+    );
+    return this.formatAssetRow(row);
+  }
+
+  @Delete(':id')
+  async archive(@Param('id') id: string, @Body() body: unknown) {
     parse(empty, body);
     id = parse(uuid, id);
     return this.db.transaction(async (m) => {
@@ -109,7 +321,11 @@ export class ContentMediaController {
       if (!asset) throw new ApiError('NOT_FOUND', 404);
       const refs = await query(
         m,
-        `SELECT id FROM exercise_revisions WHERE media_id=$1 UNION ALL SELECT id FROM food_versions WHERE media_id=$1`,
+        `SELECT id FROM exercise_revisions WHERE media_id=$1
+         UNION ALL
+         SELECT id FROM food_versions WHERE media_id=$1
+         UNION ALL
+         SELECT id FROM media_assets WHERE thumbnail_media_id=$1 AND NOT library_archived`,
         [id],
       );
       if (refs.length) throw new ApiError('MEDIA_IN_USE', 409);

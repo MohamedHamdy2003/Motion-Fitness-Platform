@@ -1,0 +1,36 @@
+meta {
+  name: 06-update-metadata
+  type: http
+  seq: 6
+}
+
+patch {
+  url: {{baseUrl}}/admin/media/{{mediaId}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+    "title": "Barbell Bench Press Demo",
+    "description": "10-second side-angle gym demonstration showing bar path and scapular retraction.",
+    "muscleGroups": ["CHEST", "TRICEPS", "SHOULDERS"],
+    "equipment": ["BARBELL", "BENCH"],
+    "durationSeconds": 10.5,
+    "width": 1080,
+    "height": 1920
+  }
+}
+
+tests {
+  test("Expected HTTP status", function () { expect(res.getStatus()).to.equal(200); });
+  test("Server request ID", function () { expect(res.getHeader("x-request-id")).to.be.a("string"); });
+}
+
+docs {
+  Updates descriptive metadata (title, description, muscle groups, gym equipment, duration, dimensions, and thumbnail) for a shared library media asset.
+}

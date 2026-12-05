@@ -495,10 +495,14 @@ export class ProgramEnrollmentService {
                 er.content->'instructions' AS instructions,er.content->'muscleGroups' AS "muscleGroups",
                 er.content->'equipment' AS equipment,
                 ma.id AS "videoMediaId",ma.mime AS "videoMime",ma.size AS "videoSize",
-                ma.status AS "videoStatus",ma.storage_key AS "videoStorageKey"
+                ma.status AS "videoStatus",ma.storage_key AS "videoStorageKey",
+                ma.title AS "videoTitle",ma.duration_seconds AS "videoDurationSeconds",
+                th.storage_key AS "videoThumbnailStorageKey"
          FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
          LEFT JOIN media_assets ma ON ma.id=er.media_id AND ma.mime='video/mp4' AND ma.status='READY'
              AND ma.library_asset AND NOT ma.library_archived
+         LEFT JOIN media_assets th ON th.id=ma.thumbnail_media_id AND th.status='READY'
+             AND th.library_asset AND NOT th.library_archived
          WHERE we.workout_revision_id=$1 ORDER BY we.position`,
         [workoutRevisionId],
       ),
@@ -519,6 +523,9 @@ export class ProgramEnrollmentService {
               videoSize,
               videoStatus,
               videoStorageKey,
+              videoTitle,
+              videoDurationSeconds,
+              videoThumbnailStorageKey,
               ...exercise
             }) => {
               void videoMediaId;
@@ -526,6 +533,9 @@ export class ProgramEnrollmentService {
               void videoSize;
               void videoStatus;
               void videoStorageKey;
+              void videoTitle;
+              void videoDurationSeconds;
+              void videoThumbnailStorageKey;
               return { ...exercise, restrictionStatus: null, video: null };
             },
           ),
@@ -554,6 +564,9 @@ export class ProgramEnrollmentService {
           videoSize,
           videoStatus,
           videoStorageKey,
+          videoTitle,
+          videoDurationSeconds,
+          videoThumbnailStorageKey,
           ...exercise
         }) => {
           const restrictionStatus = decisions.get(exercise.id) ?? null;
@@ -565,12 +578,26 @@ export class ProgramEnrollmentService {
             restrictionStatus === 'NO_IDENTIFIED_CONFLICT'
           ) {
             try {
-              const signed = await this.media.presignReadyKey(videoStorageKey);
+              const [signed, signedThumb] = await Promise.all([
+                this.media.presignReadyKey(videoStorageKey),
+                videoThumbnailStorageKey
+                  ? this.media
+                      .presignReadyKey(videoThumbnailStorageKey)
+                      .catch(() => null)
+                  : Promise.resolve(null),
+              ]);
               video = {
                 id: videoMediaId,
                 mime: videoMime,
                 size: videoSize,
                 status: videoStatus,
+                ...(videoTitle ? { title: videoTitle } : {}),
+                ...(videoDurationSeconds != null
+                  ? { durationSeconds: Number(videoDurationSeconds) }
+                  : {}),
+                ...(signedThumb
+                  ? { thumbnailUrl: signedThumb.downloadUrl }
+                  : {}),
                 ...signed,
               };
             } catch (error) {

@@ -1,3 +1,61 @@
+export const GYM_EQUIPMENT_OPTIONS = [
+  { code: 'BARBELL', label: 'بار (Barbell)' },
+  { code: 'DUMBBELL', label: 'دمبل (Dumbbell)' },
+  { code: 'CABLE_MACHINE', label: 'جهاز كيبل (Cable)' },
+  { code: 'MACHINE', label: 'جهاز جيم (Machine)' },
+  { code: 'BENCH', label: 'بنش (Bench)' },
+  { code: 'PULL_BAR', label: 'عقلة / بار سحب (Pull Bar)' },
+  { code: 'BODYWEIGHT', label: 'وزن الجسم داخل الجيم' },
+];
+
+export const MUSCLE_GROUP_OPTIONS = [
+  { code: 'CHEST', label: 'الصدر' },
+  { code: 'BACK', label: 'الظهر' },
+  { code: 'SHOULDERS', label: 'الأكتاف' },
+  { code: 'REAR_SHOULDERS', label: 'الأكتاف الخلفية' },
+  { code: 'BICEPS', label: 'البايسبس' },
+  { code: 'TRICEPS', label: 'الترايسبس' },
+  { code: 'FOREARMS', label: 'السواعد' },
+  { code: 'QUADRICEPS', label: 'الفخذ الأمامي' },
+  { code: 'HAMSTRINGS', label: 'الفخذ الخلفي' },
+  { code: 'GLUTES', label: 'الأرداف (Glutes)' },
+  { code: 'CALVES', label: 'السمانة (Calves)' },
+  { code: 'CORE', label: 'البطن والجذع (Core)' },
+];
+
+export const MEAL_TYPE_OPTIONS = [
+  { value: 'BREAKFAST', label: 'الإفطار (BREAKFAST)' },
+  { value: 'LUNCH', label: 'الغداء (LUNCH)' },
+  { value: 'DINNER', label: 'العشاء (DINNER)' },
+  { value: 'SNACK', label: 'وجبة خفيفة (SNACK)' },
+  { value: 'PRE_WORKOUT', label: 'قبل التمرين (PRE_WORKOUT)' },
+  { value: 'POST_WORKOUT', label: 'بعد التمرين (POST_WORKOUT)' },
+];
+
+const GYM_EQUIPMENT_MAP = Object.fromEntries(
+  GYM_EQUIPMENT_OPTIONS.map((item) => [item.code, item.label]),
+);
+
+const MUSCLE_GROUP_MAP = Object.fromEntries(
+  MUSCLE_GROUP_OPTIONS.map((item) => [item.code, item.label]),
+);
+
+export const gymEquipmentLabel = (code) =>
+  GYM_EQUIPMENT_MAP[String(code || '').toUpperCase()] || readableCode(code);
+
+export const muscleGroupLabel = (code) =>
+  MUSCLE_GROUP_MAP[String(code || '').toUpperCase()] || readableCode(code);
+
+export function formatDuration(seconds) {
+  const num = Number(seconds);
+  if (!Number.isFinite(num) || num <= 0) return '—';
+  const total = Math.round(num);
+  if (total < 60) return `${total} ث`;
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 export const readableCode = (code) => {
   const map = {
     FAT_LOSS: 'خسارة الدهون',
