@@ -35,9 +35,14 @@ function matchesMagicBytes(mime: string, bytes: Buffer): boolean {
         'iso6',
         'mp41',
         'mp42',
+        'mp4v',
         'avc1',
+        'hvc1',
+        'hev1',
+        'av01',
         'dash',
         'M4V ',
+        'MSNV',
       ].includes(bytes.subarray(8, 12).toString())
     );
   }

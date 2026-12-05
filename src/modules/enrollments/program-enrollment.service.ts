@@ -497,6 +497,7 @@ export class ProgramEnrollmentService {
                 ma.id AS "videoMediaId",ma.mime AS "videoMime",ma.size AS "videoSize",
                 ma.status AS "videoStatus",ma.storage_key AS "videoStorageKey",
                 ma.title AS "videoTitle",ma.duration_seconds AS "videoDurationSeconds",
+                ma.width AS "videoWidth",ma.height AS "videoHeight",
                 th.storage_key AS "videoThumbnailStorageKey"
          FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
          LEFT JOIN media_assets ma ON ma.id=er.media_id AND ma.mime='video/mp4' AND ma.status='READY'
@@ -525,6 +526,8 @@ export class ProgramEnrollmentService {
               videoStorageKey,
               videoTitle,
               videoDurationSeconds,
+              videoWidth,
+              videoHeight,
               videoThumbnailStorageKey,
               ...exercise
             }) => {
@@ -535,6 +538,8 @@ export class ProgramEnrollmentService {
               void videoStorageKey;
               void videoTitle;
               void videoDurationSeconds;
+              void videoWidth;
+              void videoHeight;
               void videoThumbnailStorageKey;
               return { ...exercise, restrictionStatus: null, video: null };
             },
@@ -566,6 +571,8 @@ export class ProgramEnrollmentService {
           videoStorageKey,
           videoTitle,
           videoDurationSeconds,
+          videoWidth,
+          videoHeight,
           videoThumbnailStorageKey,
           ...exercise
         }) => {
@@ -595,6 +602,8 @@ export class ProgramEnrollmentService {
                 ...(videoDurationSeconds != null
                   ? { durationSeconds: Number(videoDurationSeconds) }
                   : {}),
+                ...(videoWidth != null ? { width: Number(videoWidth) } : {}),
+                ...(videoHeight != null ? { height: Number(videoHeight) } : {}),
                 ...(signedThumb
                   ? { thumbnailUrl: signedThumb.downloadUrl }
                   : {}),

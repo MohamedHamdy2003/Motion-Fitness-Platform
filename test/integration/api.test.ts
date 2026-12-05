@@ -2299,6 +2299,72 @@ it('stores, filters, updates, and protects video library metadata and thumbnails
   expect(found.height).toBe(1920);
   expect(found.thumbnail_media_id).toBe(thumbId);
 
+  const paginated = await api
+    .get(
+      prefix +
+        '/admin/media?kind=video&includeArchived=false&paginated=true&search=Bench&muscleGroup=chest&equipment=barbell',
+    )
+    .set(headers);
+  expect(paginated.status, paginated.text).toBe(200);
+  expect(paginated.body.total).toBeGreaterThanOrEqual(1);
+  expect(Array.isArray(paginated.body.items)).toBe(true);
+  expect(paginated.body.items.some((row: any) => row.id === videoId)).toBe(
+    true,
+  );
+
+  const exWithVideo = await api
+    .post(prefix + '/admin/exercises')
+    .set(headers)
+    .send({
+      slug: 'bench-video-linked-fixture',
+      content: {
+        title: 'Bench Linked Fixture',
+        description: 'Gym bench press',
+        instructions: ['Press smoothly'],
+        muscleGroups: ['CHEST'],
+        equipment: ['BARBELL', 'BENCH'],
+        source: {
+          title: 'Motion',
+          reference: 'https://motionkw.tech',
+          licenseNotes: 'Internal',
+        },
+        mediaId: videoId,
+      },
+    });
+  expect(exWithVideo.status, exWithVideo.text).toBe(201);
+
+  const exFilterWith = await api
+    .get(prefix + '/admin/exercises?hasVideo=true')
+    .set(headers);
+  expect(exFilterWith.status, exFilterWith.text).toBe(200);
+  expect(
+    exFilterWith.body.items.some(
+      (row: any) => row.slug === 'bench-video-linked-fixture',
+    ),
+  ).toBe(true);
+  expect(exFilterWith.body.summary.withVideo).toBeGreaterThanOrEqual(1);
+
+  const exFilterWithout = await api
+    .get(prefix + '/admin/exercises?hasVideo=false')
+    .set(headers);
+  expect(exFilterWithout.status, exFilterWithout.text).toBe(200);
+  expect(
+    exFilterWithout.body.items.some(
+      (row: any) => row.slug === 'bench-video-linked-fixture',
+    ),
+  ).toBe(false);
+
+  const withUsage = await api
+    .get(prefix + '/admin/media?kind=video&paginated=true&search=Bench')
+    .set(headers);
+  const linkedRow = withUsage.body.items.find((row: any) => row.id === videoId);
+  expect(linkedRow.used_by_exercises).toEqual([
+    expect.objectContaining({
+      slug: 'bench-video-linked-fixture',
+      title: 'Bench Linked Fixture',
+    }),
+  ]);
+
   const thumbDeleteBlocked = await api
     .delete(prefix + '/admin/media/' + thumbId)
     .set(headers)
@@ -2314,19 +2380,47 @@ it('stores, filters, updates, and protects video library metadata and thumbnails
       description: 'Updated description',
       muscleGroups: ['chest', 'shoulders'],
       equipment: ['dumbbell', 'bench'],
-      thumbnailMediaId: null,
     });
   expect(patched.status, patched.text).toBe(200);
   expect(patched.body.title).toBe('Incline Bench Press Demo');
   expect(patched.body.muscle_groups).toEqual(['CHEST', 'SHOULDERS']);
   expect(patched.body.equipment).toEqual(['DUMBBELL', 'BENCH']);
-  expect(patched.body.thumbnail_media_id).toBeNull();
+  expect(patched.body.thumbnail_media_id).toBe(thumbId);
 
-  const thumbDeleteOk = await api
-    .delete(prefix + '/admin/media/' + thumbId)
+  // Unlink exercise, then deleting the video must auto-archive its orphaned thumbnail too.
+  expect(
+    (
+      await api
+        .patch(prefix + '/admin/exercises/' + exWithVideo.body.exercise_id)
+        .set(headers)
+        .send({
+          content: {
+            title: 'Bench Linked Fixture',
+            description: 'Gym bench press',
+            instructions: ['Press smoothly'],
+            muscleGroups: ['CHEST'],
+            equipment: ['BARBELL', 'BENCH'],
+            source: {
+              title: 'Motion',
+              reference: 'https://motionkw.tech',
+              licenseNotes: 'Internal',
+            },
+            mediaId: null,
+          },
+        })
+    ).status,
+  ).toBe(200);
+
+  const deletedVideo = await api
+    .delete(prefix + '/admin/media/' + videoId)
     .set(headers)
     .send({});
-  expect(thumbDeleteOk.status, thumbDeleteOk.text).toBe(200);
+  expect(deletedVideo.status, deletedVideo.text).toBe(200);
+  expect(deletedVideo.body.archived).toBe(true);
+  expect(deletedVideo.body.archivedThumbnailId).toBe(thumbId);
+  expect(
+    (await api.get(prefix + '/admin/media/' + thumbId).set(headers)).status,
+  ).toBe(404);
 });
 
 it('preserves ingredient descriptions when omitted and clears them only with explicit null', async () => {

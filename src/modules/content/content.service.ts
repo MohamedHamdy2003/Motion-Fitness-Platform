@@ -22,6 +22,7 @@ export class ContentService {
       search?: string;
       status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
       includeArchived?: boolean;
+      hasVideo?: boolean;
       ids?: string[];
     } = {},
   ) {
@@ -43,6 +44,11 @@ export class ContentService {
     } else if (filters.includeArchived === false) {
       conditions.push('NOT i.archived');
     }
+    if (kind === 'exercises' && filters.hasVideo !== undefined) {
+      conditions.push(
+        filters.hasVideo ? 'v.media_id IS NOT NULL' : 'v.media_id IS NULL',
+      );
+    }
     if (filters.search) {
       params.push(`%${filters.search}%`);
       conditions.push(
@@ -57,13 +63,25 @@ export class ContentService {
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
-    const [rows, countRows] = await Promise.all([
+    const [rows, countRows, summaryRows] = await Promise.all([
       query(
         this.db,
         `SELECT i.*,v.id AS version_id,v.version,v.revision,v.status,v.content ${baseFrom} ORDER BY i.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         [...params, limit, offset],
       ),
       query(this.db, `SELECT count(*)::integer AS total ${baseFrom}`, params),
+      kind === 'exercises'
+        ? query(
+            this.db,
+            `SELECT
+               count(*)::integer AS total_active,
+               count(*) FILTER (WHERE v.media_id IS NOT NULL)::integer AS with_video,
+               count(*) FILTER (WHERE v.media_id IS NULL)::integer AS without_video
+             FROM exercises i
+             JOIN LATERAL (SELECT media_id FROM exercise_revisions WHERE exercise_id=i.id ORDER BY version DESC LIMIT 1) v ON true
+             WHERE NOT i.archived`,
+          )
+        : Promise.resolve(null),
     ]);
 
     return {
@@ -71,6 +89,15 @@ export class ContentService {
       total: countRows[0]?.total ?? 0,
       limit,
       offset,
+      ...(summaryRows
+        ? {
+            summary: {
+              totalActive: Number(summaryRows[0]?.total_active ?? 0),
+              withVideo: Number(summaryRows[0]?.with_video ?? 0),
+              withoutVideo: Number(summaryRows[0]?.without_video ?? 0),
+            },
+          }
+        : {}),
     };
   }
   async get(kind: Kind, id: string) {

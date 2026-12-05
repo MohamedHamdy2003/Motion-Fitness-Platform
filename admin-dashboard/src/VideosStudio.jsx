@@ -3,18 +3,23 @@ import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   Clock,
   Film,
+  FolderUp,
   ImagePlus,
+  Link2,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { fetchPage } from './api';
 import { formatBytes } from './imageCompress';
 import {
   GYM_EQUIPMENT_OPTIONS,
@@ -43,6 +48,37 @@ import {
 } from './videoUtils';
 
 const VIDEOS_PAGE_SIZE = 12;
+const PICKER_PAGE_SIZE = 18;
+const MAX_BATCH_FILES = 30;
+
+function computeVideoMatchScore(
+  video,
+  exerciseMuscles = [],
+  exerciseEquipment = [],
+) {
+  const mSet = new Set(
+    exerciseMuscles.map((c) => String(c || '').toUpperCase()),
+  );
+  const eSet = new Set(
+    exerciseEquipment.map((c) => String(c || '').toUpperCase()),
+  );
+  if (!mSet.size && !eSet.size) return 0;
+  let score = 0;
+  for (const m of video.muscle_groups || []) {
+    if (mSet.has(String(m).toUpperCase())) score += 2;
+  }
+  for (const e of video.equipment || []) {
+    if (eSet.has(String(e).toUpperCase())) score += 1;
+  }
+  return score;
+}
+
+function formatLinkedExercises(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  const visible = list.slice(0, 2).map((item) => item.title || item.slug);
+  const rest = list.length - visible.length;
+  return rest > 0 ? `${visible.join('، ')} (+${rest})` : visible.join('، ');
+}
 
 function useDialogLifecycle(onClose) {
   const ref = useRef(null);
@@ -153,6 +189,8 @@ export function VideoPreviewModal({ api, videoId, initialVideo, onClose }) {
     '';
   const muscles = data?.muscle_groups || initialVideo?.muscle_groups || [];
   const equipment = data?.equipment || initialVideo?.equipment || [];
+  const linkedExercises =
+    data?.used_by_exercises || initialVideo?.used_by_exercises || [];
   const duration = data?.duration_seconds ?? initialVideo?.duration_seconds;
   const width = data?.width ?? initialVideo?.width;
   const height = data?.height ?? initialVideo?.height;
@@ -234,6 +272,24 @@ export function VideoPreviewModal({ api, videoId, initialVideo, onClose }) {
               {gymEquipmentLabel(code)}
             </span>
           ))}
+        </div>
+      )}
+
+      {linkedExercises.length > 0 && (
+        <div className="video-linked-box">
+          <span className="video-linked-label">
+            <Link2 size={14} aria-hidden="true" />
+            <span>
+              التمارين المرتبطة بهذا الفيديو ({linkedExercises.length}):
+            </span>
+          </span>
+          <div className="video-meta-pills">
+            {linkedExercises.map((ex) => (
+              <span key={ex.id} className="video-pill is-linked">
+                {ex.title || ex.slug}
+              </span>
+            ))}
+          </div>
         </div>
       )}
 
@@ -703,53 +759,611 @@ export function VideoUploadModal({ api, video = null, onClose, onSaved }) {
   );
 }
 
-export function VideoPickerModal({ api, selectedId, onSelect, onClose }) {
+export function VideoBatchUploadModal({ api, onClose, onCompleted }) {
+  const [running, setRunning] = useState(false);
+  const { ref, handleCancel, handleBackdropClick } = useDialogLifecycle(() => {
+    if (!running) onClose?.();
+  });
+  const fileInputRef = useRef(null);
+  const itemsRef = useRef([]);
+  const [items, setItems] = useState([]);
+  const [dragActive, setDragActive] = useState(false);
+  const [sharedMuscles, setSharedMuscles] = useState([]);
+  const [sharedEquipment, setSharedEquipment] = useState([]);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    return () => {
+      for (const entry of itemsRef.current) {
+        if (entry.thumbUrl) URL.revokeObjectURL(entry.thumbUrl);
+      }
+    };
+  }, []);
+
+  async function inspectQueueEntries(entries) {
+    const concurrency = 3;
+    let cursor = 0;
+    async function worker() {
+      while (cursor < entries.length) {
+        const entry = entries[cursor++];
+        if (entry.status === 'invalid') continue;
+        const info = await inspectVideoFile(entry.file);
+        const thumbUrl = info.thumbnailBlob
+          ? URL.createObjectURL(info.thumbnailBlob)
+          : '';
+        setItems((prev) => {
+          const stillExists = prev.some((it) => it.key === entry.key);
+          if (!stillExists) {
+            if (thumbUrl) URL.revokeObjectURL(thumbUrl);
+            return prev;
+          }
+          return prev.map((it) =>
+            it.key === entry.key
+              ? {
+                  ...it,
+                  inspecting: false,
+                  durationSeconds: info.durationSeconds,
+                  width: info.width,
+                  height: info.height,
+                  thumbnailBlob: info.thumbnailBlob,
+                  thumbUrl,
+                }
+              : it,
+          );
+        });
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, entries.length) }, worker),
+    );
+  }
+
+  function addFiles(fileList) {
+    const incoming = [...(fileList || [])];
+    if (!incoming.length) return;
+    setError(null);
+    const remainingSlots = Math.max(0, MAX_BATCH_FILES - items.length);
+    if (remainingSlots === 0) {
+      setError(
+        new Error(`الحد الأقصى للدفعة الواحدة هو ${MAX_BATCH_FILES} فيديو.`),
+      );
+      return;
+    }
+    const accepted = incoming.slice(0, remainingSlots);
+    if (incoming.length > remainingSlots) {
+      setError(
+        new Error(
+          `تمت إضافة أول ${remainingSlots} ملف فقط (الحد الأقصى ${MAX_BATCH_FILES} فيديو في الدفعة).`,
+        ),
+      );
+    }
+
+    const created = accepted.map((file, idx) => {
+      let invalidReason = '';
+      if (!isMp4File(file)) {
+        invalidReason = 'صيغة غير مدعومة (MP4 فقط)';
+      } else if (!file.size || file.size > MAX_VIDEO_UPLOAD_BYTES) {
+        invalidReason = 'الحجم يتجاوز الحد الأقصى (50 ميجابايت)';
+      }
+      return {
+        key: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        title: defaultTitleFromFilename(file.name) || 'فيديو تمرين',
+        description: '',
+        muscleGroups: [...sharedMuscles],
+        equipment: [...sharedEquipment],
+        durationSeconds: null,
+        width: null,
+        height: null,
+        thumbnailBlob: null,
+        thumbUrl: '',
+        inspecting: !invalidReason,
+        status: invalidReason ? 'invalid' : 'pending',
+        stage: '',
+        progress: 0,
+        errorMessage: invalidReason,
+      };
+    });
+
+    setItems((prev) => [...prev, ...created]);
+    void inspectQueueEntries(created);
+  }
+
+  function updateItem(key, patch) {
+    setItems((prev) =>
+      prev.map((it) => (it.key === key ? { ...it, ...patch } : it)),
+    );
+  }
+
+  function removeItem(key) {
+    setItems((prev) => {
+      const target = prev.find((it) => it.key === key);
+      if (target?.thumbUrl) URL.revokeObjectURL(target.thumbUrl);
+      return prev.filter((it) => it.key !== key);
+    });
+  }
+
+  function applySharedTagsToAll() {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.status === 'pending' || it.status === 'error'
+          ? {
+              ...it,
+              muscleGroups: [...sharedMuscles],
+              equipment: [...sharedEquipment],
+            }
+          : it,
+      ),
+    );
+  }
+
+  async function startBatchUpload() {
+    const queue = items.filter(
+      (it) => it.status === 'pending' || it.status === 'error',
+    );
+    if (!queue.length) return;
+    setError(null);
+    setRunning(true);
+    let succeeded = 0;
+
+    for (const entry of queue) {
+      updateItem(entry.key, {
+        status: 'uploading',
+        stage: 'thumbnail',
+        progress: 0,
+        errorMessage: '',
+      });
+      try {
+        await uploadLibraryVideo(api, {
+          file: entry.file,
+          title:
+            entry.title.trim() ||
+            defaultTitleFromFilename(entry.file.name) ||
+            'فيديو تمرين',
+          description: entry.description,
+          muscleGroups: entry.muscleGroups,
+          equipment: entry.equipment,
+          durationSeconds: entry.durationSeconds,
+          width: entry.width,
+          height: entry.height,
+          thumbnailBlob: entry.thumbnailBlob,
+          onStage: (stage) => updateItem(entry.key, { stage }),
+          onProgress: (progress) => updateItem(entry.key, { progress }),
+        });
+        succeeded += 1;
+        updateItem(entry.key, {
+          status: 'done',
+          stage: 'done',
+          progress: 100,
+        });
+      } catch (reason) {
+        updateItem(entry.key, {
+          status: 'error',
+          stage: '',
+          errorMessage: reason?.message || 'فشل رفع الفيديو.',
+        });
+      }
+    }
+
+    setRunning(false);
+    if (succeeded > 0) {
+      onCompleted?.(succeeded);
+    }
+  }
+
+  const readyCount = items.filter(
+    (it) => it.status === 'pending' || it.status === 'error',
+  ).length;
+  const doneCount = items.filter((it) => it.status === 'done').length;
+  const inspectingAny = items.some((it) => it.inspecting);
+
+  return createPortal(
+    <dialog
+      ref={ref}
+      className="confirm modal-xl video-modal"
+      onCancel={handleCancel}
+      onClick={(event) => {
+        if (!running) handleBackdropClick(event);
+      }}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>رفع مجموعة فيديوهات دفعة واحدة</h2>
+          <p className="inline-help">
+            اسحب حتى {MAX_BATCH_FILES} ملف فيديو (MP4) معاً؛ يُقرأ كل فيديو
+            وتُلتقط صورته المصغّرة ويُقترح عنوانه تلقائياً، ثم يُرفع بالتتابع.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="إغلاق نافذة الرفع الجماعي"
+          disabled={running}
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <ErrorNotice error={error} />
+
+      <div className="video-upload-form">
+        <div
+          className={'video-dropzone' + (dragActive ? ' is-drag' : '')}
+          onDragOver={(event) => {
+            event.preventDefault();
+            if (!running) setDragActive(true);
+          }}
+          onDragLeave={() => setDragActive(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragActive(false);
+            if (!running) addFiles(event.dataTransfer.files);
+          }}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="video/mp4,.mp4"
+            hidden
+            disabled={running}
+            onChange={(event) => {
+              addFiles(event.target.files);
+              event.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            className="video-dropzone-trigger"
+            disabled={running}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <FolderUp size={24} aria-hidden="true" />
+            <strong>
+              {items.length > 0
+                ? `إضافة المزيد من ملفات MP4 (${items.length} / ${MAX_BATCH_FILES})`
+                : 'اسحب ملفات الفيديوهات هنا أو اضغط لاختيار عدة ملفات'}
+            </strong>
+            <span>
+              MP4 فقط · حتى 50 ميجابايت لكل فيديو · يُنصح بـ 10–30 ثانية
+            </span>
+          </button>
+        </div>
+
+        {items.length > 0 && (
+          <>
+            <details className="advanced-box batch-shared-box">
+              <summary>
+                تطبيق عضلات وأجهزة مشتركة على جميع الفيديوهات الجاهزة (اختياري)
+              </summary>
+              <div className="batch-shared-body">
+                <TagChoiceGroup
+                  legend="المجموعات العضلية المشتركة"
+                  options={MUSCLE_GROUP_OPTIONS}
+                  selected={sharedMuscles}
+                  onChange={setSharedMuscles}
+                />
+                <TagChoiceGroup
+                  legend="أجهزة الجيم المشتركة"
+                  options={GYM_EQUIPMENT_OPTIONS}
+                  selected={sharedEquipment}
+                  onChange={setSharedEquipment}
+                />
+                <div className="actions">
+                  <button
+                    type="button"
+                    className="button secondary compact"
+                    disabled={running || readyCount === 0}
+                    onClick={applySharedTagsToAll}
+                  >
+                    تطبيق على {readyCount} فيديو جاهز
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            <div className="batch-summary-bar">
+              <span>
+                إجمالي القائمة:{' '}
+                <strong className="numeric">{items.length}</strong> · تم رفعها:{' '}
+                <strong className="numeric">{doneCount}</strong> · متبقي للرفع:{' '}
+                <strong className="numeric">{readyCount}</strong>
+              </span>
+            </div>
+
+            <div className="batch-video-list">
+              {items.map((entry) => {
+                const locked =
+                  running ||
+                  entry.status === 'done' ||
+                  entry.status === 'invalid';
+                const exceedsDuration =
+                  entry.durationSeconds !== null &&
+                  entry.durationSeconds > RECOMMENDED_MAX_DURATION_SECONDS;
+                return (
+                  <div
+                    key={entry.key}
+                    className={`batch-video-item is-${entry.status}`}
+                  >
+                    <div className="batch-video-thumb">
+                      {entry.thumbUrl ? (
+                        <img src={entry.thumbUrl} alt={entry.title} />
+                      ) : (
+                        <div className="video-thumb-placeholder">
+                          <Film size={20} aria-hidden="true" />
+                        </div>
+                      )}
+                      {entry.durationSeconds ? (
+                        <span className="video-duration-badge">
+                          {formatDuration(entry.durationSeconds)}
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <div className="batch-video-fields">
+                      <div className="batch-video-top">
+                        <input
+                          type="text"
+                          maxLength="160"
+                          placeholder="عنوان الفيديو"
+                          disabled={locked}
+                          value={entry.title}
+                          onChange={(event) =>
+                            updateItem(entry.key, { title: event.target.value })
+                          }
+                        />
+                        <div className="batch-video-status">
+                          {entry.status === 'done' ? (
+                            <span className="batch-pill is-done">
+                              <CheckCircle2 size={14} aria-hidden="true" />
+                              تم الرفع
+                            </span>
+                          ) : entry.status === 'uploading' ? (
+                            <span className="batch-pill is-uploading">
+                              {entry.stage === 'upload'
+                                ? `جارٍ الرفع ${entry.progress}%`
+                                : entry.stage === 'thumbnail'
+                                  ? 'رفع الصورة…'
+                                  : 'اعتماد…'}
+                            </span>
+                          ) : entry.status === 'error' ||
+                            entry.status === 'invalid' ? (
+                            <span className="batch-pill is-error">
+                              {entry.errorMessage || 'تعذر الرفع'}
+                            </span>
+                          ) : entry.inspecting ? (
+                            <span className="batch-pill">قراءة الملف…</span>
+                          ) : (
+                            <span className="batch-pill">جاهز</span>
+                          )}
+                          {!running && entry.status !== 'done' && (
+                            <button
+                              type="button"
+                              className="icon-button"
+                              aria-label={`إزالة ${entry.title}`}
+                              onClick={() => removeItem(entry.key)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="batch-video-meta">
+                        <span dir="ltr">{formatBytes(entry.file.size)}</span>
+                        {entry.width && entry.height && (
+                          <span dir="ltr">
+                            {entry.width}×{entry.height}
+                          </span>
+                        )}
+                        {exceedsDuration && (
+                          <span className="batch-warn-tag">
+                            <AlertTriangle size={12} aria-hidden="true" />
+                            أطول من 30 ثانية
+                          </span>
+                        )}
+                      </div>
+
+                      {entry.status !== 'invalid' && (
+                        <input
+                          type="text"
+                          maxLength="2000"
+                          placeholder="وصف مختصر (اختياري)…"
+                          disabled={locked}
+                          value={entry.description}
+                          onChange={(event) =>
+                            updateItem(entry.key, {
+                              description: event.target.value,
+                            })
+                          }
+                        />
+                      )}
+
+                      {entry.status !== 'invalid' && (
+                        <details className="batch-tags-details">
+                          <summary>
+                            العضلات والأجهزة (
+                            {entry.muscleGroups.length + entry.equipment.length}{' '}
+                            محدد)
+                          </summary>
+                          <fieldset className="unframed" disabled={locked}>
+                            <div className="batch-tags-body">
+                              <TagChoiceGroup
+                                legend="العضلات"
+                                options={MUSCLE_GROUP_OPTIONS}
+                                selected={entry.muscleGroups}
+                                onChange={(muscleGroups) =>
+                                  updateItem(entry.key, { muscleGroups })
+                                }
+                              />
+                              <TagChoiceGroup
+                                legend="أجهزة الجيم"
+                                options={GYM_EQUIPMENT_OPTIONS}
+                                selected={entry.equipment}
+                                onChange={(equipment) =>
+                                  updateItem(entry.key, { equipment })
+                                }
+                              />
+                            </div>
+                          </fieldset>
+                        </details>
+                      )}
+
+                      {entry.status === 'uploading' && (
+                        <div className="video-progress-track">
+                          <div
+                            className="video-progress-fill"
+                            style={{
+                              width:
+                                entry.stage === 'upload'
+                                  ? `${entry.progress}%`
+                                  : entry.stage === 'finalize'
+                                    ? '96%'
+                                    : '20%',
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        <div className="actions">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={running}
+            onClick={onClose}
+          >
+            {doneCount > 0 && readyCount === 0 ? 'إغلاق' : 'إلغاء'}
+          </button>
+          <button
+            type="button"
+            className="button primary"
+            disabled={running || inspectingAny || readyCount === 0}
+            onClick={startBatchUpload}
+          >
+            <Upload size={16} aria-hidden="true" />
+            <span>
+              {running
+                ? `جارٍ الرفع (${doneCount} / ${items.length})…`
+                : `بدء رفع ${readyCount} فيديو`}
+            </span>
+          </button>
+        </div>
+      </div>
+    </dialog>,
+    document.body,
+  );
+}
+
+export function VideoPickerModal({
+  api,
+  selectedId,
+  exerciseMuscles = [],
+  exerciseEquipment = [],
+  onSelect,
+  onClose,
+}) {
   const { ref, handleCancel, handleBackdropClick } =
     useDialogLifecycle(onClose);
   const [videos, setVideos] = useState([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [muscleFilter, setMuscleFilter] = useState('');
   const [equipmentFilter, setEquipmentFilter] = useState('');
+  const [matchingOnly, setMatchingOnly] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [previewVideo, setPreviewVideo] = useState(null);
+
+  const hasExerciseContext =
+    exerciseMuscles.length > 0 || exerciseEquipment.length > 0;
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(searchInput.trim()), 250);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const qs = new URLSearchParams({
-        kind: 'video',
-        includeArchived: 'false',
-        limit: '100',
-        offset: '0',
-      });
-      if (search) qs.set('search', search);
-      if (muscleFilter) qs.set('muscleGroup', muscleFilter);
-      if (equipmentFilter) qs.set('equipment', equipmentFilter);
-      const list = await api(`/admin/media?${qs.toString()}`);
-      setVideos(
-        Array.isArray(list)
-          ? list.filter((item) => item.status === 'READY')
-          : [],
-      );
-    } catch (reason) {
-      setError(reason);
-    } finally {
-      setLoading(false);
-    }
-  }, [api, search, muscleFilter, equipmentFilter]);
+  const load = useCallback(
+    async ({ offset = 0, append = false } = {}) => {
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const res = await fetchPage(api, '/admin/media', {
+          limit: PICKER_PAGE_SIZE,
+          offset,
+          search,
+          extra: {
+            kind: 'video',
+            includeArchived: 'false',
+            paginated: 'true',
+            ...(muscleFilter ? { muscleGroup: muscleFilter } : {}),
+            ...(equipmentFilter ? { equipment: equipmentFilter } : {}),
+          },
+        });
+        const ready = res.items.filter((item) => item.status === 'READY');
+        setTotal(res.total);
+        setVideos((prev) => {
+          if (!append) return ready;
+          const seen = new Set(prev.map((item) => item.id));
+          return [...prev, ...ready.filter((item) => !seen.has(item.id))];
+        });
+      } catch (reason) {
+        setError(reason);
+      } finally {
+        setLoading(false);
+        setLoadingMore(false);
+      }
+    },
+    [api, search, muscleFilter, equipmentFilter],
+  );
 
   useEffect(() => {
-    void load();
+    void load({ offset: 0, append: false });
   }, [load]);
+
+  const rankedVideos = useMemo(() => {
+    const scored = videos.map((video) => ({
+      video,
+      score: computeVideoMatchScore(video, exerciseMuscles, exerciseEquipment),
+    }));
+    if (hasExerciseContext) {
+      scored.sort((a, b) => b.score - a.score);
+    }
+    if (matchingOnly && hasExerciseContext) {
+      return scored.filter((entry) => entry.score > 0);
+    }
+    return scored;
+  }, [
+    videos,
+    exerciseMuscles,
+    exerciseEquipment,
+    hasExerciseContext,
+    matchingOnly,
+  ]);
+
+  const matchedCount = useMemo(
+    () =>
+      videos.filter(
+        (video) =>
+          computeVideoMatchScore(video, exerciseMuscles, exerciseEquipment) > 0,
+      ).length,
+    [videos, exerciseMuscles, exerciseEquipment],
+  );
 
   return createPortal(
     <dialog
@@ -824,115 +1438,168 @@ export function VideoPickerModal({ api, selectedId, onSelect, onClose }) {
             ]}
           />
         </div>
+        {hasExerciseContext && matchedCount > 0 && (
+          <button
+            type="button"
+            className={
+              'button compact ' + (matchingOnly ? 'primary' : 'secondary')
+            }
+            aria-pressed={matchingOnly}
+            onClick={() => setMatchingOnly((prev) => !prev)}
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            <span>مطابق للتمرين فقط ({matchedCount})</span>
+          </button>
+        )}
       </div>
 
-      <ErrorNotice error={error} onRetry={load} />
+      <ErrorNotice
+        error={error}
+        onRetry={() => load({ offset: 0, append: false })}
+      />
 
       {loading ? (
         <div className="loading-list" role="status">
           <span className="spinner" /> جارٍ تحميل مكتبة الفيديوهات…
         </div>
-      ) : videos.length === 0 ? (
+      ) : rankedVideos.length === 0 ? (
         <div className="empty-state video-empty">
           <Film size={32} aria-hidden="true" />
           <p>لا توجد فيديوهات مطابقة حالياً في المكتبة.</p>
-          <button
-            type="button"
-            className="button primary compact"
-            onClick={() => setUploadOpen(true)}
-          >
-            <Plus size={15} aria-hidden="true" />
-            <span>رفع أول فيديو للمكتبة</span>
-          </button>
+          <div className="actions">
+            {matchingOnly && (
+              <button
+                type="button"
+                className="button secondary compact"
+                onClick={() => setMatchingOnly(false)}
+              >
+                عرض جميع الفيديوهات
+              </button>
+            )}
+            <button
+              type="button"
+              className="button primary compact"
+              onClick={() => setUploadOpen(true)}
+            >
+              <Plus size={15} aria-hidden="true" />
+              <span>رفع فيديو للمكتبة</span>
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="video-picker-grid">
-          {videos.map((video) => {
-            const isSelected = video.id === selectedId;
-            return (
-              <article
-                key={video.id}
-                className={
-                  'video-card is-picker' + (isSelected ? ' is-selected' : '')
+        <>
+          <div className="video-picker-grid">
+            {rankedVideos.map(({ video, score }) => {
+              const isSelected = video.id === selectedId;
+              const isSuggested = hasExerciseContext && score > 0;
+              return (
+                <article
+                  key={video.id}
+                  className={
+                    'video-card is-picker' +
+                    (isSelected ? ' is-selected' : '') +
+                    (isSuggested ? ' is-suggested' : '')
+                  }
+                >
+                  <div className="video-thumb">
+                    {video.thumbnail_url ? (
+                      <img
+                        src={video.thumbnail_url}
+                        alt={video.title || 'صورة مصغّرة للفيديو'}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div className="video-thumb-placeholder">
+                        <Film size={28} aria-hidden="true" />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="video-play-overlay"
+                      aria-label={`معاينة ${video.title || 'الفيديو'}`}
+                      onClick={() => setPreviewVideo(video)}
+                    >
+                      <Play size={18} aria-hidden="true" />
+                    </button>
+                    {video.duration_seconds ? (
+                      <span className="video-duration-badge">
+                        {formatDuration(video.duration_seconds)}
+                      </span>
+                    ) : null}
+                    {isSelected ? (
+                      <span className="video-selected-badge">
+                        <Check size={13} aria-hidden="true" /> مُختار
+                      </span>
+                    ) : isSuggested ? (
+                      <span className="video-match-badge">
+                        <Sparkles size={12} aria-hidden="true" /> مطابق للتمرين
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="video-card-body">
+                    <strong className="video-card-title">
+                      {video.title || `فيديو ${video.id.slice(0, 8)}`}
+                    </strong>
+                    {video.description && (
+                      <p className="video-card-desc">{video.description}</p>
+                    )}
+                    <div className="video-meta-pills">
+                      {(video.muscle_groups || []).slice(0, 3).map((code) => (
+                        <span key={code} className="video-pill is-muscle">
+                          {muscleGroupLabel(code)}
+                        </span>
+                      ))}
+                      {(video.equipment || []).slice(0, 2).map((code) => (
+                        <span key={code} className="video-pill is-equipment">
+                          {gymEquipmentLabel(code)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="video-card-actions">
+                    <button
+                      type="button"
+                      className={
+                        'button compact ' +
+                        (isSelected ? 'secondary' : 'primary')
+                      }
+                      onClick={() => onSelect(video)}
+                    >
+                      <Check size={14} aria-hidden="true" />
+                      <span>
+                        {isSelected ? 'مُختار حالياً' : 'اختيار الفيديو'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="button secondary compact"
+                      onClick={() => setPreviewVideo(video)}
+                    >
+                      <Play size={14} aria-hidden="true" />
+                      <span>معاينة</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          {videos.length < total && (
+            <div className="video-picker-more">
+              <button
+                type="button"
+                className="button secondary compact"
+                disabled={loadingMore}
+                onClick={() =>
+                  void load({ offset: videos.length, append: true })
                 }
               >
-                <div className="video-thumb">
-                  {video.thumbnail_url ? (
-                    <img
-                      src={video.thumbnail_url}
-                      alt={video.title || 'صورة مصغّرة للفيديو'}
-                      loading="lazy"
-                    />
-                  ) : (
-                    <div className="video-thumb-placeholder">
-                      <Film size={28} aria-hidden="true" />
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="video-play-overlay"
-                    aria-label={`معاينة ${video.title || 'الفيديو'}`}
-                    onClick={() => setPreviewVideo(video)}
-                  >
-                    <Play size={18} aria-hidden="true" />
-                  </button>
-                  {video.duration_seconds ? (
-                    <span className="video-duration-badge">
-                      {formatDuration(video.duration_seconds)}
-                    </span>
-                  ) : null}
-                  {isSelected && (
-                    <span className="video-selected-badge">
-                      <Check size={13} aria-hidden="true" /> مُختار
-                    </span>
-                  )}
-                </div>
-                <div className="video-card-body">
-                  <strong className="video-card-title">
-                    {video.title || `فيديو ${video.id.slice(0, 8)}`}
-                  </strong>
-                  {video.description && (
-                    <p className="video-card-desc">{video.description}</p>
-                  )}
-                  <div className="video-meta-pills">
-                    {(video.muscle_groups || []).slice(0, 3).map((code) => (
-                      <span key={code} className="video-pill is-muscle">
-                        {muscleGroupLabel(code)}
-                      </span>
-                    ))}
-                    {(video.equipment || []).slice(0, 2).map((code) => (
-                      <span key={code} className="video-pill is-equipment">
-                        {gymEquipmentLabel(code)}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                <div className="video-card-actions">
-                  <button
-                    type="button"
-                    className={
-                      'button compact ' + (isSelected ? 'secondary' : 'primary')
-                    }
-                    onClick={() => onSelect(video)}
-                  >
-                    <Check size={14} aria-hidden="true" />
-                    <span>
-                      {isSelected ? 'مُختار حالياً' : 'اختيار الفيديو'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="button secondary compact"
-                    onClick={() => setPreviewVideo(video)}
-                  >
-                    <Play size={14} aria-hidden="true" />
-                    <span>معاينة</span>
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                {loadingMore
+                  ? 'جارٍ تحميل المزيد…'
+                  : `عرض المزيد (${videos.length} من ${total})`}
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       <div className="actions">
@@ -967,6 +1634,7 @@ export function VideoPickerModal({ api, selectedId, onSelect, onClose }) {
 
 export function VideosStudio({ api, realtimeTick = 0 }) {
   const [videos, setVideos] = useState([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState(null);
@@ -979,6 +1647,7 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
   const [page, setPage] = useState(0);
 
   const [uploadModalVideo, setUploadModalVideo] = useState(undefined);
+  const [batchUploadOpen, setBatchUploadOpen] = useState(false);
   const [previewVideo, setPreviewVideo] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -997,17 +1666,20 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
       else setLoading(true);
       setError(null);
       try {
-        const qs = new URLSearchParams({
-          kind: 'video',
-          includeArchived: 'false',
-          limit: '100',
-          offset: '0',
+        const res = await fetchPage(api, '/admin/media', {
+          limit: VIDEOS_PAGE_SIZE,
+          offset: page * VIDEOS_PAGE_SIZE,
+          search,
+          extra: {
+            kind: 'video',
+            includeArchived: 'false',
+            paginated: 'true',
+            ...(muscleFilter ? { muscleGroup: muscleFilter } : {}),
+            ...(equipmentFilter ? { equipment: equipmentFilter } : {}),
+          },
         });
-        if (search) qs.set('search', search);
-        if (muscleFilter) qs.set('muscleGroup', muscleFilter);
-        if (equipmentFilter) qs.set('equipment', equipmentFilter);
-        const list = await api(`/admin/media?${qs.toString()}`);
-        setVideos(Array.isArray(list) ? list : []);
+        setVideos(res.items);
+        setTotal(res.total);
       } catch (reason) {
         setError(reason);
       } finally {
@@ -1015,7 +1687,7 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
         setFetching(false);
       }
     },
-    [api, search, muscleFilter, equipmentFilter],
+    [api, page, search, muscleFilter, equipmentFilter],
   );
 
   useEffect(() => {
@@ -1025,11 +1697,6 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
   useEffect(() => {
     if (realtimeTick > 0) void loadVideos({ silent: true });
   }, [realtimeTick, loadVideos]);
-
-  const pagedVideos = useMemo(() => {
-    const start = page * VIDEOS_PAGE_SIZE;
-    return videos.slice(start, start + VIDEOS_PAGE_SIZE);
-  }, [videos, page]);
 
   const hasFilters = Boolean(search || muscleFilter || equipmentFilter);
 
@@ -1043,9 +1710,14 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
         method: 'DELETE',
         body: {},
       });
+      const wasLastOnPage = videos.length === 1 && page > 0;
       setDeleteTarget(null);
       setNotice('تم حذف الفيديو من المكتبة بنجاح.');
-      await loadVideos({ silent: true });
+      if (wasLastOnPage) {
+        setPage((prev) => Math.max(0, prev - 1));
+      } else {
+        await loadVideos({ silent: true });
+      }
     } catch (reason) {
       setDeleteTarget(null);
       setError(reason);
@@ -1060,9 +1732,9 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
         <div>
           <h1>مكتبة الفيديوهات</h1>
           <p>
-            ارفع الفيديوهات التوضيحية للتمارين (MP4 حتى 50 ميجابايت) مع العنوان
-            والوصف والعضلات والأجهزة والصورة المصغّرة، ثم اخترها مباشرة أثناء
-            إنشاء أو تعديل أي تمرين.
+            ارفع الفيديوهات التوضيحية للتمارين (MP4 حتى 50 ميجابايت) بشكل فردي
+            أو جماعي، مع العنوان والوصف والعضلات والأجهزة والصورة المصغّرة، ثم
+            اخترها مباشرة أثناء إنشاء أو تعديل أي تمرين.
           </p>
         </div>
         <div className="actions">
@@ -1078,6 +1750,14 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
               aria-hidden="true"
             />
             <span>تحديث</span>
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => setBatchUploadOpen(true)}
+          >
+            <FolderUp size={17} aria-hidden="true" />
+            <span>رفع مجموعة فيديوهات</span>
           </button>
           <button
             type="button"
@@ -1155,7 +1835,7 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
           )}
         </div>
         <div className="video-count-summary numeric">
-          إجمالي الفيديوهات: <strong>{videos.length}</strong>
+          إجمالي الفيديوهات: <strong>{total}</strong>
         </div>
       </div>
 
@@ -1177,21 +1857,34 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
               : 'ابدأ برفع مقاطع قصيرة (10–30 ثانية) توضّح الأداء الصحيح لتمارين الجيم.'}
           </p>
           {!hasFilters && (
-            <button
-              type="button"
-              className="button primary"
-              onClick={() => setUploadModalVideo(null)}
-            >
-              <Upload size={17} aria-hidden="true" />
-              <span>رفع أول فيديو للمكتبة</span>
-            </button>
+            <div className="actions">
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setBatchUploadOpen(true)}
+              >
+                <FolderUp size={17} aria-hidden="true" />
+                <span>رفع مجموعة فيديوهات</span>
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => setUploadModalVideo(null)}
+              >
+                <Upload size={17} aria-hidden="true" />
+                <span>رفع أول فيديو للمكتبة</span>
+              </button>
+            </div>
           )}
         </div>
       ) : (
         <>
           <div className="video-grid">
-            {pagedVideos.map((video) => {
+            {videos.map((video) => {
               const inUse = Number(video.usage_count || 0) > 0;
+              const linkedNames = formatLinkedExercises(
+                video.used_by_exercises,
+              );
               return (
                 <article key={video.id} className="video-card">
                   <div className="video-thumb">
@@ -1270,10 +1963,15 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
                     )}
                     <div className="video-card-stats">
                       <span dir="ltr">{formatBytes(video.size)}</span>
-                      <span>
-                        {inUse
-                          ? `مرتبط بـ ${video.usage_count} إصدار تمرين`
-                          : 'غير مرتبط بتمرين بعد'}
+                      <span
+                        className="video-usage-label"
+                        title={linkedNames || undefined}
+                      >
+                        {linkedNames
+                          ? `مرتبط بـ: ${linkedNames}`
+                          : inUse
+                            ? `مرتبط بـ ${video.usage_count} عنصر`
+                            : 'غير مرتبط بتمرين بعد'}
                       </span>
                     </div>
                   </div>
@@ -1302,7 +2000,7 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
                       disabled={inUse || deleting}
                       title={
                         inUse
-                          ? 'لا يمكن حذف الفيديو لأنه مرتبط بتمارين حالية'
+                          ? `لا يمكن حذف الفيديو لأنه مرتبط بـ ${linkedNames || 'تمارين حالية'}`
                           : 'حذف الفيديو من المكتبة'
                       }
                       aria-label={`حذف ${video.title || 'الفيديو'}`}
@@ -1317,12 +2015,13 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
             })}
           </div>
 
-          {videos.length > VIDEOS_PAGE_SIZE && (
+          {total > VIDEOS_PAGE_SIZE && (
             <PaginationBar
               page={page}
               pageSize={VIDEOS_PAGE_SIZE}
-              total={videos.length}
-              visibleCount={pagedVideos.length}
+              total={total}
+              visibleCount={videos.length}
+              disabled={fetching}
               onPageChange={setPage}
             />
           )}
@@ -1342,6 +2041,18 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
                 ? 'تم تحديث بيانات الفيديو بنجاح.'
                 : 'تم رفع الفيديو وحفظه في المكتبة بنجاح.',
             );
+            void loadVideos({ silent: true });
+          }}
+        />
+      )}
+
+      {batchUploadOpen && (
+        <VideoBatchUploadModal
+          api={api}
+          onClose={() => setBatchUploadOpen(false)}
+          onCompleted={(count) => {
+            setNotice(`تم رفع ${count} فيديو بنجاح إلى مكتبة الفيديوهات.`);
+            setPage(0);
             void loadVideos({ silent: true });
           }}
         />

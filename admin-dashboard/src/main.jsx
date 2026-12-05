@@ -929,10 +929,12 @@ const LIBRARY_PAGE_SIZE = 10;
 function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
+  const [summary, setSummary] = useState(null);
   const [page, setPage] = useState(0);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
+  const [videoFilter, setVideoFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState(null);
@@ -958,6 +960,10 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
       offset: page * LIBRARY_PAGE_SIZE,
       search,
       status: filter,
+      extra:
+        section.key === 'exercises' && videoFilter
+          ? { hasVideo: videoFilter }
+          : undefined,
       signal: controller.signal,
     })
       .then((res) => {
@@ -970,6 +976,7 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
         loadedOnce.current = true;
         setItems(nextItems);
         setTotal(typeof res.total === 'number' ? res.total : nextItems.length);
+        setSummary(res.summary || null);
       })
       .catch((reason) => {
         if (controller.signal.aborted || reason?.name === 'AbortError') return;
@@ -982,12 +989,26 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
       });
 
     return () => controller.abort();
-  }, [section.key, api, page, search, filter, reload, realtimeTick]);
+  }, [
+    section.key,
+    api,
+    page,
+    search,
+    filter,
+    videoFilter,
+    reload,
+    realtimeTick,
+  ]);
 
   const statusFilters =
     section.key === 'meal-sections' || section.key === 'ingredients'
       ? ['PUBLISHED', 'ARCHIVED']
       : ['DRAFT', 'PUBLISHED', 'ARCHIVED'];
+
+  const exerciseCoveragePercent =
+    section.key === 'exercises' && summary?.totalActive > 0
+      ? Math.round((summary.withVideo / summary.totalActive) * 100)
+      : 0;
 
   return (
     <>
@@ -1009,6 +1030,36 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
           </p>
         </section>
       )}
+      {section.key === 'exercises' && summary && (
+        <section
+          className="exercise-coverage-bar"
+          aria-label="تغطية الفيديوهات للتمارين"
+        >
+          <div className="exercise-coverage-info">
+            <Film size={18} aria-hidden="true" />
+            <div>
+              <strong>
+                تغطية الفيديوهات التوضيحية:{' '}
+                <span className="numeric">
+                  {summary.withVideo} / {summary.totalActive}
+                </span>{' '}
+                تمرين ({exerciseCoveragePercent}%)
+              </strong>
+              <small>
+                {summary.withoutVideo > 0
+                  ? `متبقي ${summary.withoutVideo} تمرين بدون فيديو توضيحي.`
+                  : 'جميع تمارين الجيم النشطة مرتبطة بفيديوهات توضيحية!'}
+              </small>
+            </div>
+          </div>
+          <div className="exercise-coverage-track" aria-hidden="true">
+            <div
+              className="exercise-coverage-fill"
+              style={{ width: `${exerciseCoveragePercent}%` }}
+            />
+          </div>
+        </section>
+      )}
       <ContentList
         label={section.label}
         singular={section.singular}
@@ -1024,6 +1075,44 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
           setFilter(nextFilter);
           setPage(0);
         }}
+        extraControls={
+          section.key === 'exercises' ? (
+            <div
+              className="filter-tabs"
+              role="group"
+              aria-label="تصفية حسب ارتباط الفيديو"
+            >
+              {[
+                ['', 'كل الفيديوهات'],
+                [
+                  'true',
+                  summary
+                    ? `مرتبط بفيديو (${summary.withVideo})`
+                    : 'مرتبط بفيديو',
+                ],
+                [
+                  'false',
+                  summary
+                    ? `بدون فيديو (${summary.withoutVideo})`
+                    : 'بدون فيديو',
+                ],
+              ].map(([val, text]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={videoFilter === val}
+                  onClick={() => {
+                    setVideoFilter(val);
+                    setPage(0);
+                  }}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+          ) : null
+        }
+        hasExtraFilter={section.key === 'exercises' && Boolean(videoFilter)}
         columns={columns[section.key]}
         isLoading={loading}
         isFetching={fetching}

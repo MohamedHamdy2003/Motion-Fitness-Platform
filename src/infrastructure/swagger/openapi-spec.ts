@@ -1386,6 +1386,10 @@ const ROUTES: RouteDoc[] = [
         schema: { type: 'string', enum: ['exercises', 'foods'] },
       },
       ...paginationParams(),
+      queryParam(
+        'hasVideo',
+        'For exercises only: filter by video attachment (true | false)',
+      ),
     ],
   },
   {
@@ -1804,6 +1808,10 @@ const ROUTES: RouteDoc[] = [
       queryParam('muscleGroup', 'Filter videos by target muscle group code'),
       queryParam('equipment', 'Filter videos by gym equipment code'),
       queryParam('includeArchived', 'Include archived assets (true | false)'),
+      queryParam(
+        'paginated',
+        'Return paginated envelope { items, total, limit, offset } when set to true',
+      ),
     ],
   },
   {

@@ -793,6 +793,8 @@ export function ContentList({
   error,
   onRetry,
   statusFilters = ['DRAFT', 'PUBLISHED'],
+  extraControls = null,
+  hasExtraFilter = false,
 }) {
   return (
     <section className="listing" aria-label={label}>
@@ -819,6 +821,7 @@ export function ContentList({
             </button>
           ))}
         </div>
+        {extraControls}
         <label className="search">
           <Search size={18} aria-hidden="true" />
           <input
@@ -900,16 +903,16 @@ export function ContentList({
           <div className="empty-state">
             <Search size={24} aria-hidden="true" />
             <h2>
-              {search || filter
+              {search || filter || hasExtraFilter
                 ? 'لا توجد نتائج مطابقة'
                 : `لا يوجد ${label} بعد`}
             </h2>
             <p>
-              {search || filter
-                ? 'جرّب البحث بكلمة مختلفة أو تغيير تصفية الحالة.'
+              {search || filter || hasExtraFilter
+                ? 'جرّب البحث بكلمة مختلفة أو تغيير خيارات التصفية.'
                 : `ابدأ بإضافة أول ${singular} إلى المكتبة.`}
             </p>
-            {!search && !filter && (
+            {!search && !filter && !hasExtraFilter && (
               <button
                 className="button primary"
                 type="button"

@@ -70,8 +70,26 @@ const listQuerySchema = z
     muscleGroup: z.string().trim().max(60).optional(),
     equipment: z.string().trim().max(60).optional(),
     includeArchived: z.enum(['true', 'false']).optional(),
+    paginated: z.enum(['true', 'false']).optional(),
   })
   .strict();
+
+const USED_BY_EXERCISES_SQL = `COALESCE(
+  (
+    SELECT json_agg(row_to_json(u))
+    FROM (
+      SELECT DISTINCT ON (e.id)
+        e.id,
+        e.slug,
+        COALESCE(er.content->>'title', e.slug) AS title
+      FROM exercise_revisions er
+      JOIN exercises e ON e.id = er.exercise_id
+      WHERE er.media_id = m.id AND NOT e.archived
+      ORDER BY e.id, er.version DESC
+    ) u
+  ),
+  '[]'::json
+) AS used_by_exercises`;
 
 function normalizeMetadata(input: MediaMetadataInput): MediaMetadataInput {
   const out: MediaMetadataInput = {};
@@ -145,6 +163,9 @@ export class ContentMediaController {
       duration_seconds:
         rest.duration_seconds == null ? null : Number(rest.duration_seconds),
       usage_count: Number(rest.usage_count ?? 0),
+      used_by_exercises: Array.isArray(rest.used_by_exercises)
+        ? rest.used_by_exercises
+        : [],
       ...(thumbnailUrl ? { thumbnail_url: thumbnailUrl } : {}),
     };
   }
@@ -219,8 +240,9 @@ export class ContentMediaController {
       params.push(q.equipment.toUpperCase());
       where.push(`$${params.length} = ANY(m.equipment)`);
     }
-    params.push(q.limit, q.offset);
-    const rows = await query(
+    const whereSql = where.join(' AND ');
+    const listParams = [...params, q.limit, q.offset];
+    const rowsPromise = query(
       this.db,
       `SELECT m.id,m.mime,m.size,m.status,m.library_archived,m.created_at,
               m.title,m.description,m.muscle_groups,m.equipment,
@@ -229,15 +251,38 @@ export class ContentMediaController {
               (
                 (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
                 (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
-              ) AS usage_count
+              ) AS usage_count,
+              ${USED_BY_EXERCISES_SQL}
        FROM media_assets m
        LEFT JOIN media_assets th
          ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
-       WHERE ${where.join(' AND ')}
+       WHERE ${whereSql}
        ORDER BY m.created_at DESC,m.id
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params,
+       LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+      listParams,
     );
+
+    if (q.paginated === 'true') {
+      const [rows, countRows] = await Promise.all([
+        rowsPromise,
+        query(
+          this.db,
+          `SELECT count(*)::int AS total FROM media_assets m WHERE ${whereSql}`,
+          params,
+        ),
+      ]);
+      const items = await Promise.all(
+        rows.map((row) => this.formatAssetRow(row)),
+      );
+      return {
+        items,
+        total: Number(countRows[0]?.total ?? 0),
+        limit: q.limit,
+        offset: q.offset,
+      };
+    }
+
+    const rows = await rowsPromise;
     return Promise.all(rows.map((row) => this.formatAssetRow(row)));
   }
 
@@ -250,7 +295,8 @@ export class ContentMediaController {
               m.title,m.description,m.muscle_groups,m.equipment,
               m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
               th.storage_key AS thumbnail_storage_key,
-              0 AS usage_count
+              0 AS usage_count,
+              '[]'::json AS used_by_exercises
        FROM media_assets m
        LEFT JOIN media_assets th
          ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
@@ -264,10 +310,18 @@ export class ContentMediaController {
       `SELECT (
          (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=$1) +
          (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=$1)
-       ) AS usage_count`,
+       ) AS usage_count,
+       ${USED_BY_EXERCISES_SQL}
+       FROM media_assets m WHERE m.id=$1`,
       [id],
     );
-    return { ...asset, usage_count: Number(usage?.usage_count ?? 0) };
+    return {
+      ...asset,
+      usage_count: Number(usage?.usage_count ?? 0),
+      used_by_exercises: Array.isArray(usage?.used_by_exercises)
+        ? usage.used_by_exercises
+        : [],
+    };
   }
 
   @Patch(':id')
@@ -298,7 +352,8 @@ export class ContentMediaController {
               (
                 (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
                 (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
-              ) AS usage_count
+              ) AS usage_count,
+              ${USED_BY_EXERCISES_SQL}
        FROM media_assets m
        LEFT JOIN media_assets th
          ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
@@ -315,7 +370,10 @@ export class ContentMediaController {
     return this.db.transaction(async (m) => {
       const [asset] = await query(
         m,
-        `SELECT id FROM media_assets WHERE id=$1 AND library_asset AND owner_user_id IS NULL FOR UPDATE`,
+        `SELECT id, thumbnail_media_id
+         FROM media_assets
+         WHERE id=$1 AND library_asset AND owner_user_id IS NULL
+         FOR UPDATE`,
         [id],
       );
       if (!asset) throw new ApiError('NOT_FOUND', 404);
@@ -334,7 +392,35 @@ export class ContentMediaController {
         `UPDATE media_assets SET library_archived=true WHERE id=$1`,
         [id],
       );
-      return { id, archived: true };
+      let archivedThumbnailId: string | undefined;
+      if (asset.thumbnail_media_id) {
+        const thumbRefs = await query(
+          m,
+          `SELECT id FROM media_assets
+           WHERE thumbnail_media_id=$1 AND id<>$2 AND NOT library_archived
+           UNION ALL
+           SELECT id FROM exercise_revisions WHERE media_id=$1
+           UNION ALL
+           SELECT id FROM food_versions WHERE media_id=$1`,
+          [asset.thumbnail_media_id, id],
+        );
+        if (!thumbRefs.length) {
+          const [archivedThumb] = await query(
+            m,
+            `UPDATE media_assets
+             SET library_archived=true
+             WHERE id=$1 AND library_asset AND owner_user_id IS NULL AND NOT library_archived
+             RETURNING id`,
+            [asset.thumbnail_media_id],
+          );
+          if (archivedThumb) archivedThumbnailId = archivedThumb.id;
+        }
+      }
+      return {
+        id,
+        archived: true,
+        ...(archivedThumbnailId ? { archivedThumbnailId } : {}),
+      };
     });
   }
 }

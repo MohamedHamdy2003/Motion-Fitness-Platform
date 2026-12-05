@@ -1247,6 +1247,8 @@ function ExerciseFields({ api, form, change, update, initialVideo }) {
         <VideoPickerModal
           api={api}
           selectedId={form.mediaId}
+          exerciseMuscles={form.muscleGroups}
+          exerciseEquipment={form.equipment}
           onSelect={attachVideo}
           onClose={() => setPickerOpen(false)}
         />
