@@ -170,6 +170,27 @@ export class ContentMediaController {
     };
   }
 
+  private async getAssetMetadataRow(id: string) {
+    const [row] = await query(
+      this.db,
+      `SELECT m.id,m.mime,m.size,m.status,m.library_archived,m.created_at,
+              m.title,m.description,m.muscle_groups,m.equipment,
+              m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
+              th.storage_key AS thumbnail_storage_key,
+              (
+                (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
+                (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
+              ) AS usage_count,
+              ${USED_BY_EXERCISES_SQL}
+       FROM media_assets m
+       LEFT JOIN media_assets th
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+       WHERE m.id=$1`,
+      [id],
+    );
+    return this.formatAssetRow(row);
+  }
+
   @Post('upload-intents')
   async intent(@Req() req: ApiRequest, @Body() body: unknown) {
     const b = parse(uploadIntentSchema, body);
@@ -199,7 +220,7 @@ export class ContentMediaController {
       if (Object.keys(meta).length > 0) {
         await this.media.updateMetadata(id, meta);
       }
-      return this.get(req, id);
+      return this.getAssetMetadataRow(id);
     }
     const result = await this.media.finalize(
       req.principal.userId,
@@ -343,24 +364,7 @@ export class ContentMediaController {
     );
     if (!existing) throw new ApiError('NOT_FOUND', 404);
     await this.media.updateMetadata(id, meta);
-    const [row] = await query(
-      this.db,
-      `SELECT m.id,m.mime,m.size,m.status,m.library_archived,m.created_at,
-              m.title,m.description,m.muscle_groups,m.equipment,
-              m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
-              th.storage_key AS thumbnail_storage_key,
-              (
-                (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
-                (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
-              ) AS usage_count,
-              ${USED_BY_EXERCISES_SQL}
-       FROM media_assets m
-       LEFT JOIN media_assets th
-         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
-       WHERE m.id=$1`,
-      [id],
-    );
-    return this.formatAssetRow(row);
+    return this.getAssetMetadataRow(id);
   }
 
   @Delete(':id')
