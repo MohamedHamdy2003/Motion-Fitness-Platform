@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   CheckCircle2,
   Copy,
   Plus,
@@ -10,6 +12,7 @@ import {
 } from 'lucide-react';
 import { fetchPage, getCachedReference } from './api';
 import {
+  MEAL_TYPE_OPTIONS,
   dayOrdinal,
   emptyExercise,
   emptyMealSlot,
@@ -789,6 +792,7 @@ function Schedule({
   setLocation,
 }) {
   const [copyDialog, setCopyDialog] = useState(false);
+  const [monthDeleteDialog, setMonthDeleteDialog] = useState(false);
   const safeMonth = Math.min(
     Math.max(0, location.month),
     Math.max(0, form.months.length - 1),
@@ -816,6 +820,24 @@ function Schedule({
   function removeMonth() {
     update((copy) => copy.months.splice(month, 1));
     setLocation({ month: Math.max(0, month - 1), week: 0, day: 0 });
+    setMonthDeleteDialog(false);
+  }
+
+  function moveExercise(from, to) {
+    if (to < 0 || to >= (dayData.workout?.exercises?.length || 0)) return;
+    changeDay((copy) => {
+      const list = copy.workout.exercises;
+      const [moved] = list.splice(from, 1);
+      list.splice(to, 0, moved);
+    });
+  }
+
+  function moveMeal(from, to) {
+    if (to < 0 || to >= dayData.meals.length) return;
+    changeDay((copy) => {
+      const [moved] = copy.meals.splice(from, 1);
+      copy.meals.splice(to, 0, moved);
+    });
   }
 
   function copyWeek() {
@@ -922,7 +944,7 @@ function Schedule({
             aria-label="حذف الشهر الحالي"
             type="button"
             disabled={form.months.length <= 1}
-            onClick={removeMonth}
+            onClick={() => setMonthDeleteDialog(true)}
           >
             <Trash2 size={16} aria-hidden="true" />
             <span>حذف الشهر</span>
@@ -1048,12 +1070,15 @@ function Schedule({
                   <ExercisePrescription
                     key={i}
                     index={i}
+                    total={dayData.workout.exercises.length}
                     item={item}
                     options={exerciseOptions}
                     searchExercises={searchExercises}
                     onChange={(change) =>
                       changeDay((copy) => change(copy.workout.exercises[i]))
                     }
+                    onMoveUp={() => moveExercise(i, i - 1)}
+                    onMoveDown={() => moveExercise(i, i + 1)}
                     onRemove={() =>
                       changeDay((copy) => copy.workout.exercises.splice(i, 1))
                     }
@@ -1088,62 +1113,96 @@ function Schedule({
           </div>
           {dayData.meals.length > 0 && (
             <div className="repeatable-list">
-              {dayData.meals.map((item, i) => (
-                <div key={i} className="repeatable-card">
-                  <div className="repeatable-card-head">
-                    <span className="repeatable-card-title">وجبة {i + 1}</span>
-                    <button
-                      className="remove-btn"
-                      title={`إزالة الوجبة ${i + 1}`}
-                      aria-label={`إزالة الوجبة ${i + 1}`}
-                      type="button"
-                      onClick={() =>
-                        changeDay((copy) => copy.meals.splice(i, 1))
-                      }
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                      <span>إزالة</span>
-                    </button>
+              {dayData.meals.map((item, i) => {
+                const mealTypeOptions =
+                  item.mealType &&
+                  !MEAL_TYPE_OPTIONS.some((opt) => opt.value === item.mealType)
+                    ? [
+                        { value: item.mealType, label: item.mealType },
+                        ...MEAL_TYPE_OPTIONS,
+                      ]
+                    : MEAL_TYPE_OPTIONS;
+                return (
+                  <div key={i} className="repeatable-card">
+                    <div className="repeatable-card-head">
+                      <span className="repeatable-card-title">
+                        وجبة {i + 1}
+                      </span>
+                      <div className="card-head-actions">
+                        <button
+                          type="button"
+                          className="reorder-btn"
+                          title="نقل الوجبة لأعلى"
+                          aria-label={`نقل الوجبة ${i + 1} لأعلى`}
+                          disabled={i === 0}
+                          onClick={() => moveMeal(i, i - 1)}
+                        >
+                          <ArrowUp size={14} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="reorder-btn"
+                          title="نقل الوجبة لأسفل"
+                          aria-label={`نقل الوجبة ${i + 1} لأسفل`}
+                          disabled={i === dayData.meals.length - 1}
+                          onClick={() => moveMeal(i, i + 1)}
+                        >
+                          <ArrowDown size={14} aria-hidden="true" />
+                        </button>
+                        <button
+                          className="remove-btn"
+                          title={`إزالة الوجبة ${i + 1}`}
+                          aria-label={`إزالة الوجبة ${i + 1}`}
+                          type="button"
+                          onClick={() =>
+                            changeDay((copy) => copy.meals.splice(i, 1))
+                          }
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          <span>إزالة</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div className="repeatable-fields meal-slot-fields">
+                      <Field label="الوجبة">
+                        <VersionSelect
+                          value={item.mealVersionId}
+                          items={mealOptions}
+                          loadOptions={searchMeals}
+                          onChange={(value) =>
+                            changeDay((copy) => {
+                              copy.meals[i].mealVersionId = value;
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field label="نوع الوجبة">
+                        <CustomSelect
+                          ariaLabel="نوع الوجبة"
+                          value={item.mealType}
+                          onChange={(value) =>
+                            changeDay((copy) => {
+                              copy.meals[i].mealType = value;
+                            })
+                          }
+                          options={mealTypeOptions}
+                        />
+                      </Field>
+                      <Field label="الموعد">
+                        <input
+                          type="time"
+                          value={item.localTime}
+                          onChange={(event) =>
+                            changeDay((copy) => {
+                              copy.meals[i].localTime = event.target.value;
+                            })
+                          }
+                        />
+                      </Field>
+                    </div>
                   </div>
-                  <div className="repeatable-fields meal-slot-fields">
-                    <Field label="الوجبة">
-                      <VersionSelect
-                        value={item.mealVersionId}
-                        items={mealOptions}
-                        loadOptions={searchMeals}
-                        onChange={(value) =>
-                          changeDay((copy) => {
-                            copy.meals[i].mealVersionId = value;
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field label="نوع الوجبة">
-                      <input
-                        dir="ltr"
-                        maxLength="40"
-                        value={item.mealType}
-                        onChange={(event) =>
-                          changeDay((copy) => {
-                            copy.meals[i].mealType = event.target.value;
-                          })
-                        }
-                      />
-                    </Field>
-                    <Field label="الموعد">
-                      <input
-                        type="time"
-                        value={item.localTime}
-                        onChange={(event) =>
-                          changeDay((copy) => {
-                            copy.meals[i].localTime = event.target.value;
-                          })
-                        }
-                      />
-                    </Field>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
           <div className="section-actions">
@@ -1172,16 +1231,31 @@ function Schedule({
           محتوى الأسبوع الحالي.
         </ConfirmDialog>
       )}
+      {monthDeleteDialog && (
+        <ConfirmDialog
+          title={`حذف ${monthData.title || `الشهر ${month + 1}`}؟`}
+          action="تأكيد حذف الشهر"
+          destructive
+          onConfirm={removeMonth}
+          onCancel={() => setMonthDeleteDialog(false)}
+        >
+          سيتم حذف جميع الأسابيع الأربعة (28 يوماً من التدريبات والوجبات) داخل
+          هذا الشهر من المسودة الحالية.
+        </ConfirmDialog>
+      )}
     </div>
   );
 }
 
 function ExercisePrescription({
   index,
+  total,
   item,
   options,
   searchExercises,
   onChange,
+  onMoveUp,
+  onMoveDown,
   onRemove,
 }) {
   const p = item.prescription;
@@ -1199,16 +1273,38 @@ function ExercisePrescription({
     <div className="repeatable-card">
       <div className="repeatable-card-head">
         <span className="repeatable-card-title">تمرين {index + 1}</span>
-        <button
-          className="remove-btn"
-          title={`إزالة التمرين ${index + 1}`}
-          aria-label={`إزالة التمرين ${index + 1}`}
-          type="button"
-          onClick={onRemove}
-        >
-          <Trash2 size={14} aria-hidden="true" />
-          <span>إزالة</span>
-        </button>
+        <div className="card-head-actions">
+          <button
+            type="button"
+            className="reorder-btn"
+            title="نقل التمرين لأعلى"
+            aria-label={`نقل التمرين ${index + 1} لأعلى`}
+            disabled={index === 0}
+            onClick={onMoveUp}
+          >
+            <ArrowUp size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="reorder-btn"
+            title="نقل التمرين لأسفل"
+            aria-label={`نقل التمرين ${index + 1} لأسفل`}
+            disabled={index >= total - 1}
+            onClick={onMoveDown}
+          >
+            <ArrowDown size={14} aria-hidden="true" />
+          </button>
+          <button
+            className="remove-btn"
+            title={`إزالة التمرين ${index + 1}`}
+            aria-label={`إزالة التمرين ${index + 1}`}
+            type="button"
+            onClick={onRemove}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            <span>إزالة</span>
+          </button>
+        </div>
       </div>
       <div className="repeatable-fields exercise-select-row">
         <Field label="التمرين">

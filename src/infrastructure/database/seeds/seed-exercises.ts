@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 const datasetPath =
   process.env.EXERCISE_DATASET_PATH ??
-  resolve(__dirname, 'data/exercise-library.v1.json');
+  resolve(__dirname, 'data/exercise-library.v2.json');
 
 void db
   .initialize()

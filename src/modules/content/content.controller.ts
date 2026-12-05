@@ -252,6 +252,7 @@ export class ContentController {
         p.includeArchived === undefined
           ? undefined
           : p.includeArchived === 'true',
+      hasVideo: p.hasVideo === undefined ? undefined : p.hasVideo === 'true',
       ids: p.ids,
     });
   }

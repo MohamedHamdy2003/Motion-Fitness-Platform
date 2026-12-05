@@ -69,11 +69,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Full-Body Metabolic A',
-        description: 'Controlled lower-body and horizontal push/pull circuit.',
+        description:
+          'Controlled gym leg press, machine chest press, seated cable row, and core stability.',
         exerciseSlugs: [
-          'bodyweight-squat',
-          'incline-push-up',
-          'one-arm-dumbbell-row',
+          'leg-press',
+          'machine-chest-press',
+          'seated-cable-row',
           'glute-bridge',
           'dead-bug',
         ],
@@ -84,11 +85,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Full-Body Metabolic B',
-        description: 'Posterior chain, overhead press, and core stability.',
+        description:
+          'Goblet squat, posterior chain, machine shoulder press, and calves.',
         exerciseSlugs: [
           'goblet-squat',
           'dumbbell-romanian-deadlift',
-          'dumbbell-overhead-press',
+          'machine-shoulder-press',
           'bird-dog',
           'standing-calf-raise',
         ],
@@ -100,12 +102,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Full-Body Metabolic C',
         description:
-          'Unilateral leg work, upper-body cable pulling, and trunk endurance.',
+          'Unilateral leg work, incline dumbbell press, lat pulldown, and core bracing.',
         exerciseSlugs: [
           'reverse-lunge',
-          'dumbbell-floor-press',
+          'incline-dumbbell-press',
           'lat-pulldown',
-          'glute-bridge',
+          'seated-leg-curl',
           'front-plank',
         ],
         setCount: 3,
@@ -148,13 +150,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Athletic Strength Circuit A',
         description:
-          'Goblet squats, push-ups, lat pulldowns, and core bracing.',
+          'Barbell back squats, bench press, lat pulldowns, and cable crunches.',
         exerciseSlugs: [
-          'goblet-squat',
-          'push-up',
+          'barbell-back-squat',
+          'barbell-bench-press',
           'lat-pulldown',
           'dumbbell-romanian-deadlift',
-          'front-plank',
+          'cable-crunch',
         ],
         setCount: 4,
         repsMin: 8,
@@ -167,8 +169,8 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
         exerciseSlugs: [
           'reverse-lunge',
           'dumbbell-overhead-press',
-          'one-arm-dumbbell-row',
-          'dumbbell-biceps-curl',
+          'seated-cable-row',
+          'barbell-biceps-curl',
           'side-plank',
         ],
         setCount: 4,
@@ -178,12 +180,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Athletic Strength Circuit C',
-        description: 'Posterior chain focus with upper-body volume.',
+        description: 'Posterior chain focus with incline pressing and cables.',
         exerciseSlugs: [
-          'dumbbell-romanian-deadlift',
-          'dumbbell-floor-press',
+          'barbell-hip-thrust',
+          'incline-dumbbell-press',
           'lat-pulldown',
-          'dumbbell-overhead-triceps-extension',
+          'cable-triceps-pushdown',
           'dead-bug',
         ],
         setCount: 4,
@@ -221,11 +223,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Full-Body Session 1',
-        description: 'Squat, horizontal press, row, and core stability.',
+        description:
+          'Leg press, machine chest press, seated cable row, and core stability.',
         exerciseSlugs: [
-          'goblet-squat',
-          'incline-push-up',
-          'one-arm-dumbbell-row',
+          'leg-press',
+          'machine-chest-press',
+          'seated-cable-row',
           'glute-bridge',
           'dead-bug',
         ],
@@ -236,11 +239,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Full-Body Session 2',
-        description: 'Hinge, lunge, vertical press, cable pull, and plank.',
+        description: 'Hinge, lunge, shoulder press, lat pulldown, and plank.',
         exerciseSlugs: [
           'dumbbell-romanian-deadlift',
           'reverse-lunge',
-          'dumbbell-overhead-press',
+          'machine-shoulder-press',
           'lat-pulldown',
           'front-plank',
         ],
@@ -279,11 +282,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Lower Body & Core A',
-        description: 'Squat, hinge, calves, and trunk control.',
+        description: 'Squat, hinge, leg curl, calves, and trunk control.',
         exerciseSlugs: [
           'goblet-squat',
           'dumbbell-romanian-deadlift',
-          'glute-bridge',
+          'seated-leg-curl',
           'standing-calf-raise',
           'dead-bug',
         ],
@@ -296,8 +299,8 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
         title: 'Upper Body Metabolic A',
         description: 'Horizontal push/pull and shoulder/arm work.',
         exerciseSlugs: [
-          'push-up',
-          'one-arm-dumbbell-row',
+          'machine-chest-press',
+          'seated-cable-row',
           'dumbbell-overhead-press',
           'dumbbell-biceps-curl',
           'front-plank',
@@ -309,11 +312,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Lower Body & Core B',
-        description: 'Unilateral legs, glutes, and lateral core stability.',
+        description: 'Leg press, lunges, leg extension, calves, and obliques.',
         exerciseSlugs: [
+          'leg-press',
           'reverse-lunge',
-          'bodyweight-squat',
-          'glute-bridge',
+          'leg-extension',
           'standing-calf-raise',
           'side-plank',
         ],
@@ -325,12 +328,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Upper Body Metabolic B',
         description:
-          'Dumbbell press, cable lat pulldown, triceps, and posterior chain stability.',
+          'Incline dumbbell press, cable lat pulldown, cable triceps, and face pulls.',
         exerciseSlugs: [
-          'dumbbell-floor-press',
+          'incline-dumbbell-press',
           'lat-pulldown',
-          'dumbbell-overhead-triceps-extension',
-          'bird-dog',
+          'cable-triceps-pushdown',
+          'cable-face-pull',
         ],
         setCount: 3,
         repsMin: 10,
@@ -367,12 +370,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Day 1: Lower Body Focus',
-        description: 'Squats, lunges, and calves.',
+        description: 'Leg press, lunges, leg extension, and calves.',
         exerciseSlugs: [
-          'goblet-squat',
+          'leg-press',
           'reverse-lunge',
+          'leg-extension',
           'standing-calf-raise',
-          'dead-bug',
         ],
         setCount: 3,
         repsMin: 10,
@@ -381,12 +384,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Day 2: Upper Push Focus',
-        description: 'Chest, shoulders, and triceps.',
+        description:
+          'Incline press, cable fly, lateral raise, and cable triceps.',
         exerciseSlugs: [
-          'push-up',
-          'dumbbell-floor-press',
-          'dumbbell-overhead-press',
-          'dumbbell-overhead-triceps-extension',
+          'incline-dumbbell-press',
+          'cable-chest-fly',
+          'dumbbell-lateral-raise',
+          'cable-triceps-pushdown',
         ],
         setCount: 3,
         repsMin: 10,
@@ -395,12 +399,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Day 3: Posterior Chain & Core',
-        description: 'Hamstrings, glutes, and trunk stability.',
+        description: 'Hamstrings, glutes, leg curl, and cable core work.',
         exerciseSlugs: [
           'dumbbell-romanian-deadlift',
-          'glute-bridge',
-          'bird-dog',
-          'front-plank',
+          'barbell-hip-thrust',
+          'seated-leg-curl',
+          'cable-crunch',
         ],
         setCount: 3,
         repsMin: 12,
@@ -409,12 +413,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Day 4: Upper Pull & Arms',
-        description: 'Back, rear shoulders, biceps, and core stability.',
+        description: 'Back, rear shoulders, biceps, and cable rows.',
         exerciseSlugs: [
-          'one-arm-dumbbell-row',
           'lat-pulldown',
+          'seated-cable-row',
+          'cable-face-pull',
           'dumbbell-biceps-curl',
-          'front-plank',
         ],
         setCount: 3,
         repsMin: 10,
@@ -423,12 +427,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Day 5: Total Body Metabolic Finisher',
-        description: 'Full-body conditioning circuit.',
+        description: 'Full-body gym conditioning circuit.',
         exerciseSlugs: [
-          'bodyweight-squat',
-          'incline-push-up',
-          'glute-bridge',
-          'side-plank',
+          'goblet-squat',
+          'machine-chest-press',
+          'one-arm-dumbbell-row',
+          'front-plank',
         ],
         setCount: 3,
         repsMin: 12,
@@ -468,11 +472,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Full-Body Strength A',
-        description: 'Goblet squat, floor press, one-arm row, and biceps.',
+        description:
+          'Leg press, barbell bench press, seated cable row, and biceps.',
         exerciseSlugs: [
-          'goblet-squat',
-          'dumbbell-floor-press',
-          'one-arm-dumbbell-row',
+          'leg-press',
+          'barbell-bench-press',
+          'seated-cable-row',
           'dumbbell-biceps-curl',
           'front-plank',
         ],
@@ -484,12 +489,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Full-Body Strength B',
         description:
-          'Romanian deadlift, overhead press, lat pulldown, and triceps.',
+          'Romanian deadlift, machine shoulder press, lat pulldown, and cable triceps.',
         exerciseSlugs: [
           'dumbbell-romanian-deadlift',
-          'dumbbell-overhead-press',
+          'machine-shoulder-press',
           'lat-pulldown',
-          'dumbbell-overhead-triceps-extension',
+          'cable-triceps-pushdown',
           'dead-bug',
         ],
         setCount: 3,
@@ -500,12 +505,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Full-Body Strength C',
         description:
-          'Reverse lunge, push-up, dumbbell row, glutes, and calves.',
+          'Goblet squat, incline dumbbell press, one-arm row, leg curl, and calves.',
         exerciseSlugs: [
-          'reverse-lunge',
-          'push-up',
+          'goblet-squat',
+          'incline-dumbbell-press',
           'one-arm-dumbbell-row',
-          'glute-bridge',
+          'seated-leg-curl',
           'standing-calf-raise',
         ],
         setCount: 3,
@@ -546,12 +551,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Hypertrophy Volume A — Chest, Back & Quads',
-        description: 'Heavy horizontal push/pull and quad focus.',
+        description:
+          'Barbell squats, barbell bench, barbell rows, and cable flyes.',
         exerciseSlugs: [
-          'goblet-squat',
-          'dumbbell-floor-press',
-          'one-arm-dumbbell-row',
-          'push-up',
+          'barbell-back-squat',
+          'barbell-bench-press',
+          'barbell-bent-over-row',
+          'cable-chest-fly',
           'lat-pulldown',
         ],
         setCount: 4,
@@ -565,9 +571,9 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
         exerciseSlugs: [
           'dumbbell-romanian-deadlift',
           'dumbbell-overhead-press',
-          'dumbbell-biceps-curl',
-          'dumbbell-overhead-triceps-extension',
-          'standing-calf-raise',
+          'dumbbell-lateral-raise',
+          'barbell-biceps-curl',
+          'cable-triceps-pushdown',
         ],
         setCount: 4,
         repsMin: 8,
@@ -576,13 +582,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Hypertrophy Volume C — Full-Body Density',
-        description: 'Unilateral legs, upper back, and core stabilization.',
+        description:
+          'Leg press, incline dumbbell press, seated cable row, and core.',
         exerciseSlugs: [
-          'reverse-lunge',
-          'lat-pulldown',
-          'dumbbell-floor-press',
-          'one-arm-dumbbell-row',
-          'side-plank',
+          'leg-press',
+          'incline-dumbbell-press',
+          'seated-cable-row',
+          'seated-leg-curl',
+          'cable-crunch',
         ],
         setCount: 4,
         repsMin: 10,
@@ -620,13 +627,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Upper Body Hypertrophy A',
         description:
-          'Horizontal press, vertical pull, overhead press, and biceps.',
+          'Barbell bench, lat pulldown, overhead press, seated cable row, and biceps.',
         exerciseSlugs: [
-          'dumbbell-floor-press',
+          'barbell-bench-press',
           'lat-pulldown',
           'dumbbell-overhead-press',
-          'one-arm-dumbbell-row',
-          'dumbbell-biceps-curl',
+          'seated-cable-row',
+          'barbell-biceps-curl',
         ],
         setCount: 4,
         repsMin: 8,
@@ -635,13 +642,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Lower Body Hypertrophy A',
-        description: 'Squat focus, posterior chain, calves, and trunk.',
+        description:
+          'Barbell squat, leg curl, leg extension, calves, and core.',
         exerciseSlugs: [
-          'goblet-squat',
-          'dumbbell-romanian-deadlift',
-          'glute-bridge',
+          'barbell-back-squat',
+          'seated-leg-curl',
+          'leg-extension',
           'standing-calf-raise',
-          'front-plank',
+          'cable-crunch',
         ],
         setCount: 4,
         repsMin: 8,
@@ -651,13 +659,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Upper Body Hypertrophy B',
         description:
-          'Push-ups, rows, cable pulldowns, triceps extension, and curls.',
+          'Incline dumbbell press, assisted pull-ups, lateral raises, triceps, and face pulls.',
         exerciseSlugs: [
-          'push-up',
-          'one-arm-dumbbell-row',
-          'lat-pulldown',
-          'dumbbell-overhead-triceps-extension',
-          'dumbbell-biceps-curl',
+          'incline-dumbbell-press',
+          'assisted-pull-up',
+          'dumbbell-lateral-raise',
+          'cable-triceps-pushdown',
+          'cable-face-pull',
         ],
         setCount: 4,
         repsMin: 10,
@@ -666,11 +674,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Lower Body Hypertrophy B',
-        description: 'Unilateral legs, hinge, glutes, and obliques.',
+        description:
+          'Leg press, Romanian deadlift, hip thrust, calves, and side plank.',
         exerciseSlugs: [
-          'reverse-lunge',
+          'leg-press',
           'dumbbell-romanian-deadlift',
-          'bodyweight-squat',
+          'barbell-hip-thrust',
           'standing-calf-raise',
           'side-plank',
         ],
@@ -709,12 +718,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Push — Chest, Shoulders & Triceps',
-        description: 'Pressing movements and triceps isolation.',
+        description:
+          'Barbell bench, incline dumbbell press, lateral raise, and cable triceps.',
         exerciseSlugs: [
-          'dumbbell-floor-press',
-          'dumbbell-overhead-press',
-          'push-up',
-          'dumbbell-overhead-triceps-extension',
+          'barbell-bench-press',
+          'incline-dumbbell-press',
+          'dumbbell-lateral-raise',
+          'cable-triceps-pushdown',
         ],
         setCount: 4,
         repsMin: 8,
@@ -724,12 +734,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Pull — Back, Rear Delts & Biceps',
         description:
-          'Vertical and horizontal pulling, core stability, and elbow flexion.',
+          'Barbell row, lat pulldown, cable face pull, and barbell curls.',
         exerciseSlugs: [
+          'barbell-bent-over-row',
           'lat-pulldown',
-          'one-arm-dumbbell-row',
-          'dumbbell-biceps-curl',
-          'bird-dog',
+          'cable-face-pull',
+          'barbell-biceps-curl',
         ],
         setCount: 4,
         repsMin: 8,
@@ -738,11 +748,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Legs — Quads, Hamstrings, Glutes & Calves',
-        description: 'Complete lower-body development.',
+        description: 'Complete lower-body gym development.',
         exerciseSlugs: [
-          'goblet-squat',
-          'dumbbell-romanian-deadlift',
-          'reverse-lunge',
+          'barbell-back-squat',
+          'leg-press',
+          'seated-leg-curl',
           'standing-calf-raise',
         ],
         setCount: 4,
@@ -752,11 +762,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Upper Body Hypertrophy',
-        description: 'Compound upper-body volume and arms.',
+        description:
+          'Machine chest press, seated cable row, machine shoulder press, and arms.',
         exerciseSlugs: [
-          'incline-push-up',
-          'lat-pulldown',
-          'dumbbell-overhead-press',
+          'machine-chest-press',
+          'seated-cable-row',
+          'machine-shoulder-press',
           'dumbbell-biceps-curl',
         ],
         setCount: 3,
@@ -766,12 +777,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Lower Body & Core Stability',
-        description: 'Glutes, posterior chain, and trunk bracing.',
+        description:
+          'Hip thrust, leg extension, Romanian deadlift, and cable crunch.',
         exerciseSlugs: [
+          'barbell-hip-thrust',
+          'leg-extension',
           'dumbbell-romanian-deadlift',
-          'glute-bridge',
-          'dead-bug',
-          'front-plank',
+          'cable-crunch',
         ],
         setCount: 3,
         repsMin: 10,
@@ -808,11 +820,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Sculpt & Core A',
-        description: 'Lower body, push, and supine core control.',
+        description:
+          'Leg press, machine chest press, hip thrust, and core control.',
         exerciseSlugs: [
-          'goblet-squat',
-          'incline-push-up',
-          'glute-bridge',
+          'leg-press',
+          'machine-chest-press',
+          'barbell-hip-thrust',
           'dead-bug',
           'front-plank',
         ],
@@ -824,11 +837,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Sculpt & Core B',
         description:
-          'Unilateral legs, upper back cable pull, and lateral core.',
+          'Unilateral legs, lat pulldown, lateral raises, and lateral core.',
         exerciseSlugs: [
           'reverse-lunge',
           'lat-pulldown',
-          'dumbbell-overhead-press',
+          'dumbbell-lateral-raise',
           'side-plank',
           'bird-dog',
         ],
@@ -881,11 +894,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Lower Body Sculpt & Glutes',
-        description: 'Squats, lunges, bridges, and calves.',
+        description: 'Leg press, lunges, hip thrust, and calves.',
         exerciseSlugs: [
-          'goblet-squat',
+          'leg-press',
           'reverse-lunge',
-          'glute-bridge',
+          'barbell-hip-thrust',
           'standing-calf-raise',
         ],
         setCount: 3,
@@ -895,11 +908,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Upper Body Posture & Tone',
-        description: 'Push, row, shoulders, and core.',
+        description:
+          'Machine press, seated cable row, lateral raises, and plank.',
         exerciseSlugs: [
-          'push-up',
-          'one-arm-dumbbell-row',
-          'dumbbell-overhead-press',
+          'machine-chest-press',
+          'seated-cable-row',
+          'dumbbell-lateral-raise',
           'front-plank',
         ],
         setCount: 3,
@@ -909,10 +923,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Posterior Chain & Core Definition',
-        description: 'Hamstrings, lower back stability, and obliques.',
+        description:
+          'Hamstrings, leg curl, lower back stability, and obliques.',
         exerciseSlugs: [
           'dumbbell-romanian-deadlift',
-          'glute-bridge',
+          'seated-leg-curl',
           'bird-dog',
           'side-plank',
         ],
@@ -923,12 +938,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Arms, Back & Total Core',
-        description: 'Upper back cable pull, biceps, triceps, and dead bug.',
+        description: 'Lat pulldown, curls, cable triceps, and cable crunch.',
         exerciseSlugs: [
           'lat-pulldown',
           'dumbbell-biceps-curl',
-          'dumbbell-overhead-triceps-extension',
-          'dead-bug',
+          'cable-triceps-pushdown',
+          'cable-crunch',
         ],
         setCount: 3,
         repsMin: 12,
@@ -966,10 +981,10 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       {
         title: 'Endurance Circuit A',
         description:
-          'High-rep squats, incline push-ups, cable pulldowns, and core.',
+          'High-rep leg press, machine chest press, lat pulldowns, and core.',
         exerciseSlugs: [
-          'bodyweight-squat',
-          'incline-push-up',
+          'leg-press',
+          'machine-chest-press',
           'lat-pulldown',
           'glute-bridge',
           'front-plank',
@@ -981,11 +996,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Endurance Circuit B',
-        description: 'Lunges, hinge, overhead press, and quadruped stability.',
+        description:
+          'Lunges, hinge, machine shoulder press, and quadruped stability.',
         exerciseSlugs: [
           'reverse-lunge',
           'dumbbell-romanian-deadlift',
-          'dumbbell-overhead-press',
+          'machine-shoulder-press',
           'bird-dog',
           'standing-calf-raise',
         ],
@@ -996,11 +1012,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Endurance Circuit C',
-        description: 'Goblet squats, push-ups, rows, and trunk stamina.',
+        description:
+          'Goblet squats, push-ups, seated cable rows, and core stamina.',
         exerciseSlugs: [
           'goblet-squat',
           'push-up',
-          'one-arm-dumbbell-row',
+          'seated-cable-row',
           'dead-bug',
           'side-plank',
         ],
@@ -1038,12 +1055,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     workoutFocuses: [
       {
         title: 'Push A',
-        description: 'Chest, shoulders, and triceps.',
+        description:
+          'Barbell bench, overhead press, cable fly, and cable triceps.',
         exerciseSlugs: [
-          'dumbbell-floor-press',
+          'barbell-bench-press',
           'dumbbell-overhead-press',
-          'push-up',
-          'dumbbell-overhead-triceps-extension',
+          'cable-chest-fly',
+          'cable-triceps-pushdown',
         ],
         setCount: 3,
         repsMin: 8,
@@ -1052,12 +1070,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Pull A',
-        description: 'Back, biceps, and core stability.',
+        description: 'Lat pulldown, barbell row, face pull, and barbell curls.',
         exerciseSlugs: [
           'lat-pulldown',
-          'one-arm-dumbbell-row',
-          'dumbbell-biceps-curl',
-          'front-plank',
+          'barbell-bent-over-row',
+          'cable-face-pull',
+          'barbell-biceps-curl',
         ],
         setCount: 3,
         repsMin: 8,
@@ -1066,11 +1084,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Legs A',
-        description: 'Quads, glutes, and calves.',
+        description: 'Barbell squat, leg extension, hip thrust, and calves.',
         exerciseSlugs: [
-          'goblet-squat',
-          'reverse-lunge',
-          'glute-bridge',
+          'barbell-back-squat',
+          'leg-extension',
+          'barbell-hip-thrust',
           'standing-calf-raise',
         ],
         setCount: 3,
@@ -1080,12 +1098,13 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Push B',
-        description: 'Incline push, overhead press, triceps, and core.',
+        description:
+          'Incline dumbbell press, machine shoulder press, lateral raise, and cable crunch.',
         exerciseSlugs: [
-          'incline-push-up',
-          'dumbbell-overhead-press',
-          'dumbbell-floor-press',
-          'front-plank',
+          'incline-dumbbell-press',
+          'machine-shoulder-press',
+          'dumbbell-lateral-raise',
+          'cable-crunch',
         ],
         setCount: 3,
         repsMin: 10,
@@ -1094,10 +1113,11 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Pull B',
-        description: 'Rows, pulldown, curls, and posterior stability.',
+        description:
+          'Assisted pull-up, seated cable row, dumbbell curls, and posterior stability.',
         exerciseSlugs: [
-          'one-arm-dumbbell-row',
-          'lat-pulldown',
+          'assisted-pull-up',
+          'seated-cable-row',
           'dumbbell-biceps-curl',
           'bird-dog',
         ],
@@ -1108,11 +1128,12 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
       },
       {
         title: 'Legs B & Core',
-        description: 'Hinge, squat, and trunk control.',
+        description:
+          'Leg press, Romanian deadlift, seated leg curl, and side plank.',
         exerciseSlugs: [
+          'leg-press',
           'dumbbell-romanian-deadlift',
-          'bodyweight-squat',
-          'dead-bug',
+          'seated-leg-curl',
           'side-plank',
         ],
         setCount: 3,
@@ -1148,7 +1169,7 @@ export async function seedPublishedProgramsAndRuleset(
   if (
     process.env.NODE_ENV !== 'production' &&
     counts.enrollments === 0 &&
-    (counts.ex_revs < 19 ||
+    (counts.ex_revs < 34 ||
       counts.food_revs < 17 ||
       counts.meal_items < 1 ||
       (progCount.count > 0 && counts.workout_ex === 0))
@@ -1162,7 +1183,7 @@ export async function seedPublishedProgramsAndRuleset(
   await seedLookups(db);
   await seedContent(db);
   await importLibrary(db, resolve(__dirname, 'data/nutrition-library.v1.json'));
-  await importLibrary(db, resolve(__dirname, 'data/exercise-library.v1.json'));
+  await importLibrary(db, resolve(__dirname, 'data/exercise-library.v2.json'));
 
   return db.transaction(async (m) => {
     await query(m, 'SELECT pg_advisory_xact_lock(1793448099)');

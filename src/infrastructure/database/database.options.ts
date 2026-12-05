@@ -17,6 +17,7 @@ import { UserPushTokens1793448032000 } from './migrations/1793448032000-UserPush
 import { QueryIndexTuning1793448033000 } from './migrations/1793448033000-QueryIndexTuning';
 import { MatchingRulesRewriteUsageOp1793448034000 } from './migrations/1793448034000-MatchingRulesRewriteUsageOp';
 import { GymOnlyProgramsDropRequiredEquipment1793448035000 } from './migrations/1793448035000-GymOnlyProgramsDropRequiredEquipment';
+import { GymExerciseLibraryAndVideoMetadata1793448036000 } from './migrations/1793448036000-GymExerciseLibraryAndVideoMetadata';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -102,6 +103,7 @@ export function databaseOptions(): DataSourceOptions {
       QueryIndexTuning1793448033000,
       MatchingRulesRewriteUsageOp1793448034000,
       GymOnlyProgramsDropRequiredEquipment1793448035000,
+      GymExerciseLibraryAndVideoMetadata1793448036000,
     ],
     synchronize: false,
     migrationsRun: false,

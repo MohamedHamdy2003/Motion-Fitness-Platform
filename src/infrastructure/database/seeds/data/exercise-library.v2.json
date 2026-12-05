@@ -1,0 +1,725 @@
+{
+  "datasetId": "motion-exercise-library",
+  "version": 2,
+  "ingredients": [],
+  "exercises": [
+    {
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "slug": "bodyweight-squat",
+      "content": {
+        "title": "Bodyweight Squat",
+        "description": "A foundational lower-body squat pattern used in the gym for warm-ups, mobility, and high-rep metabolic conditioning.",
+        "instructions": [
+          "Stand with feet about shoulder-width apart and brace your core.",
+          "Bend at the hips and knees while keeping the whole foot grounded and knees tracking in line with the toes.",
+          "Lower to a controlled depth, then drive through the feet to stand tall."
+        ],
+        "muscleGroups": ["QUADRICEPS", "GLUTES"],
+        "equipment": ["BODYWEIGHT"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "slug": "goblet-squat",
+      "content": {
+        "title": "Goblet Squat",
+        "description": "A front-loaded gym squat holding one dumbbell close to the chest for quad and glute strength.",
+        "instructions": [
+          "Hold one dumbbell vertically against the chest with both hands.",
+          "Stand with feet around shoulder-width apart and brace the trunk.",
+          "Sit the hips down between the legs while keeping the chest tall, then press through the feet to return to standing."
+        ],
+        "muscleGroups": ["QUADRICEPS", "GLUTES", "CORE"],
+        "equipment": ["DUMBBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "slug": "dumbbell-romanian-deadlift",
+      "content": {
+        "title": "Dumbbell Romanian Deadlift",
+        "description": "A gym hip-hinge exercise using dumbbells to develop the hamstrings, glutes, and lower back.",
+        "instructions": [
+          "Stand tall holding dumbbells in front of the thighs, with knees softly bent.",
+          "Push the hips back and lower the weights close to the legs while keeping the spine neutral.",
+          "Stop at full hamstring tension without rounding the back, then drive the hips forward to stand."
+        ],
+        "muscleGroups": ["HAMSTRINGS", "GLUTES", "BACK"],
+        "equipment": ["DUMBBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "slug": "reverse-lunge",
+      "content": {
+        "title": "Dumbbell Reverse Lunge",
+        "description": "A unilateral split-stance lower-body gym exercise stepping backward into a controlled lunge.",
+        "instructions": [
+          "Stand upright holding dumbbells at your sides with feet hip-width apart.",
+          "Step one foot backward and bend both knees under control until the front thigh is near parallel.",
+          "Press through the front foot to return, then alternate legs."
+        ],
+        "muscleGroups": ["QUADRICEPS", "GLUTES", "HAMSTRINGS"],
+        "equipment": ["DUMBBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000005",
+      "slug": "glute-bridge",
+      "content": {
+        "title": "Glute Bridge",
+        "description": "A hip-extension gym exercise targeting the glutes and hamstrings with controlled pelvic alignment.",
+        "instructions": [
+          "Lie on your back in the gym mat area with knees bent and feet flat about hip-width apart.",
+          "Brace the core and drive the hips upward through the heels until the torso forms a straight line.",
+          "Pause briefly at the top with glutes engaged, then lower with control."
+        ],
+        "muscleGroups": ["GLUTES", "HAMSTRINGS", "CORE"],
+        "equipment": ["BODYWEIGHT"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "slug": "standing-calf-raise",
+      "content": {
+        "title": "Standing Calf Raise",
+        "description": "A standing plantar-flexion gym exercise performed on a standing calf machine or raised calf block.",
+        "instructions": [
+          "Position the balls of your feet securely on the standing calf machine platform with shoulder pads resting comfortably.",
+          "Press upward onto the balls of both feet with full ankle extension without rolling outward.",
+          "Lower the heels slowly into a full stretch at the bottom, then repeat."
+        ],
+        "muscleGroups": ["CALVES"],
+        "equipment": ["MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "slug": "push-up",
+      "content": {
+        "title": "Push-Up",
+        "description": "A classic bodyweight horizontal pushing exercise used in gym circuits and chest finishers.",
+        "instructions": [
+          "Place hands slightly wider than shoulder-width with the body aligned from head to heels.",
+          "Brace the core and bend the elbows to lower the chest under control.",
+          "Press through the palms to return without letting the hips sag."
+        ],
+        "muscleGroups": ["CHEST", "TRICEPS", "SHOULDERS", "CORE"],
+        "equipment": ["BODYWEIGHT"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000010",
+      "slug": "one-arm-dumbbell-row",
+      "content": {
+        "title": "One-Arm Dumbbell Row",
+        "description": "A single-arm horizontal pulling exercise supported on a flat gym bench.",
+        "instructions": [
+          "Support one hand and knee on a flat gym bench with a neutral spine.",
+          "Hold a dumbbell in the opposite hand and pull it toward the lower ribs without twisting the torso.",
+          "Lower the dumbbell slowly to full lat stretch, finish the set, then switch sides."
+        ],
+        "muscleGroups": ["BACK", "BICEPS", "REAR_SHOULDERS"],
+        "equipment": ["DUMBBELL", "BENCH"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000012",
+      "slug": "dumbbell-overhead-press",
+      "content": {
+        "title": "Dumbbell Overhead Press",
+        "description": "A vertical pushing gym exercise pressing dumbbells overhead from shoulder level, seated on a bench or standing.",
+        "instructions": [
+          "Sit upright on a bench with back support or stand tall with dumbbells at shoulder height and wrists straight.",
+          "Brace the trunk and press the weights overhead in a controlled path.",
+          "Lower the weights smoothly back to shoulder height without arching the lower back."
+        ],
+        "muscleGroups": ["SHOULDERS", "TRICEPS", "CORE"],
+        "equipment": ["DUMBBELL", "BENCH"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000013",
+      "slug": "dumbbell-biceps-curl",
+      "content": {
+        "title": "Dumbbell Biceps Curl",
+        "description": "A strict elbow-flexion gym isolation exercise holding dumbbells at the sides.",
+        "instructions": [
+          "Stand tall with a dumbbell in each hand, arms by your sides and palms facing forward.",
+          "Curl the weights toward the shoulders while keeping the upper arms pinned close to the torso.",
+          "Lower the dumbbells slowly until the arms are fully extended with control."
+        ],
+        "muscleGroups": ["BICEPS", "FOREARMS"],
+        "equipment": ["DUMBBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000014",
+      "slug": "dumbbell-overhead-triceps-extension",
+      "content": {
+        "title": "Dumbbell Overhead Triceps Extension",
+        "description": "An overhead triceps isolation exercise performed seated on a gym bench or standing with one dumbbell.",
+        "instructions": [
+          "Hold one dumbbell securely with both hands and raise it overhead.",
+          "Keep the upper arms close to the head as you bend the elbows to lower the weight behind the neck under control.",
+          "Extend the elbows smoothly to return the dumbbell overhead without flaring the ribs."
+        ],
+        "muscleGroups": ["TRICEPS"],
+        "equipment": ["DUMBBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000015",
+      "slug": "dead-bug",
+      "content": {
+        "title": "Dead Bug",
+        "description": "A supine core-stability exercise training anti-extension trunk control.",
+        "instructions": [
+          "Lie on your back with arms extended above the shoulders and hips and knees bent at 90 degrees.",
+          "Brace the core gently and extend one arm and the opposite leg while keeping the lower back stable.",
+          "Return to center and alternate sides under full control."
+        ],
+        "muscleGroups": ["CORE"],
+        "equipment": ["BODYWEIGHT"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000016",
+      "slug": "front-plank",
+      "content": {
+        "title": "Front Plank",
+        "description": "An isometric core-bracing exercise supported on the forearms and toes.",
+        "instructions": [
+          "Place forearms parallel with elbows directly beneath the shoulders and extend the legs behind you.",
+          "Align the head, ribs, and hips in a straight line while squeezing the glutes and bracing the core.",
+          "Hold steadily with controlled breathing for the prescribed duration."
+        ],
+        "muscleGroups": ["CORE", "SHOULDERS"],
+        "equipment": ["BODYWEIGHT"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000017",
+      "slug": "side-plank",
+      "content": {
+        "title": "Side Plank",
+        "description": "An isometric lateral core exercise strengthening the obliques and hip stabilizers.",
+        "instructions": [
+          "Lie on one side with the forearm positioned directly under the shoulder.",
+          "Lift the hips until the head, torso, and legs form a straight line.",
+          "Hold while breathing steadily, lower with control, then repeat on the opposite side."
+        ],
+        "muscleGroups": ["CORE", "SHOULDERS", "GLUTES"],
+        "equipment": ["BODYWEIGHT"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000018",
+      "slug": "bird-dog",
+      "content": {
+        "title": "Bird Dog",
+        "description": "A quadruped trunk-stability exercise strengthening core and lower-back coordination.",
+        "instructions": [
+          "Start on hands and knees with hands under shoulders and knees under hips.",
+          "Extend one arm forward and the opposite leg backward while keeping hips square.",
+          "Pause briefly, return slowly, and alternate sides."
+        ],
+        "muscleGroups": ["CORE", "BACK", "GLUTES"],
+        "equipment": ["BODYWEIGHT"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000019",
+      "slug": "lat-pulldown",
+      "content": {
+        "title": "Lat Pulldown",
+        "description": "A vertical cable pulling gym exercise targeting the latissimus dorsi, upper back, and biceps.",
+        "instructions": [
+          "Sit securely under the thigh pad and grip the overhead lat bar slightly wider than shoulder-width.",
+          "Depress the shoulder blades and pull the bar smoothly toward the upper chest without excessive leaning.",
+          "Return the bar overhead slowly to full controlled extension."
+        ],
+        "muscleGroups": ["BACK", "BICEPS", "REAR_SHOULDERS"],
+        "equipment": ["CABLE_MACHINE", "PULL_BAR"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000020",
+      "slug": "barbell-bench-press",
+      "content": {
+        "title": "Barbell Bench Press",
+        "description": "A primary compound horizontal chest press performed with a barbell on a flat gym bench.",
+        "instructions": [
+          "Lie flat on the bench with eyes under the bar, feet planted firmly, and shoulder blades retracted.",
+          "Unrack the barbell with a balanced grip wider than shoulder-width and lower it with control toward the mid-chest.",
+          "Press the bar upward along a smooth path until the elbows reach soft lockout."
+        ],
+        "muscleGroups": ["CHEST", "TRICEPS", "SHOULDERS"],
+        "equipment": ["BARBELL", "BENCH"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000021",
+      "slug": "incline-dumbbell-press",
+      "content": {
+        "title": "Incline Dumbbell Press",
+        "description": "An upper-chest and front-shoulder compound press performed with dumbbells on an incline gym bench.",
+        "instructions": [
+          "Set a gym bench to a 30-degree incline, sit back with shoulder blades braced, and hold dumbbells at upper-chest height.",
+          "Press the dumbbells upward and slightly inward until arms are extended without clanking the weights.",
+          "Lower the dumbbells slowly under control to a comfortable chest stretch."
+        ],
+        "muscleGroups": ["CHEST", "SHOULDERS", "TRICEPS"],
+        "equipment": ["DUMBBELL", "BENCH"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000022",
+      "slug": "machine-chest-press",
+      "content": {
+        "title": "Machine Chest Press",
+        "description": "A guided horizontal chest pressing gym machine ideal for safe progressive overload and beginners.",
+        "instructions": [
+          "Adjust the seat height so the handles align with the mid-chest and plant your feet flat.",
+          "Keep your upper back against the pad and press the handles forward smoothly without locking out hard.",
+          "Return the handles slowly under control without letting the weight stack slam."
+        ],
+        "muscleGroups": ["CHEST", "TRICEPS", "SHOULDERS"],
+        "equipment": ["MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000023",
+      "slug": "cable-chest-fly",
+      "content": {
+        "title": "Cable Chest Fly",
+        "description": "A constant-tension chest isolation exercise performed on a dual-pulley cable station.",
+        "instructions": [
+          "Set both cable pulleys around chest height, step forward into a staggered stance, and maintain a slight bend in the elbows.",
+          "Bring the handles together in a wide arc across the chest while squeezing the pecs.",
+          "Return the arms slowly until you feel a controlled stretch across the chest."
+        ],
+        "muscleGroups": ["CHEST", "SHOULDERS"],
+        "equipment": ["CABLE_MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000024",
+      "slug": "seated-cable-row",
+      "content": {
+        "title": "Seated Cable Row",
+        "description": "A horizontal cable pulling gym exercise building mid-back thickness, lats, and posture.",
+        "instructions": [
+          "Sit upright on the cable row bench with knees softly bent, feet braced on the footrests, and chest tall.",
+          "Pull the handle smoothly toward the lower ribs while drawing the shoulder blades together.",
+          "Extend the arms forward slowly with control without rounding the lower back."
+        ],
+        "muscleGroups": ["BACK", "BICEPS", "REAR_SHOULDERS"],
+        "equipment": ["CABLE_MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000025",
+      "slug": "barbell-bent-over-row",
+      "content": {
+        "title": "Barbell Bent-Over Row",
+        "description": "A heavy free-weight horizontal back exercise using a barbell to train the entire posterior upper body.",
+        "instructions": [
+          "Grip the barbell just outside shoulder-width and hinge forward at the hips with a braced, neutral spine.",
+          "Pull the barbell smoothly toward the lower ribs while driving the elbows back.",
+          "Lower the bar under control to full arm extension before starting the next repetition."
+        ],
+        "muscleGroups": ["BACK", "BICEPS", "REAR_SHOULDERS"],
+        "equipment": ["BARBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000026",
+      "slug": "assisted-pull-up",
+      "content": {
+        "title": "Assisted Pull-Up",
+        "description": "A vertical pulling gym machine exercise building lat width and upper-body pulling strength with adjustable counterweight.",
+        "instructions": [
+          "Select the appropriate counterweight, grip the overhead handles slightly wider than shoulder-width, and kneel or stand on the pad.",
+          "Pull the chest upward toward the bar by driving the elbows down toward the ribs.",
+          "Lower yourself smoothly under control to a full hang."
+        ],
+        "muscleGroups": ["BACK", "BICEPS", "CORE"],
+        "equipment": ["MACHINE", "PULL_BAR"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000027",
+      "slug": "cable-face-pull",
+      "content": {
+        "title": "Cable Face Pull",
+        "description": "A cable upper-back and rear-delt exercise promoting shoulder health and balanced posture.",
+        "instructions": [
+          "Attach a rope handle at upper-chest to eye level and hold it with thumbs pointing back toward you.",
+          "Pull the rope toward the forehead while separating the handles and externally rotating the shoulders.",
+          "Pause briefly with shoulder blades retracted, then return slowly."
+        ],
+        "muscleGroups": ["REAR_SHOULDERS", "BACK"],
+        "equipment": ["CABLE_MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000028",
+      "slug": "barbell-back-squat",
+      "content": {
+        "title": "Barbell Back Squat",
+        "description": "A foundational lower-body compound lift performed with a barbell in a gym squat rack.",
+        "instructions": [
+          "Set the barbell securely across the upper back inside a squat rack, brace the core, and step back into a shoulder-width stance.",
+          "Descend by bending the hips and knees together while keeping knees tracking over toes and chest proud.",
+          "Drive through the midfoot to return upright to the starting position."
+        ],
+        "muscleGroups": ["QUADRICEPS", "GLUTES", "CORE"],
+        "equipment": ["BARBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000029",
+      "slug": "leg-press",
+      "content": {
+        "title": "Leg Press",
+        "description": "A plate-loaded or selectorized gym lower-body pressing machine targeting quads, glutes, and hamstrings.",
+        "instructions": [
+          "Sit firmly against the backrest with feet positioned shoulder-width apart near the middle of the sled.",
+          "Release the safety catches and lower the sled with control while keeping your lower back pressed into the pad.",
+          "Drive through the feet to press the platform back up without locking out the knees hard."
+        ],
+        "muscleGroups": ["QUADRICEPS", "GLUTES", "HAMSTRINGS"],
+        "equipment": ["MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000030",
+      "slug": "leg-extension",
+      "content": {
+        "title": "Leg Extension",
+        "description": "A seated gym machine isolation exercise directly targeting the quadriceps.",
+        "instructions": [
+          "Adjust the backrest so your knees align with the machine pivot and rest the ankle pad comfortably above the feet.",
+          "Extend the knees smoothly to lift the weight until the legs are nearly straight, squeezing the quads.",
+          "Lower the weight slowly under control without letting the stack drop."
+        ],
+        "muscleGroups": ["QUADRICEPS"],
+        "equipment": ["MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000031",
+      "slug": "seated-leg-curl",
+      "content": {
+        "title": "Seated Leg Curl",
+        "description": "A seated gym machine isolation exercise targeting the hamstrings through knee flexion.",
+        "instructions": [
+          "Adjust the backrest and thigh pad so your knees align with the pivot point and legs are secured.",
+          "Curl the lower pad smoothly underneath the seat by flexing the knees with controlled tempo.",
+          "Return the pad slowly to the starting position while maintaining tension."
+        ],
+        "muscleGroups": ["HAMSTRINGS"],
+        "equipment": ["MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000032",
+      "slug": "barbell-hip-thrust",
+      "content": {
+        "title": "Barbell Hip Thrust",
+        "description": "A loaded hip-extension gym exercise performed with upper back braced on a bench for maximum glute development.",
+        "instructions": [
+          "Rest your upper back securely against a flat gym bench with a padded barbell across the hips and feet planted.",
+          "Brace the core and drive the hips upward until the torso is parallel to the floor and shins are vertical.",
+          "Pause briefly with glutes squeezed, then lower the hips under control."
+        ],
+        "muscleGroups": ["GLUTES", "HAMSTRINGS", "CORE"],
+        "equipment": ["BARBELL", "BENCH"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000033",
+      "slug": "dumbbell-lateral-raise",
+      "content": {
+        "title": "Dumbbell Lateral Raise",
+        "description": "A shoulder isolation gym exercise targeting the medial deltoids for shoulder width.",
+        "instructions": [
+          "Stand upright holding dumbbells at your sides with a soft bend in the elbows.",
+          "Raise both arms out to the sides to shoulder height while keeping the torso still.",
+          "Lower the dumbbells slowly under control without swinging."
+        ],
+        "muscleGroups": ["SHOULDERS"],
+        "equipment": ["DUMBBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000034",
+      "slug": "machine-shoulder-press",
+      "content": {
+        "title": "Machine Shoulder Press",
+        "description": "A guided overhead pressing gym machine targeting the shoulders and triceps.",
+        "instructions": [
+          "Adjust the seat height so the handles begin around ear to shoulder level with your back braced against the pad.",
+          "Press the handles overhead smoothly without shrugging the shoulders or arching the lower back.",
+          "Lower the handles slowly back to the starting height."
+        ],
+        "muscleGroups": ["SHOULDERS", "TRICEPS"],
+        "equipment": ["MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000035",
+      "slug": "cable-triceps-pushdown",
+      "content": {
+        "title": "Cable Triceps Pushdown",
+        "description": "A constant-tension cable isolation exercise targeting all heads of the triceps.",
+        "instructions": [
+          "Attach a rope or straight bar to a high cable pulley and stand tall with elbows tucked close to your sides.",
+          "Extend the elbows smoothly to press the attachment downward until the arms are straight.",
+          "Return the handle slowly under control without letting the elbows drift forward."
+        ],
+        "muscleGroups": ["TRICEPS"],
+        "equipment": ["CABLE_MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000036",
+      "slug": "barbell-biceps-curl",
+      "content": {
+        "title": "Barbell Biceps Curl",
+        "description": "A classic free-weight gym biceps exercise using a straight or EZ curl bar.",
+        "instructions": [
+          "Stand upright holding the barbell with an underhand shoulder-width grip and elbows close to your ribs.",
+          "Curl the bar upward smoothly toward the chest without swinging the torso.",
+          "Lower the barbell slowly to full controlled extension."
+        ],
+        "muscleGroups": ["BICEPS", "FOREARMS"],
+        "equipment": ["BARBELL"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    },
+    {
+      "id": "a1000000-0000-4000-8000-000000000037",
+      "slug": "cable-crunch",
+      "content": {
+        "title": "Cable Crunch",
+        "description": "A loaded abdominal flexion exercise performed on a high cable pulley station.",
+        "instructions": [
+          "Kneel in front of a high cable pulley holding a rope attachment securely beside the forehead or temples.",
+          "Keep the hips stationary and flex the spine downward, crunching the ribs toward the pelvis.",
+          "Pause briefly at peak abdominal contraction, then rise slowly under control."
+        ],
+        "muscleGroups": ["CORE"],
+        "equipment": ["CABLE_MACHINE"],
+        "source": {
+          "title": "Motion Gym Exercise Library",
+          "reference": "https://motionkw.tech/library/exercises",
+          "licenseNotes": "Motion-authored gym exercise instructions."
+        },
+        "mediaId": null
+      }
+    }
+  ],
+  "foods": [],
+  "foodSections": [],
+  "mealSections": [],
+  "meals": []
+}
