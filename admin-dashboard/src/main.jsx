@@ -1021,15 +1021,6 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
           <Plus size={18} /> إضافة {section.singular}
         </button>
       </header>
-      {section.key === 'programs' && (
-        <section className="library-banner" aria-labelledby="library-title">
-          <h2 id="library-title">مكتبة البرامج التدريبية</h2>
-          <p>
-            ابنِ برامج متكاملة بالتدريب والتغذية وانشرها ليتم مطابقتها تلقائياً
-            مع المتدربين.
-          </p>
-        </section>
-      )}
       {section.key === 'exercises' && summary && (
         <section
           className="exercise-coverage-bar"

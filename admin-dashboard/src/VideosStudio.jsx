@@ -12,7 +12,6 @@ import {
   Pencil,
   Play,
   Plus,
-  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -1738,19 +1737,6 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
           </p>
         </div>
         <div className="actions">
-          <button
-            type="button"
-            className="button secondary"
-            disabled={fetching}
-            onClick={() => loadVideos({ silent: true })}
-          >
-            <RefreshCw
-              size={16}
-              className={fetching ? 'spin' : undefined}
-              aria-hidden="true"
-            />
-            <span>تحديث</span>
-          </button>
           <button
             type="button"
             className="button secondary"

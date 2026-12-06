@@ -13,6 +13,9 @@ describe('routeToRealtimeTopics', () => {
       'analytics',
     ]);
     expect(
+      routeToRealtimeTopics('DELETE', '/api/v1/admin/programs/123/permanent'),
+    ).toEqual(['programs', 'analytics']);
+    expect(
       routeToRealtimeTopics('PATCH', '/api/v1/admin/users/123/status'),
     ).toEqual(['users', 'analytics']);
     expect(

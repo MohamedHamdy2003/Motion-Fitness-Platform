@@ -1833,7 +1833,6 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER'],
     trainingDaysPerWeek: 2,
-    editorialPriority: 0,
     description: 'Program aggregate integration fixture.',
     intendedAudience: null,
     months: [{ title: 'Month one', weeks }],
@@ -1954,6 +1953,28 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
   expect(new Date(retained.approved_at).toISOString()).toBe(
     approvedHint.body.approved_at,
   );
+
+  const admin2 = await register('admin-delete-check@example.test');
+  const admin2Headers = bearer(admin2.accessToken);
+  await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [admin2.user.id]);
+  const removed = await api
+    .delete(prefix + `/admin/programs/${created.body.id}/permanent`)
+    .set(admin2Headers)
+    .send({});
+  expect(removed.status, removed.text).toBe(200);
+  expect(removed.body).toEqual({ id: created.body.id, deleted: true });
+  expect(
+    (
+      await api
+        .get(prefix + `/admin/programs/${created.body.id}`)
+        .set(admin2Headers)
+    ).status,
+  ).toBe(404);
+  expect(
+    await db.query(`SELECT id FROM program_versions WHERE program_id=$1`, [
+      created.body.id,
+    ]),
+  ).toEqual([]);
 });
 
 it('limits OTP guesses, expires codes and invalidates older codes on resend', async () => {
