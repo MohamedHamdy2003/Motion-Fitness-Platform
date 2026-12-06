@@ -80,6 +80,8 @@ const apiErrorMessages: Record<string, string> = {
     'Every meal item must use a published food section and food.',
   PROGRAM_VERSION_IMMUTABLE:
     'Published program versions cannot be changed. Create a new draft version.',
+  PROGRAM_MUST_BE_ARCHIVED:
+    'Archive a published program before deleting it or its active published version.',
   PROGRAM_PAIR_INVALID:
     'The program and nutrition schedule versions must both be drafts before publication.',
   PROGRAM_WEEK_TRAINING_DAYS_INVALID:

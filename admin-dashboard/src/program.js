@@ -140,7 +140,7 @@ const MONTH_ORDINAL_PATTERN = [...ARABIC_MONTH_ORDINALS]
   .join('|');
 
 const MONTH_PREFIX_WITH_SEP = new RegExp(
-  `^(?:(?:الشهر\\s+(?:${MONTH_ORDINAL_PATTERN}|\\d+))|(?:Month\\s+\\d+))\\s*[:：-]\\s*`,
+  `^(?:(?:الشهر\\s+(?:${MONTH_ORDINAL_PATTERN}|\\d+))|(?:Month\\s+\\d+))\\s*[:：—–-]\\s*`,
   'i',
 );
 
@@ -148,6 +148,25 @@ const MONTH_PREFIX_BARE = new RegExp(
   `^(?:(?:الشهر\\s+(?:${MONTH_ORDINAL_PATTERN}|\\d+))|(?:Month\\s+\\d+))$`,
   'i',
 );
+
+function unwrapOuterParens(value) {
+  let result = value.trim();
+  while (result.startsWith('(') && result.endsWith(')')) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let i = 0; i < result.length; i += 1) {
+      if (result[i] === '(') depth += 1;
+      else if (result[i] === ')') depth -= 1;
+      if (depth === 0 && i < result.length - 1) {
+        wrapsWhole = false;
+        break;
+      }
+    }
+    if (!wrapsWhole) break;
+    result = result.slice(1, -1).trim();
+  }
+  return result;
+}
 
 export function monthOrdinalLabel(index) {
   const ord = ARABIC_MONTH_ORDINALS[index];
@@ -160,25 +179,25 @@ export function extractMonthCustomName(title, { trim = true } = {}) {
   if (!trimmedStart) return '';
   if (MONTH_PREFIX_WITH_SEP.test(trimmedStart)) {
     const rest = trimmedStart.replace(MONTH_PREFIX_WITH_SEP, '');
-    return trim ? rest.trim() : rest;
+    return trim ? unwrapOuterParens(rest) : rest;
   }
   if (MONTH_PREFIX_BARE.test(trimmedStart.trim())) {
     return '';
   }
-  return trim ? trimmedStart.trim() : trimmedStart;
+  return trim ? unwrapOuterParens(trimmedStart) : trimmedStart;
 }
 
 export function formatMonthTitle(index, customName, { trim = true } = {}) {
   const prefix = monthOrdinalLabel(index);
   const raw = String(customName || '');
-  const trimmed = raw.trim();
-  if (!trimmed) return prefix;
-  return `${prefix} : ${trim ? trimmed : raw.replace(/^\s+/, '')}`;
+  const cleaned = unwrapOuterParens(raw);
+  if (!cleaned) return prefix;
+  return `${prefix} - (${trim ? cleaned : raw.replace(/^\s+/, '')})`;
 }
 
-export function emptyMonth(index) {
+export function emptyMonth(index, customName = '') {
   return {
-    title: monthOrdinalLabel(index),
+    title: formatMonthTitle(index, customName),
     weeks: Array.from({ length: 4 }, () => ({
       days: Array.from({ length: 7 }, () => ({ kind: 'REST', meals: [] })),
     })),
@@ -302,6 +321,7 @@ export function validateProgram(form) {
           return {
             ...where,
             day: dayIndex,
+            section: 'workout',
             message: `أضف عنوان التمرين والتعليمات وتمريناً واحداً على الأقل في اليوم ${dayIndex + 1}.`,
           };
         }
@@ -314,6 +334,7 @@ export function validateProgram(form) {
           return {
             ...where,
             day: dayIndex,
+            section: 'meals',
             message: `أكمل بيانات الوجبات في اليوم ${dayIndex + 1}.`,
           };
         }

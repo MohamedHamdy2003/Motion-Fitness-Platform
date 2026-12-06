@@ -6,6 +6,7 @@ import {
   fingerprint,
 } from '../../src/modules/matching/matching.contract';
 import { programHintsRewriteOutput } from '../../src/infrastructure/ai/rewriter.service';
+import { summarizeEnrollmentStats } from '../../src/modules/content/program.service';
 const v = new MatchingResponseValidator();
 describe('matching constraints', () => {
   it('hashes JSONB snapshots without depending on object key order', () => {
@@ -98,5 +99,42 @@ describe('matching constraints', () => {
     expect(enriched.conflicts).toHaveLength(1);
     expect(enriched.improvements).toHaveLength(1);
     expect(enriched.rewrittenText).toContain('[Summary]');
+  });
+  it('aggregates active enrollment countdown stats across program versions', () => {
+    expect(summarizeEnrollmentStats([])).toEqual({
+      totalEnrollments: 0,
+      activeEnrollments: 0,
+      latestEnrollmentStartsOn: null,
+      latestEnrollmentEndsOn: null,
+      earliestDeletableOn: null,
+      daysRemaining: null,
+    });
+    expect(
+      summarizeEnrollmentStats([
+        {
+          totalEnrollments: 3,
+          activeEnrollments: 1,
+          latestEnrollmentStartsOn: '2026-11-20',
+          latestEnrollmentEndsOn: '2026-12-17',
+          earliestDeletableOn: '2026-12-18',
+          daysRemaining: 11,
+        },
+        {
+          totalEnrollments: 2,
+          activeEnrollments: 2,
+          latestEnrollmentStartsOn: '2026-12-05',
+          latestEnrollmentEndsOn: '2027-01-01',
+          earliestDeletableOn: '2027-01-02',
+          daysRemaining: 26,
+        },
+      ]),
+    ).toEqual({
+      totalEnrollments: 5,
+      activeEnrollments: 3,
+      latestEnrollmentStartsOn: '2026-12-05',
+      latestEnrollmentEndsOn: '2027-01-01',
+      earliestDeletableOn: '2027-01-02',
+      daysRemaining: 26,
+    });
   });
 });

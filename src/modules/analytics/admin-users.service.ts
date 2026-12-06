@@ -141,7 +141,7 @@ export class AdminUsersService {
               AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = pe.user_id AND ur.role_code = 'ADMIN')) AS "activeEnrollments",
            (SELECT count(DISTINCT program_id)::integer
             FROM program_versions
-            WHERE status = 'PUBLISHED') AS "publishedPrograms",
+            WHERE status = 'PUBLISHED' AND deleted_at IS NULL) AS "publishedPrograms",
            (SELECT count(DISTINCT upt.user_id)::integer
             FROM user_push_tokens upt
             WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = upt.user_id AND ur.role_code = 'ADMIN')) AS "pushEnabledUsers",

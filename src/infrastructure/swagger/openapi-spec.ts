@@ -1338,7 +1338,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '02. Admin — Programs & Hints',
     summary:
-      'Permanently delete a program (rejected with 409 PROGRAM_IN_USE if referenced by trainee enrollments or history)',
+      'Delete an archived (or draft-only) program. Returns 409 PROGRAM_MUST_BE_ARCHIVED if still live, or 409 PROGRAM_IN_USE with active enrollment countdown details if trainees are still enrolled. Hard-deletes when unused and soft-deletes (retires) once all enrollments finish.',
     auth: 'bearer',
     params: [uuidParam('id', 'Program ID')],
   },
@@ -1348,7 +1348,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '02. Admin — Programs & Hints',
     summary:
-      'Permanently delete a single program version without removing other versions (removes the parent program if it was the last remaining version; returns 409 PROGRAM_VERSION_IN_USE if referenced by trainees)',
+      'Delete a single program version without removing other versions. Active published versions require archiving the program first (409 PROGRAM_MUST_BE_ARCHIVED); versions with active trainees return 409 PROGRAM_VERSION_IN_USE with remaining days and end date. Hard-deletes unused versions and soft-deletes (retires) versions whose enrollments have all ended.',
     auth: 'bearer',
     params: [
       uuidParam('id', 'Program ID'),
