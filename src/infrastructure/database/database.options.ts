@@ -18,6 +18,7 @@ import { QueryIndexTuning1793448033000 } from './migrations/1793448033000-QueryI
 import { MatchingRulesRewriteUsageOp1793448034000 } from './migrations/1793448034000-MatchingRulesRewriteUsageOp';
 import { GymOnlyProgramsDropRequiredEquipment1793448035000 } from './migrations/1793448035000-GymOnlyProgramsDropRequiredEquipment';
 import { GymExerciseLibraryAndVideoMetadata1793448036000 } from './migrations/1793448036000-GymExerciseLibraryAndVideoMetadata';
+import { DropEditorialPriorityAndAllowProgramDelete1793448037000 } from './migrations/1793448037000-DropEditorialPriorityAndAllowProgramDelete';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -104,6 +105,7 @@ export function databaseOptions(): DataSourceOptions {
       MatchingRulesRewriteUsageOp1793448034000,
       GymOnlyProgramsDropRequiredEquipment1793448035000,
       GymExerciseLibraryAndVideoMetadata1793448036000,
+      DropEditorialPriorityAndAllowProgramDelete1793448037000,
     ],
     synchronize: false,
     migrationsRun: false,

@@ -19,7 +19,6 @@ type ProgramSpec = {
   idealLevel: 'BEGINNER' | 'INTERMEDIATE' | 'ADVANCED';
   supportedLevels: string[];
   trainingDaysPerWeek: 2 | 3 | 4 | 5 | 6;
-  editorialPriority: number;
   description: string;
   intendedAudience: string;
   hintText: string;
@@ -50,7 +49,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE'],
     trainingDaysPerWeek: 3,
-    editorialPriority: 10,
     description:
       'A structured 3-day full-body gym fat loss program emphasizing joint-friendly machine, cable, and free-weight movements, steady calorie expenditure, and controlled progressions.',
     intendedAudience:
@@ -130,7 +128,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
-    editorialPriority: 8,
     description:
       'Higher-intensity 3-day gym resistance training program designed to preserve lean muscle tissue while reducing body fat through heavy compound dumbbell, bench, and cable lifts.',
     intendedAudience:
@@ -208,7 +205,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 2,
-    editorialPriority: 9,
     description:
       'Time-efficient 2-day full-body gym fat loss program covering all major movement patterns twice weekly with free weights and cables, paired with a consistent 7-day nutrition plan.',
     intendedAudience:
@@ -267,7 +263,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 4,
-    editorialPriority: 9,
     description:
       'Four-day upper/lower gym metabolic split maximizing weekly work output and recovery while supporting consistent fat loss with structured gym strength sessions.',
     intendedAudience:
@@ -355,7 +350,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 5,
-    editorialPriority: 8,
     description:
       'Five-day high-frequency gym conditioning and resistance program with managed daily volume for consistent daily energy expenditure.',
     intendedAudience:
@@ -454,7 +448,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE'],
     trainingDaysPerWeek: 3,
-    editorialPriority: 10,
     description:
       'Foundational 3-day full-body gym hypertrophy and strength program training every major muscle group three times per week with compound free-weight and cable lifts plus protein-rich meals.',
     intendedAudience:
@@ -533,7 +526,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'ADVANCED',
     supportedLevels: ['INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
-    editorialPriority: 9,
     description:
       'High-volume 3-day gym hypertrophy specialization program for experienced lifters seeking maximum muscular hypertrophy within a 3-day weekly gym schedule.',
     intendedAudience:
@@ -611,7 +603,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 4,
-    editorialPriority: 10,
     description:
       'Classic 4-day Upper/Lower gym hypertrophy program balancing mechanical tension and metabolic volume across two upper-body and two lower-body gym sessions per week.',
     intendedAudience:
@@ -703,7 +694,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'ADVANCED',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 5,
-    editorialPriority: 10,
     description:
       'High-volume 5-day hybrid gym Push/Pull/Legs + Upper/Lower split designed for dedicated muscle growth and progressive gym strength.',
     intendedAudience:
@@ -805,7 +795,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
-    editorialPriority: 10,
     description:
       'Balanced 3-day full-body gym toning, posture, and core definition program combining moderate gym resistance training with core stability.',
     intendedAudience:
@@ -880,7 +869,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 4,
-    editorialPriority: 10,
     description:
       'Four-day gym functional fitness and toning program pairing upper/lower gym sculpting with core endurance.',
     intendedAudience:
@@ -965,7 +953,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
-    editorialPriority: 10,
     description:
       'Three-day high-repetition gym muscular endurance and stamina program with short rest periods to elevate cardiovascular and muscular work capacity.',
     intendedAudience:
@@ -1041,7 +1028,6 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
     idealLevel: 'ADVANCED',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 6,
-    editorialPriority: 10,
     description:
       'Six-day Push/Pull/Legs twice-weekly gym training schedule with structured nutrition for high-frequency gym athletes.',
     intendedAudience:
@@ -1279,9 +1265,9 @@ export async function seedPublishedProgramsAndRuleset(
         m,
         `INSERT INTO program_versions(
            id,program_id,version,title,primary_goal,ideal_level,
-           training_days_per_week,editorial_priority,description,
+           training_days_per_week,description,
            intended_audience,nutrition_plan_version_id
-         ) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,$10)`,
+         ) VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9)`,
         [
           versionId,
           programId,
@@ -1289,7 +1275,6 @@ export async function seedPublishedProgramsAndRuleset(
           spec.primaryGoal,
           spec.idealLevel,
           spec.trainingDaysPerWeek,
-          spec.editorialPriority,
           spec.description,
           spec.intendedAudience,
           nutritionVersionId,

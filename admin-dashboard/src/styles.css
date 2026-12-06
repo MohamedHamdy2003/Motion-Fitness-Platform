@@ -1069,8 +1069,7 @@ fieldset,
   margin-top: 14px;
 }
 
-.service-band,
-.library-banner {
+.service-band {
   background: var(--brand-secondary);
   border: 1px solid var(--brand-border-soft);
   padding: 18px 22px;
@@ -1081,16 +1080,46 @@ fieldset,
   gap: 4px;
 }
 
-.library-banner h2 {
-  font-size: 17px;
-  margin: 0;
-  color: var(--brand-text);
+.month-title-input {
+  display: flex;
+  align-items: stretch;
+  min-height: 46px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--brand-border);
+  background: var(--surface-input);
+  overflow: hidden;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 
-.library-banner p {
-  margin: 0;
-  font-size: 14px;
-  color: var(--brand-muted);
+.month-title-input:focus-within {
+  border-color: var(--brand-primary-ink);
+  box-shadow: var(--focus-ring);
+}
+
+.month-title-prefix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  background: var(--surface-subtle);
+  border-inline-end: 1px solid var(--brand-border-soft);
+  color: var(--brand-primary-ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.month-title-input input {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  min-height: 44px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .notice {

@@ -120,9 +120,65 @@ export function emptyMealSlot() {
   return { mealType: 'LUNCH', localTime: '12:00', mealVersionId: '' };
 }
 
+export const ARABIC_MONTH_ORDINALS = [
+  'الأول',
+  'الثاني',
+  'الثالث',
+  'الرابع',
+  'الخامس',
+  'السادس',
+  'السابع',
+  'الثامن',
+  'التاسع',
+  'العاشر',
+  'الحادي عشر',
+  'الثاني عشر',
+];
+
+const MONTH_ORDINAL_PATTERN = [...ARABIC_MONTH_ORDINALS]
+  .sort((a, b) => b.length - a.length)
+  .join('|');
+
+const MONTH_PREFIX_WITH_SEP = new RegExp(
+  `^(?:(?:الشهر\\s+(?:${MONTH_ORDINAL_PATTERN}|\\d+))|(?:Month\\s+\\d+))\\s*[:：-]\\s*`,
+  'i',
+);
+
+const MONTH_PREFIX_BARE = new RegExp(
+  `^(?:(?:الشهر\\s+(?:${MONTH_ORDINAL_PATTERN}|\\d+))|(?:Month\\s+\\d+))$`,
+  'i',
+);
+
+export function monthOrdinalLabel(index) {
+  const ord = ARABIC_MONTH_ORDINALS[index];
+  return ord ? `الشهر ${ord}` : `الشهر ${index + 1}`;
+}
+
+export function extractMonthCustomName(title, { trim = true } = {}) {
+  const raw = String(title || '');
+  const trimmedStart = raw.replace(/^\s+/, '');
+  if (!trimmedStart) return '';
+  if (MONTH_PREFIX_WITH_SEP.test(trimmedStart)) {
+    const rest = trimmedStart.replace(MONTH_PREFIX_WITH_SEP, '');
+    return trim ? rest.trim() : rest;
+  }
+  if (MONTH_PREFIX_BARE.test(trimmedStart.trim())) {
+    return '';
+  }
+  return trim ? trimmedStart.trim() : trimmedStart;
+}
+
+export function formatMonthTitle(index, customName, { trim = true } = {}) {
+  const prefix = monthOrdinalLabel(index);
+  const raw = String(customName || '');
+  const trimmed = raw.trim();
+  if (!trimmed) return prefix;
+  return `${prefix} : ${trim ? trimmed : raw.replace(/^\s+/, '')}`;
+}
+
 export function emptyMonth(index) {
   return {
-    title: `الشهر ${index + 1}`,
+    title: monthOrdinalLabel(index),
     weeks: Array.from({ length: 4 }, () => ({
       days: Array.from({ length: 7 }, () => ({ kind: 'REST', meals: [] })),
     })),
@@ -153,7 +209,6 @@ export function emptyProgram() {
     idealLevel: '',
     supportedLevels: [],
     trainingDaysPerWeek: 3,
-    editorialPriority: 0,
     intendedAudience: null,
     months: [emptyMonth(0)],
   };
@@ -169,7 +224,6 @@ export function fromProgram(data) {
     idealLevel: data.ideal_level,
     supportedLevels: data.supported_levels || [],
     trainingDaysPerWeek: data.training_days_per_week,
-    editorialPriority: data.editorial_priority,
     intendedAudience: data.intended_audience || null,
     months: data.months.map((month) => ({
       title: month.title,
