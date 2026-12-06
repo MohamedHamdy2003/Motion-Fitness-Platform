@@ -397,7 +397,7 @@ export class AnalyticsService
            (SELECT count(*)::integer FROM users u WHERE u.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_code='ADMIN')) AS "activeUsers",
            (SELECT count(*)::integer FROM user_profiles WHERE onboarded_at IS NOT NULL) AS "onboardedUsers",
            (SELECT count(*)::integer FROM program_enrollments WHERE ended_at IS NULL) AS "activeEnrollments",
-           (SELECT count(DISTINCT program_id)::integer FROM program_versions WHERE status='PUBLISHED') AS "publishedPrograms",
+           (SELECT count(DISTINCT program_id)::integer FROM program_versions WHERE status='PUBLISHED' AND deleted_at IS NULL) AS "publishedPrograms",
            (SELECT count(*)::integer FROM workout_sessions WHERE status='COMPLETED' AND completed_at >= now() - ($1 * interval '1 day')) AS "completedWorkouts",
            (SELECT count(*)::integer FROM scheduled_meals WHERE status='COMPLETED' AND completed_at >= now() - ($1 * interval '1 day')) AS "completedMeals",
            (SELECT count(*)::integer FROM user_check_ins WHERE created_at >= now() - ($1 * interval '1 day')) AS "checkIns"`,

@@ -8,6 +8,70 @@ import { ProgramAggregate } from './program.dto';
 
 type Actor = { userId: string };
 
+export type EnrollmentWindowStats = {
+  totalEnrollments: number;
+  activeEnrollments: number;
+  latestEnrollmentStartsOn: string | null;
+  latestEnrollmentEndsOn: string | null;
+  earliestDeletableOn: string | null;
+  daysRemaining: number | null;
+};
+
+const EMPTY_ENROLLMENT_STATS: EnrollmentWindowStats = {
+  totalEnrollments: 0,
+  activeEnrollments: 0,
+  latestEnrollmentStartsOn: null,
+  latestEnrollmentEndsOn: null,
+  earliestDeletableOn: null,
+  daysRemaining: null,
+};
+
+export function summarizeEnrollmentStats(
+  items: EnrollmentWindowStats[],
+): EnrollmentWindowStats {
+  let totalEnrollments = 0;
+  let activeEnrollments = 0;
+  let latestEnrollmentStartsOn: string | null = null;
+  let latestEnrollmentEndsOn: string | null = null;
+  let earliestDeletableOn: string | null = null;
+  let daysRemaining: number | null = null;
+
+  for (const item of items) {
+    totalEnrollments += item.totalEnrollments;
+    activeEnrollments += item.activeEnrollments;
+    if (
+      item.latestEnrollmentStartsOn &&
+      (!latestEnrollmentStartsOn ||
+        item.latestEnrollmentStartsOn > latestEnrollmentStartsOn)
+    ) {
+      latestEnrollmentStartsOn = item.latestEnrollmentStartsOn;
+    }
+    if (
+      item.latestEnrollmentEndsOn &&
+      (!latestEnrollmentEndsOn ||
+        item.latestEnrollmentEndsOn > latestEnrollmentEndsOn)
+    ) {
+      latestEnrollmentEndsOn = item.latestEnrollmentEndsOn;
+      earliestDeletableOn = item.earliestDeletableOn;
+    }
+    if (
+      item.daysRemaining !== null &&
+      (daysRemaining === null || item.daysRemaining > daysRemaining)
+    ) {
+      daysRemaining = item.daysRemaining;
+    }
+  }
+
+  return {
+    totalEnrollments,
+    activeEnrollments,
+    latestEnrollmentStartsOn,
+    latestEnrollmentEndsOn,
+    earliestDeletableOn,
+    daysRemaining,
+  };
+}
+
 @Injectable()
 export class ProgramService {
   constructor(
@@ -30,7 +94,7 @@ export class ProgramService {
     } = {},
   ) {
     const params: unknown[] = [];
-    const conditions: string[] = [];
+    const conditions: string[] = ['p.deleted_at IS NULL'];
 
     if (filters.status === 'ARCHIVED') {
       conditions.push('p.archived');
@@ -49,7 +113,7 @@ export class ProgramService {
     }
 
     const whereClause = `WHERE ${conditions.join(' AND ')}`;
-    const baseFrom = `FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id ORDER BY version DESC LIMIT 1) pv ON true ${whereClause}`;
+    const baseFrom = `FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) pv ON true ${whereClause}`;
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
@@ -79,7 +143,7 @@ export class ProgramService {
   private async readProgram(manager: EntityManager, id: string) {
     const [program] = await query(
       manager,
-      `SELECT p.*,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.description,pv.intended_audience,pv.nutrition_plan_version_id,pv.approved_hint_version_id,npv.duration_days,(SELECT count(*)::int FROM program_enrollments pe JOIN program_versions pv_all ON pv_all.id=pe.program_version_id WHERE pv_all.program_id=p.id) AS enrollment_count FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id ORDER BY version DESC LIMIT 1) pv ON true JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id WHERE p.id=$1`,
+      `SELECT p.*,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.description,pv.intended_audience,pv.nutrition_plan_version_id,pv.approved_hint_version_id,npv.duration_days,(SELECT count(*)::int FROM program_enrollments pe JOIN program_versions pv_all ON pv_all.id=pe.program_version_id WHERE pv_all.program_id=p.id AND pv_all.deleted_at IS NULL) AS enrollment_count FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) pv ON true JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id WHERE p.id=$1 AND p.deleted_at IS NULL`,
       [id],
     );
     if (!program) throw new ApiError('NOT_FOUND', 404);
@@ -88,15 +152,48 @@ export class ProgramService {
       `SELECT * FROM program_hint_versions WHERE program_version_id=$1 ORDER BY version`,
       [program.version_id],
     );
-    program.versions = await query(
+    const rawVersions = await query(
       manager,
-      `SELECT pv.id, pv.version, pv.status, pv.title, pv.created_at,
-              (SELECT count(*)::int FROM program_enrollments pe WHERE pe.program_version_id = pv.id) AS enrollment_count
+      `SELECT pv.id, pv.version, pv.status, pv.title, pv.created_at
        FROM program_versions pv
-       WHERE pv.program_id = $1
+       WHERE pv.program_id = $1 AND pv.deleted_at IS NULL
        ORDER BY pv.version DESC`,
       [id],
     );
+    const versionIds = rawVersions.map((v) => v.id as string);
+    const statsByVersion = await this.getActiveEnrollmentStats(
+      manager,
+      versionIds,
+    );
+    const livePublishedId = program.archived
+      ? null
+      : (rawVersions.find((v) => v.status === 'PUBLISHED')?.id ?? null);
+    program.versions = rawVersions.map((v) => {
+      const stats =
+        statsByVersion.get(v.id as string) ?? EMPTY_ENROLLMENT_STATS;
+      const isLivePublished = Boolean(
+        livePublishedId && v.id === livePublishedId,
+      );
+      return {
+        ...v,
+        enrollment_count: stats.totalEnrollments,
+        active_enrollment_count: stats.activeEnrollments,
+        latest_enrollment_starts_on: stats.latestEnrollmentStartsOn,
+        latest_enrollment_ends_on: stats.latestEnrollmentEndsOn,
+        earliest_deletable_on: stats.earliestDeletableOn,
+        days_remaining: stats.daysRemaining,
+        is_live_published: isLivePublished,
+        requires_archive: isLivePublished,
+        deletion_mode: stats.totalEnrollments > 0 ? 'SOFT' : 'HARD',
+      };
+    });
+    const programStats = summarizeEnrollmentStats([...statsByVersion.values()]);
+    program.active_enrollment_count = programStats.activeEnrollments;
+    program.latest_enrollment_starts_on = programStats.latestEnrollmentStartsOn;
+    program.latest_enrollment_ends_on = programStats.latestEnrollmentEndsOn;
+    program.earliest_deletable_on = programStats.earliestDeletableOn;
+    program.days_remaining = programStats.daysRemaining;
+    program.has_live_published_version = Boolean(livePublishedId);
     const schedule = await query(
       manager,
       `SELECT mp.id AS month_id,mp.position AS month_position,mp.title AS month_title,w.id AS week_id,w.position AS week_position,d.id AS day_id,d.position AS day_position,d.kind,d.workout_revision_id,d.nutrition_template_day_id,wr.title AS workout_title,wr.description AS workout_description FROM monthly_plans mp LEFT JOIN plan_weeks w ON w.monthly_plan_id=mp.id LEFT JOIN plan_days d ON d.week_id=w.id LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id WHERE mp.program_version_id=$1 ORDER BY mp.position,w.position,d.position`,
@@ -177,13 +274,13 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [program] = await query(
         m,
-        `SELECT * FROM programs WHERE id=$1 AND NOT archived FOR UPDATE`,
+        `SELECT * FROM programs WHERE id=$1 AND NOT archived AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!program) throw new ApiError('NOT_FOUND', 404);
       const [current] = await query(
         m,
-        `SELECT * FROM program_versions WHERE program_id=$1 ORDER BY version DESC LIMIT 1 FOR UPDATE`,
+        `SELECT * FROM program_versions WHERE program_id=$1 AND deleted_at IS NULL ORDER BY version DESC LIMIT 1 FOR UPDATE`,
         [id],
       );
       if (!current) throw new ApiError('NOT_FOUND', 404);
@@ -193,7 +290,17 @@ export class ProgramService {
         [current.nutrition_plan_version_id],
       );
       if (current.status === 'PUBLISHED') {
-        await this.createVersion(m, id, current.version + 1, input);
+        const [maxVer] = await query(
+          m,
+          `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM program_versions WHERE program_id=$1`,
+          [id],
+        );
+        await this.createVersion(
+          m,
+          id,
+          Number(maxVer?.max_version ?? current.version) + 1,
+          input,
+        );
         return id;
       }
       if (current.status !== 'DRAFT' || nutrition.status !== 'DRAFT')
@@ -222,13 +329,13 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [program] = await query(
         m,
-        `SELECT * FROM programs WHERE id=$1 AND NOT archived FOR UPDATE`,
+        `SELECT * FROM programs WHERE id=$1 AND NOT archived AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!program) throw new ApiError('NOT_FOUND', 404);
       const [version] = await query(
         m,
-        `SELECT * FROM program_versions WHERE program_id=$1 ORDER BY version DESC LIMIT 1 FOR UPDATE`,
+        `SELECT * FROM program_versions WHERE program_id=$1 AND deleted_at IS NULL ORDER BY version DESC LIMIT 1 FOR UPDATE`,
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
@@ -267,13 +374,13 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [program] = await query(
         m,
-        `SELECT * FROM programs WHERE id=$1 FOR UPDATE`,
+        `SELECT * FROM programs WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!program) throw new ApiError('NOT_FOUND', 404);
       const [version] = await query(
         m,
-        `SELECT * FROM program_versions WHERE program_id=$1 ORDER BY version DESC LIMIT 1 FOR UPDATE`,
+        `SELECT * FROM program_versions WHERE program_id=$1 AND deleted_at IS NULL ORDER BY version DESC LIMIT 1 FOR UPDATE`,
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
@@ -281,6 +388,81 @@ export class ProgramService {
       await query(m, `UPDATE programs SET archived=true WHERE id=$1`, [id]);
     });
     return this.get(id);
+  }
+
+  private async getActiveEnrollmentStats(
+    m: EntityManager,
+    versionIds: string[],
+  ): Promise<Map<string, EnrollmentWindowStats>> {
+    const result = new Map<string, EnrollmentWindowStats>();
+    if (!versionIds.length) return result;
+    const rows = await query(
+      m,
+      `WITH version_months AS (
+         SELECT mp.program_version_id, count(*)::int AS month_count
+         FROM monthly_plans mp
+         WHERE mp.program_version_id = ANY($1::uuid[])
+         GROUP BY mp.program_version_id
+       ),
+       enrollment_bounds AS (
+         SELECT
+           pe.id,
+           pe.program_version_id,
+           pe.starts_on,
+           pe.ended_at,
+           (now() AT TIME ZONE pe.timezone)::date AS local_today,
+           GREATEST(
+             (pe.starts_on + GREATEST(npv.duration_days - 1, 0)),
+             COALESCE(
+               (SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id = pe.id),
+               pe.starts_on
+             )
+           ) AS expected_end_date,
+           COALESCE(vm.month_count, 0) AS total_months,
+           (SELECT count(*)::int FROM completed_training_months ctm WHERE ctm.enrollment_id = pe.id) AS completed_months
+         FROM program_enrollments pe
+         JOIN program_versions pv ON pv.id = pe.program_version_id
+         JOIN nutrition_plan_versions npv ON npv.id = pv.nutrition_plan_version_id
+         LEFT JOIN version_months vm ON vm.program_version_id = pv.id
+         WHERE pe.program_version_id = ANY($1::uuid[])
+       ),
+       active_bounds AS (
+         SELECT *
+         FROM enrollment_bounds
+         WHERE ended_at IS NULL
+           AND (total_months = 0 OR completed_months < total_months)
+           AND expected_end_date >= local_today
+       )
+       SELECT
+         eb.program_version_id,
+         count(eb.id)::int AS total_enrollments,
+         count(ab.id)::int AS active_enrollments,
+         to_char(MAX(ab.starts_on), 'YYYY-MM-DD') AS latest_enrollment_starts_on,
+         to_char(MAX(ab.expected_end_date), 'YYYY-MM-DD') AS latest_enrollment_ends_on,
+         to_char((MAX(ab.expected_end_date) + 1), 'YYYY-MM-DD') AS earliest_deletable_on,
+         MAX(GREATEST(0, (ab.expected_end_date - ab.local_today)::int)) AS days_remaining
+       FROM enrollment_bounds eb
+       LEFT JOIN active_bounds ab ON ab.id = eb.id
+       GROUP BY eb.program_version_id`,
+      [versionIds],
+    );
+    for (const row of rows) {
+      result.set(row.program_version_id as string, {
+        totalEnrollments: Number(row.total_enrollments ?? 0),
+        activeEnrollments: Number(row.active_enrollments ?? 0),
+        latestEnrollmentStartsOn:
+          (row.latest_enrollment_starts_on as string | null) ?? null,
+        latestEnrollmentEndsOn:
+          (row.latest_enrollment_ends_on as string | null) ?? null,
+        earliestDeletableOn:
+          (row.earliest_deletable_on as string | null) ?? null,
+        daysRemaining:
+          row.days_remaining === null || row.days_remaining === undefined
+            ? null
+            : Number(row.days_remaining),
+      });
+    }
+    return result;
   }
 
   private async versionsInUse(
@@ -497,43 +679,94 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [program] = await query(
         m,
-        `SELECT id FROM programs WHERE id=$1 FOR UPDATE`,
+        `SELECT id, archived FROM programs WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!program) throw new ApiError('NOT_FOUND', 404);
 
       const [target] = await query(
         m,
-        `SELECT id, version, nutrition_plan_version_id
+        `SELECT id, version, status, nutrition_plan_version_id
          FROM program_versions
-         WHERE id=$1 AND program_id=$2
+         WHERE id=$1 AND program_id=$2 AND deleted_at IS NULL
          FOR UPDATE`,
         [versionId, id],
       );
       if (!target) throw new ApiError('NOT_FOUND', 404);
 
-      const nutritionIds = target.nutrition_plan_version_id
-        ? [target.nutrition_plan_version_id as string]
-        : [];
-      if (await this.versionsInUse(m, [versionId], nutritionIds)) {
+      if (!program.archived && target.status === 'PUBLISHED') {
+        const [live] = await query(
+          m,
+          `SELECT id
+           FROM program_versions
+           WHERE program_id=$1 AND deleted_at IS NULL AND status='PUBLISHED'
+           ORDER BY version DESC
+           LIMIT 1`,
+          [id],
+        );
+        if (live?.id === target.id) {
+          throw new ApiError(
+            'PROGRAM_MUST_BE_ARCHIVED',
+            409,
+            'Archive this published program before deleting its active published version.',
+          );
+        }
+      }
+
+      const statsMap = await this.getActiveEnrollmentStats(m, [versionId]);
+      const stats = statsMap.get(versionId) ?? EMPTY_ENROLLMENT_STATS;
+      if (stats.activeEnrollments > 0) {
         throw new ApiError(
           'PROGRAM_VERSION_IN_USE',
           409,
-          'This program version cannot be permanently deleted because trainee enrollments or training history reference it.',
+          `This program version has ${stats.activeEnrollments} active trainee enrollment(s). Latest enrollment ends on ${stats.latestEnrollmentEndsOn ?? 'unknown'} (${stats.daysRemaining ?? 0} day(s) remaining).`,
+          stats,
         );
       }
 
-      await this.deleteVersionRows(m, [versionId], nutritionIds);
+      const nutritionIds = target.nutrition_plan_version_id
+        ? [target.nutrition_plan_version_id as string]
+        : [];
+      const hasHistory = await this.versionsInUse(m, [versionId], nutritionIds);
+      const deletionMode: 'HARD' | 'SOFT' = hasHistory ? 'SOFT' : 'HARD';
 
-      const [remaining] = await query(
+      if (deletionMode === 'SOFT') {
+        await query(m, `SET LOCAL motion.allow_program_delete = 'on'`);
+        await query(
+          m,
+          `UPDATE program_versions SET deleted_at=now() WHERE id=$1`,
+          [versionId],
+        );
+      } else {
+        await this.deleteVersionRows(m, [versionId], nutritionIds);
+      }
+
+      const [remainingVisible] = await query(
         m,
-        `SELECT count(*)::int AS count FROM program_versions WHERE program_id=$1`,
+        `SELECT count(*)::int AS count
+         FROM program_versions
+         WHERE program_id=$1 AND deleted_at IS NULL`,
         [id],
       );
-      const remainingVersions = Number(remaining?.count ?? 0);
+      const remainingVersions = Number(remainingVisible?.count ?? 0);
       let deletedProgram = false;
       if (remainingVersions === 0) {
-        await query(m, `DELETE FROM programs WHERE id=$1`, [id]);
+        const [remainingTotal] = await query(
+          m,
+          `SELECT count(*)::int AS count
+           FROM program_versions
+           WHERE program_id=$1`,
+          [id],
+        );
+        if (Number(remainingTotal?.count ?? 0) === 0) {
+          await query(m, `DELETE FROM programs WHERE id=$1`, [id]);
+        } else {
+          await query(
+            m,
+            `UPDATE programs SET deleted_at=now(), archived=true WHERE id=$1`,
+            [id],
+          );
+        }
         deletedProgram = true;
       }
 
@@ -542,6 +775,7 @@ export class ProgramService {
         versionId,
         version: Number(target.version),
         deleted: true,
+        deletionMode,
         deletedProgram,
         remainingVersions,
       };
@@ -553,36 +787,83 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [program] = await query(
         m,
-        `SELECT id, slug FROM programs WHERE id=$1 FOR UPDATE`,
+        `SELECT id, slug, archived FROM programs WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!program) throw new ApiError('NOT_FOUND', 404);
 
       const versions = await query(
         m,
-        `SELECT id, nutrition_plan_version_id
+        `SELECT id, status, nutrition_plan_version_id
          FROM program_versions
-         WHERE program_id=$1
+         WHERE program_id=$1 AND deleted_at IS NULL
          FOR UPDATE`,
         [id],
       );
-      const versionIds = versions.map((v) => v.id as string);
-      const nutritionVersionIds = versions
-        .map((v) => v.nutrition_plan_version_id as string)
-        .filter(Boolean);
-
-      if (await this.versionsInUse(m, versionIds, nutritionVersionIds)) {
+      const hasPublished = versions.some((v) => v.status === 'PUBLISHED');
+      if (!program.archived && hasPublished) {
         throw new ApiError(
-          'PROGRAM_IN_USE',
+          'PROGRAM_MUST_BE_ARCHIVED',
           409,
-          'This program cannot be permanently deleted because trainee enrollments or training history reference it. Archive it instead.',
+          'Archive this published program before deleting it.',
         );
       }
 
-      await this.deleteVersionRows(m, versionIds, nutritionVersionIds);
-      await query(m, `DELETE FROM programs WHERE id=$1`, [id]);
+      const versionIds = versions.map((v) => v.id as string);
+      const statsMap = await this.getActiveEnrollmentStats(m, versionIds);
+      const summary = summarizeEnrollmentStats([...statsMap.values()]);
+      if (summary.activeEnrollments > 0) {
+        throw new ApiError(
+          'PROGRAM_IN_USE',
+          409,
+          `This program has ${summary.activeEnrollments} active trainee enrollment(s). Latest enrollment ends on ${summary.latestEnrollmentEndsOn ?? 'unknown'} (${summary.daysRemaining ?? 0} day(s) remaining).`,
+          summary,
+        );
+      }
 
-      return { id, deleted: true };
+      const nutritionVersionIds = versions
+        .map((v) => v.nutrition_plan_version_id as string)
+        .filter(Boolean);
+      const hasHistory = await this.versionsInUse(
+        m,
+        versionIds,
+        nutritionVersionIds,
+      );
+      const deletionMode: 'HARD' | 'SOFT' = hasHistory ? 'SOFT' : 'HARD';
+
+      if (deletionMode === 'SOFT') {
+        await query(m, `SET LOCAL motion.allow_program_delete = 'on'`);
+        if (versionIds.length > 0) {
+          await query(
+            m,
+            `UPDATE program_versions SET deleted_at=now() WHERE id = ANY($1::uuid[])`,
+            [versionIds],
+          );
+        }
+        await query(
+          m,
+          `UPDATE programs SET deleted_at=now(), archived=true WHERE id=$1`,
+          [id],
+        );
+      } else {
+        await this.deleteVersionRows(m, versionIds, nutritionVersionIds);
+        const [remainingSoft] = await query(
+          m,
+          `SELECT count(*)::int AS count FROM program_versions WHERE program_id=$1`,
+          [id],
+        );
+        if (Number(remainingSoft?.count ?? 0) === 0) {
+          await query(m, `DELETE FROM programs WHERE id=$1`, [id]);
+        } else {
+          await query(
+            m,
+            `UPDATE programs SET deleted_at=now(), archived=true WHERE id=$1`,
+            [id],
+          );
+        }
+      }
+
+      return { id, deleted: true, deletionMode };
     });
   }
 
@@ -598,7 +879,7 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [version] = await query(
         m,
-        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
+        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived AND p.deleted_at IS NULL AND pv.deleted_at IS NULL ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
@@ -645,7 +926,7 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [version] = await query(
         m,
-        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
+        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived AND p.deleted_at IS NULL AND pv.deleted_at IS NULL ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
@@ -676,7 +957,7 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [version] = await query(
         m,
-        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
+        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived AND p.deleted_at IS NULL AND pv.deleted_at IS NULL ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
@@ -724,7 +1005,7 @@ export class ProgramService {
               pv.intended_audience AS "intendedAudience",
               ARRAY(SELECT fitness_level_code FROM program_version_supported_levels WHERE program_version_id=pv.id ORDER BY fitness_level_code) AS "supportedLevels"
        FROM program_versions pv JOIN programs p ON p.id=pv.program_id
-       WHERE p.id=$1 AND NOT p.archived ORDER BY pv.version DESC LIMIT 1`,
+       WHERE p.id=$1 AND NOT p.archived AND p.deleted_at IS NULL AND pv.deleted_at IS NULL ORDER BY pv.version DESC LIMIT 1`,
       [id],
     );
     if (!version) throw new ApiError('NOT_FOUND', 404);
@@ -740,7 +1021,7 @@ export class ProgramService {
       await this.lockActor(m, actor);
       const [version] = await query(
         m,
-        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
+        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived AND p.deleted_at IS NULL AND pv.deleted_at IS NULL ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);

@@ -75,8 +75,8 @@ export class ProgramEnrollmentService {
        SELECT $1,p.user_id,r.id,pv.id,(now() AT TIME ZONE p.timezone)::date,p.timezone,p.training_weekdays
        FROM user_profiles p
        JOIN recommendation_runs r ON r.id=$3 AND r.user_id=p.user_id AND r.kind='USER' AND r.status='MATCH'
-       JOIN program_versions pv ON pv.id=$4 AND r.decision->>'selectedProgramVersionId'=pv.id::text AND pv.status='PUBLISHED'
-       JOIN programs pg ON pg.id=pv.program_id AND NOT pg.archived
+       JOIN program_versions pv ON pv.id=$4 AND r.decision->>'selectedProgramVersionId'=pv.id::text AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL
+       JOIN programs pg ON pg.id=pv.program_id AND NOT pg.archived AND pg.deleted_at IS NULL
        JOIN nutrition_plan_versions np ON np.id=pv.nutrition_plan_version_id AND np.status='PUBLISHED'
        WHERE p.user_id=$2 AND cardinality(p.training_weekdays)=pv.training_days_per_week
        FOR SHARE OF pg
