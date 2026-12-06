@@ -2095,6 +2095,13 @@ tbody tr:hover {
   margin-bottom: 6px;
 }
 
+.rewrite-section-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--brand-text);
+}
+
 .rewrite-rule-list {
   margin: 0;
   padding-inline-start: 20px;

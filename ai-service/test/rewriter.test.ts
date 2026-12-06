@@ -34,7 +34,7 @@ describe('private injury and program-hints rewriter', () => {
     });
   });
 
-  it('extracts structured program hints in PROGRAM_HINTS mode', async () => {
+  it('extracts structured program hints with conflicts and improvements in PROGRAM_HINTS mode', async () => {
     generate.mockResolvedValueOnce({
       object: {
         summary:
@@ -46,7 +46,18 @@ describe('private injury and program-hints rewriter', () => {
           'Balanced 3-day gym schedule',
         ],
         ambiguities: [],
-        unsupportedClaims: [],
+        unsupportedClaims: ['يضمن خسارة 10 كجم خلال شهر'],
+        conflicts: [
+          {
+            originalExcerpt: 'يضمن خسارة 10 كجم خلال شهر',
+            reason: 'لا يجوز تضمين وعود مضمونة لخسارة الوزن أو نتائج طبية.',
+            resolution:
+              'تمت إزالة الوعد المضمون واستبداله بوصف واقعي لفقدان الدهون التدريجي.',
+          },
+        ],
+        improvements: [
+          'تنظيم التلميح إلى ملخص وفئة مستهدفة ونقاط ملاءمة واضحة للمطابق الذكي.',
+        ],
       },
     });
     const result = await rewrite('google/gemini-2.5-flash', {
@@ -57,7 +68,8 @@ describe('private injury and program-hints rewriter', () => {
       supportedLevels: ['BEGINNER', 'INTERMEDIATE'],
       trainingDaysPerWeek: 3,
       intendedAudience: 'Beginner and intermediate gym trainees',
-      originalText: 'Best for gym trainees starting fat loss 3 days a week.',
+      originalText:
+        'ممتاز للمبتدئين 3 أيام في الجيم ويضمن خسارة 10 كجم خلال شهر.',
     });
     expect(result).toEqual({
       structuredHints: {
@@ -70,8 +82,27 @@ describe('private injury and program-hints rewriter', () => {
           'Balanced 3-day gym schedule',
         ],
         ambiguities: [],
-        unsupportedClaims: [],
+        unsupportedClaims: ['يضمن خسارة 10 كجم خلال شهر'],
       },
+      rewrittenText:
+        '[Summary]\n' +
+        'Three-day full-body gym fat loss template with joint-friendly movements.\n\n' +
+        '[Intended Audience]\n' +
+        'Beginner and intermediate gym trainees seeking steady fat loss\n\n' +
+        '[Suitability Notes]\n' +
+        '1. Joint-friendly lower body gym progressions\n' +
+        '2. Balanced 3-day gym schedule',
+      conflicts: [
+        {
+          originalExcerpt: 'يضمن خسارة 10 كجم خلال شهر',
+          reason: 'لا يجوز تضمين وعود مضمونة لخسارة الوزن أو نتائج طبية.',
+          resolution:
+            'تمت إزالة الوعد المضمون واستبداله بوصف واقعي لفقدان الدهون التدريجي.',
+        },
+      ],
+      improvements: [
+        'تنظيم التلميح إلى ملخص وفئة مستهدفة ونقاط ملاءمة واضحة للمطابق الذكي.',
+      ],
       modelVersion: 'google/gemini-2.5-flash',
       instructionVersion: 'program-hints-rewrite-v1',
     });

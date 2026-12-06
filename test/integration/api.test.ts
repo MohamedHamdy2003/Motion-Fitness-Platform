@@ -3720,10 +3720,117 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(preview.body).toMatchObject({
       previewOnly: true,
       instructionVersion: 'program-hints-rewrite-v1',
+      conflicts: [],
+      improvements: [],
       structuredHints: {
         summary: 'Joint-friendly 3-day gym metabolic fat loss program.',
       },
     });
+    expect(preview.body.rewrittenText).toContain('[Summary]');
+    expect(preview.body.rewrittenText).toContain('[Suitability Notes]');
+
+    // Direct single-hint replacement works on PUBLISHED programs with zero version accumulation
+    const firstHint = await api
+      .put(prefix + `/admin/programs/${prog.id}/hint`)
+      .set(headers)
+      .send({
+        originalText: 'First live hint for 3-day beginner fat loss.',
+        structuredHints: {
+          summary: 'Joint-friendly 3-day gym fat loss template.',
+          suitabilityNotes: ['Low-impact lower body'],
+        },
+      })
+      .expect(200);
+    expect(firstHint.body).toMatchObject({
+      version: 1,
+      status: 'APPROVED',
+      original_text: 'First live hint for 3-day beginner fat loss.',
+    });
+
+    const secondHint = await api
+      .put(prefix + `/admin/programs/${prog.id}/hint`)
+      .set(headers)
+      .send({
+        originalText: 'Updated live hint replacing the previous one.',
+        structuredHints: {
+          summary: 'Updated 3-day gym fat loss template.',
+          intendedAudience: 'Beginner and intermediate gym trainees',
+          suitabilityNotes: ['Balanced recovery between sessions'],
+        },
+      })
+      .expect(200);
+    expect(secondHint.body).toMatchObject({
+      version: 1,
+      status: 'APPROVED',
+      original_text: 'Updated live hint replacing the previous one.',
+    });
+    expect(secondHint.body.id).not.toBe(firstHint.body.id);
+
+    const [hintState] = await db.query(
+      `SELECT pv.approved_hint_version_id,
+              (SELECT COUNT(*)::int FROM program_hint_versions h WHERE h.program_version_id = pv.id) AS count
+       FROM program_versions pv WHERE pv.id = $1`,
+      [secondHint.body.program_version_id],
+    );
+    expect(hintState).toEqual({
+      approved_hint_version_id: secondHint.body.id,
+      count: 1,
+    });
+
+    // Direct unauthorized SQL mutations remain strictly rejected
+    await expect(
+      db.query(
+        `UPDATE program_hint_versions SET original_text='tampered' WHERE id=$1`,
+        [secondHint.body.id],
+      ),
+    ).rejects.toThrow('Approved program hint is immutable');
+    await expect(
+      db.query(`UPDATE program_versions SET title='tampered' WHERE id=$1`, [
+        secondHint.body.program_version_id,
+      ]),
+    ).rejects.toThrow('Published program version is immutable');
+
+    // Clearing removes the hint row and resets approved_hint_version_id to NULL
+    const cleared = await api
+      .delete(prefix + `/admin/programs/${prog.id}/hint`)
+      .set(headers)
+      .send({})
+      .expect(200);
+    expect(cleared.body).toEqual({
+      programId: prog.id,
+      programVersionId: secondHint.body.program_version_id,
+      cleared: true,
+    });
+    const [afterClear] = await db.query(
+      `SELECT pv.approved_hint_version_id,
+              (SELECT COUNT(*)::int FROM program_hint_versions h WHERE h.program_version_id = pv.id) AS count
+       FROM program_versions pv WHERE pv.id = $1`,
+      [secondHint.body.program_version_id],
+    );
+    expect(afterClear).toEqual({
+      approved_hint_version_id: null,
+      count: 0,
+    });
+
+    // Archived programs reject PUT and DELETE /hint with 404
+    await api
+      .delete(prefix + `/admin/programs/${prog.id}`)
+      .set(headers)
+      .send({})
+      .expect(200);
+    await api
+      .put(prefix + `/admin/programs/${prog.id}/hint`)
+      .set(headers)
+      .send({
+        originalText: 'Should fail on archived program.',
+        structuredHints: { suitabilityNotes: ['Archived'] },
+      })
+      .expect(404);
+    await api
+      .delete(prefix + `/admin/programs/${prog.id}/hint`)
+      .set(headers)
+      .send({})
+      .expect(404);
   });
 
   it('tracks weight history, periodic 3-day check-ins, notifications inbox, and water reminder schedules', async () => {

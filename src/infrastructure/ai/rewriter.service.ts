@@ -20,6 +20,28 @@ export const rewriteOutput = z
   })
   .strict();
 
+const rewriteConflictItem = z
+  .object({
+    originalExcerpt: z.string().trim().min(1).max(300),
+    reason: z.string().trim().min(1).max(500),
+    resolution: z.string().trim().min(1).max(500),
+  })
+  .strict();
+
+function formatProgramHintText(hints: {
+  summary: string;
+  intendedAudience: string;
+  suitabilityNotes: string[];
+}): string {
+  return [
+    `[Summary]\n${hints.summary.trim()}`,
+    `[Intended Audience]\n${hints.intendedAudience.trim()}`,
+    `[Suitability Notes]\n${hints.suitabilityNotes
+      .map((note, index) => `${index + 1}. ${note.trim()}`)
+      .join('\n')}`,
+  ].join('\n\n');
+}
+
 export const programHintsRewriteOutput = z
   .object({
     structuredHints: z
@@ -34,6 +56,13 @@ export const programHintsRewriteOutput = z
         unsupportedClaims: z.array(z.string().trim().min(1).max(500)).max(10),
       })
       .strict(),
+    rewrittenText: z.string().trim().min(1).max(4000).optional(),
+    conflicts: z.array(rewriteConflictItem).max(15).optional().default([]),
+    improvements: z
+      .array(z.string().trim().min(1).max(400))
+      .max(10)
+      .optional()
+      .default([]),
     modelVersion: z.string().min(1).max(200),
     instructionVersion: z.literal('program-hints-rewrite-v1'),
   })
@@ -59,17 +88,7 @@ export const matchingRulesRewriteOutput = z
       )
       .min(1)
       .max(8),
-    conflicts: z
-      .array(
-        z
-          .object({
-            originalExcerpt: z.string().trim().min(1).max(300),
-            reason: z.string().trim().min(1).max(500),
-            resolution: z.string().trim().min(1).max(500),
-          })
-          .strict(),
-      )
-      .max(15),
+    conflicts: z.array(rewriteConflictItem).max(15),
     improvements: z.array(z.string().trim().min(1).max(400)).max(10),
     modelVersion: z.string().min(1).max(200),
     instructionVersion: z.literal('matching-rules-rewrite-v1'),
@@ -224,7 +243,7 @@ export class RewriterService {
           mode: 'PROGRAM_HINTS',
           ...snapshot,
         }),
-        signal: AbortSignal.timeout(30000),
+        signal: AbortSignal.timeout(40000),
       });
       tokenUsage = extractUsageFromHeaders(response.headers, tokenUsage.model);
       if (!response.ok) {
@@ -238,7 +257,7 @@ export class RewriterService {
         throw new ApiError(diagnostic, 503);
       }
       const text = await response.text();
-      if (text.length > 20000)
+      if (text.length > 32000)
         throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
       const parsed = programHintsRewriteOutput.safeParse(JSON.parse(text));
       if (!parsed.success) throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
@@ -277,7 +296,12 @@ export class RewriterService {
       );
     return {
       originalText: snapshot.originalText,
+      rewrittenText:
+        output!.rewrittenText ??
+        formatProgramHintText(output!.structuredHints).slice(0, 4000),
       structuredHints: output!.structuredHints,
+      conflicts: output!.conflicts,
+      improvements: output!.improvements,
       modelVersion: output!.modelVersion,
       instructionVersion: output!.instructionVersion,
       previewOnly: true,

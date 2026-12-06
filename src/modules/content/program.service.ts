@@ -586,6 +586,84 @@ export class ProgramService {
     });
   }
 
+  async saveActiveHint(
+    actor: Actor,
+    id: string,
+    input: {
+      originalText: string;
+      structuredHints: Record<string, unknown>;
+    },
+  ) {
+    const hintId = await this.db.transaction(async (m) => {
+      await this.lockActor(m, actor);
+      const [version] = await query(
+        m,
+        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
+        [id],
+      );
+      if (!version) throw new ApiError('NOT_FOUND', 404);
+      const createdId = randomUUID();
+      await query(m, `SET LOCAL motion.allow_hint_replace = 'on'`);
+      await query(
+        m,
+        `UPDATE program_versions SET approved_hint_version_id=NULL WHERE id=$1`,
+        [version.id],
+      );
+      await query(
+        m,
+        `DELETE FROM program_hint_versions WHERE program_version_id=$1`,
+        [version.id],
+      );
+      await query(
+        m,
+        `INSERT INTO program_hint_versions(id,program_version_id,version,original_text,structured_hints,status,approved_by,approved_at) VALUES($1,$2,1,$3,$4,'APPROVED',$5,now())`,
+        [
+          createdId,
+          version.id,
+          input.originalText,
+          input.structuredHints,
+          actor.userId,
+        ],
+      );
+      await query(
+        m,
+        `UPDATE program_versions SET approved_hint_version_id=$2 WHERE id=$1`,
+        [version.id, createdId],
+      );
+      return createdId;
+    });
+    const [hint] = await query(
+      this.db,
+      `SELECT * FROM program_hint_versions WHERE id=$1`,
+      [hintId],
+    );
+    return hint;
+  }
+
+  async clearActiveHint(actor: Actor, id: string) {
+    return this.db.transaction(async (m) => {
+      await this.lockActor(m, actor);
+      const [version] = await query(
+        m,
+        `SELECT pv.* FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.id=$1 AND NOT p.archived ORDER BY pv.version DESC LIMIT 1 FOR UPDATE OF pv`,
+        [id],
+      );
+      if (!version) throw new ApiError('NOT_FOUND', 404);
+      await query(m, `SET LOCAL motion.allow_hint_replace = 'on'`);
+      await query(
+        m,
+        `UPDATE program_versions SET approved_hint_version_id=NULL WHERE id=$1`,
+        [version.id],
+      );
+      await query(
+        m,
+        `DELETE FROM program_hint_versions WHERE program_version_id=$1`,
+        [version.id],
+      );
+      return { programId: id, programVersionId: version.id, cleared: true };
+    });
+  }
+
   async addHint(
     actor: Actor,
     id: string,

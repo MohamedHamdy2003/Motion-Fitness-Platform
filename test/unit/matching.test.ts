@@ -5,6 +5,7 @@ import {
   rulesetInput,
   fingerprint,
 } from '../../src/modules/matching/matching.contract';
+import { programHintsRewriteOutput } from '../../src/infrastructure/ai/rewriter.service';
 const v = new MatchingResponseValidator();
 describe('matching constraints', () => {
   it('hashes JSONB snapshots without depending on object key order', () => {
@@ -56,5 +57,46 @@ describe('matching constraints', () => {
         sql: 'DROP TABLE users',
       }).success,
     ).toBe(false);
+  });
+  it('parses both legacy and enriched program-hints rewrite outputs', () => {
+    const legacy = programHintsRewriteOutput.parse({
+      structuredHints: {
+        summary: 'Joint-friendly 3-day gym fat loss template.',
+        intendedAudience: 'Beginner gym trainees',
+        suitabilityNotes: ['Low-impact lower body'],
+        ambiguities: [],
+        unsupportedClaims: [],
+      },
+      modelVersion: 'google/gemini-2.5-flash',
+      instructionVersion: 'program-hints-rewrite-v1',
+    });
+    expect(legacy.conflicts).toEqual([]);
+    expect(legacy.improvements).toEqual([]);
+    expect(legacy.rewrittenText).toBeUndefined();
+
+    const enriched = programHintsRewriteOutput.parse({
+      structuredHints: {
+        summary: 'Joint-friendly 3-day gym fat loss template.',
+        intendedAudience: 'Beginner gym trainees',
+        suitabilityNotes: ['Low-impact lower body'],
+        ambiguities: [],
+        unsupportedClaims: ['يضمن خسارة 10 كجم'],
+      },
+      rewrittenText:
+        '[Summary]\nJoint-friendly 3-day gym fat loss template.\n\n[Intended Audience]\nBeginner gym trainees\n\n[Suitability Notes]\n1. Low-impact lower body',
+      conflicts: [
+        {
+          originalExcerpt: 'يضمن خسارة 10 كجم',
+          reason: 'وعود النتائج المضمونة غير مسموحة.',
+          resolution: 'تمت إزالة الوعد المضمون.',
+        },
+      ],
+      improvements: ['إزالة الوعد المضمون وتنظيم النقاط.'],
+      modelVersion: 'google/gemini-2.5-flash',
+      instructionVersion: 'program-hints-rewrite-v1',
+    });
+    expect(enriched.conflicts).toHaveLength(1);
+    expect(enriched.improvements).toHaveLength(1);
+    expect(enriched.rewrittenText).toContain('[Summary]');
   });
 });
