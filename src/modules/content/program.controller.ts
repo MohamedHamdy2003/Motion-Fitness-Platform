@@ -79,6 +79,16 @@ export class ProgramController {
     return this.programs.archive(req.principal, parse(uuid, id));
   }
 
+  @Delete(':id/permanent')
+  deletePermanently(
+    @Req() req: ApiRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    parse(emptyBody, body);
+    return this.programs.deletePermanently(req.principal, parse(uuid, id));
+  }
+
   @Post(':id/hints')
   addHint(
     @Req() req: ApiRequest,

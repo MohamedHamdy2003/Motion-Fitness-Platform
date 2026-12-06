@@ -79,7 +79,7 @@ export class ProgramService {
   private async readProgram(manager: EntityManager, id: string) {
     const [program] = await query(
       manager,
-      `SELECT p.*,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.editorial_priority,pv.description,pv.intended_audience,pv.nutrition_plan_version_id,pv.approved_hint_version_id,npv.duration_days FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id ORDER BY version DESC LIMIT 1) pv ON true JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id WHERE p.id=$1`,
+      `SELECT p.*,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.description,pv.intended_audience,pv.nutrition_plan_version_id,pv.approved_hint_version_id,npv.duration_days,(SELECT count(*)::int FROM program_enrollments pe JOIN program_versions pv_all ON pv_all.id=pe.program_version_id WHERE pv_all.program_id=p.id) AS enrollment_count FROM programs p JOIN LATERAL(SELECT * FROM program_versions WHERE program_id=p.id ORDER BY version DESC LIMIT 1) pv ON true JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id WHERE p.id=$1`,
       [id],
     );
     if (!program) throw new ApiError('NOT_FOUND', 404);
@@ -274,6 +274,239 @@ export class ProgramService {
     return this.get(id);
   }
 
+  async deletePermanently(actor: Actor, id: string) {
+    return this.db.transaction(async (m) => {
+      await this.lockActor(m, actor);
+      const [program] = await query(
+        m,
+        `SELECT id, slug FROM programs WHERE id=$1 FOR UPDATE`,
+        [id],
+      );
+      if (!program) throw new ApiError('NOT_FOUND', 404);
+
+      const versions = await query(
+        m,
+        `SELECT id, nutrition_plan_version_id
+         FROM program_versions
+         WHERE program_id=$1
+         FOR UPDATE`,
+        [id],
+      );
+      const versionIds = versions.map((v) => v.id as string);
+      const nutritionVersionIds = versions
+        .map((v) => v.nutrition_plan_version_id as string)
+        .filter(Boolean);
+
+      if (versionIds.length > 0) {
+        const [usage] = await query(
+          m,
+          `SELECT (
+             EXISTS(SELECT 1 FROM program_enrollments WHERE program_version_id = ANY($1::uuid[]))
+             OR EXISTS(
+               SELECT 1 FROM completed_training_months ctm
+               JOIN monthly_plans mp ON mp.id = ctm.monthly_plan_id
+               WHERE mp.program_version_id = ANY($1::uuid[])
+             )
+             OR EXISTS(
+               SELECT 1 FROM scheduled_days sd
+               JOIN plan_days pd ON pd.id = sd.plan_day_id
+               JOIN plan_weeks pw ON pw.id = pd.week_id
+               JOIN monthly_plans mp ON mp.id = pw.monthly_plan_id
+               WHERE mp.program_version_id = ANY($1::uuid[])
+             )
+             OR EXISTS(
+               SELECT 1 FROM nutrition_days nd
+               JOIN nutrition_template_days ntd ON ntd.id = nd.template_day_id
+               WHERE ntd.nutrition_plan_version_id = ANY($2::uuid[])
+             )
+             OR EXISTS(
+               SELECT 1 FROM scheduled_days sd
+               JOIN nutrition_template_days ntd ON ntd.id = sd.nutrition_template_day_id
+               WHERE ntd.nutrition_plan_version_id = ANY($2::uuid[])
+             )
+             OR EXISTS(
+               SELECT 1 FROM scheduled_meals sm
+               JOIN meal_slots ms ON ms.id = sm.meal_slot_id
+               JOIN nutrition_template_days ntd ON ntd.id = ms.template_day_id
+               WHERE ntd.nutrition_plan_version_id = ANY($2::uuid[])
+             )
+           ) AS in_use`,
+          [versionIds, nutritionVersionIds],
+        );
+        if (usage?.in_use) {
+          throw new ApiError(
+            'PROGRAM_IN_USE',
+            409,
+            'This program cannot be permanently deleted because trainee enrollments or training history reference it. Archive it instead.',
+          );
+        }
+      }
+
+      const workoutRows = versionIds.length
+        ? await query(
+            m,
+            `SELECT DISTINCT wr.id AS revision_id, wr.workout_id
+             FROM plan_days pd
+             JOIN plan_weeks pw ON pw.id = pd.week_id
+             JOIN monthly_plans mp ON mp.id = pw.monthly_plan_id
+             JOIN workout_revisions wr ON wr.id = pd.workout_revision_id
+             WHERE mp.program_version_id = ANY($1::uuid[])`,
+            [versionIds],
+          )
+        : [];
+      const workoutRevisionIds = workoutRows.map(
+        (r) => r.revision_id as string,
+      );
+      const workoutIds = [
+        ...new Set(workoutRows.map((r) => r.workout_id as string)),
+      ];
+
+      const nutritionPlanRows = nutritionVersionIds.length
+        ? await query(
+            m,
+            `SELECT DISTINCT nutrition_plan_id
+             FROM nutrition_plan_versions
+             WHERE id = ANY($1::uuid[])`,
+            [nutritionVersionIds],
+          )
+        : [];
+      const nutritionPlanIds = nutritionPlanRows.map(
+        (r) => r.nutrition_plan_id as string,
+      );
+
+      await query(m, `SET LOCAL motion.allow_program_delete = 'on'`);
+
+      if (versionIds.length > 0) {
+        await query(
+          m,
+          `UPDATE program_versions SET approved_hint_version_id=NULL WHERE program_id=$1`,
+          [id],
+        );
+        await query(
+          m,
+          `DELETE FROM program_hint_versions WHERE program_version_id = ANY($1::uuid[])`,
+          [versionIds],
+        );
+        await query(
+          m,
+          `DELETE FROM plan_days
+           WHERE week_id IN (
+             SELECT pw.id FROM plan_weeks pw
+             JOIN monthly_plans mp ON mp.id = pw.monthly_plan_id
+             WHERE mp.program_version_id = ANY($1::uuid[])
+           )`,
+          [versionIds],
+        );
+        await query(
+          m,
+          `DELETE FROM plan_weeks
+           WHERE monthly_plan_id IN (
+             SELECT id FROM monthly_plans WHERE program_version_id = ANY($1::uuid[])
+           )`,
+          [versionIds],
+        );
+        await query(
+          m,
+          `DELETE FROM monthly_plans WHERE program_version_id = ANY($1::uuid[])`,
+          [versionIds],
+        );
+        await query(
+          m,
+          `DELETE FROM program_version_supported_goals WHERE program_version_id = ANY($1::uuid[])`,
+          [versionIds],
+        );
+        await query(
+          m,
+          `DELETE FROM program_version_supported_levels WHERE program_version_id = ANY($1::uuid[])`,
+          [versionIds],
+        );
+        await query(m, `DELETE FROM program_versions WHERE program_id=$1`, [
+          id,
+        ]);
+      }
+
+      await query(m, `DELETE FROM programs WHERE id=$1`, [id]);
+
+      if (nutritionVersionIds.length > 0) {
+        await query(
+          m,
+          `DELETE FROM meal_slots
+           WHERE template_day_id IN (
+             SELECT id FROM nutrition_template_days
+             WHERE nutrition_plan_version_id = ANY($1::uuid[])
+           )`,
+          [nutritionVersionIds],
+        );
+        await query(
+          m,
+          `DELETE FROM nutrition_template_days WHERE nutrition_plan_version_id = ANY($1::uuid[])`,
+          [nutritionVersionIds],
+        );
+        await query(
+          m,
+          `DELETE FROM nutrition_plan_versions WHERE id = ANY($1::uuid[])`,
+          [nutritionVersionIds],
+        );
+      }
+      if (nutritionPlanIds.length > 0) {
+        await query(
+          m,
+          `DELETE FROM nutrition_plans np
+           WHERE np.id = ANY($1::uuid[])
+             AND NOT EXISTS (
+               SELECT 1 FROM nutrition_plan_versions npv
+               WHERE npv.nutrition_plan_id = np.id
+             )`,
+          [nutritionPlanIds],
+        );
+      }
+      if (workoutRevisionIds.length > 0) {
+        const orphanRevs = await query(
+          m,
+          `SELECT wr.id
+           FROM workout_revisions wr
+           WHERE wr.id = ANY($1::uuid[])
+             AND NOT EXISTS (SELECT 1 FROM plan_days pd WHERE pd.workout_revision_id = wr.id)
+             AND NOT EXISTS (
+               SELECT 1 FROM workout_set_logs wsl
+               JOIN workout_exercises we ON we.id = wsl.workout_exercise_id
+               WHERE we.workout_revision_id = wr.id
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM workout_manual_completions wmc
+               JOIN workout_exercises we ON we.id = wmc.workout_exercise_id
+               WHERE we.workout_revision_id = wr.id
+             )`,
+          [workoutRevisionIds],
+        );
+        const orphanRevIds = orphanRevs.map((r) => r.id as string);
+        if (orphanRevIds.length > 0) {
+          await query(
+            m,
+            `DELETE FROM workout_exercises WHERE workout_revision_id = ANY($1::uuid[])`,
+            [orphanRevIds],
+          );
+          await query(
+            m,
+            `DELETE FROM workout_revisions WHERE id = ANY($1::uuid[])`,
+            [orphanRevIds],
+          );
+        }
+      }
+      if (workoutIds.length > 0) {
+        await query(
+          m,
+          `DELETE FROM workouts w
+           WHERE w.id = ANY($1::uuid[])
+             AND NOT EXISTS (SELECT 1 FROM workout_revisions wr WHERE wr.workout_id = w.id)`,
+          [workoutIds],
+        );
+      }
+
+      return { id, deleted: true };
+    });
+  }
+
   async addHint(
     actor: Actor,
     id: string,
@@ -401,7 +634,7 @@ export class ProgramService {
     );
     await query(
       m,
-      `INSERT INTO program_versions(id,program_id,version,title,primary_goal,ideal_level,training_days_per_week,editorial_priority,description,intended_audience,nutrition_plan_version_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO program_versions(id,program_id,version,title,primary_goal,ideal_level,training_days_per_week,description,intended_audience,nutrition_plan_version_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         versionId,
         programId,
@@ -410,7 +643,6 @@ export class ProgramService {
         input.primaryGoal,
         input.idealLevel,
         input.trainingDaysPerWeek,
-        input.editorialPriority,
         input.description,
         input.intendedAudience,
         nutritionVersionId,
@@ -443,14 +675,13 @@ export class ProgramService {
   ) {
     await query(
       m,
-      `UPDATE program_versions SET title=$2,primary_goal=$3,ideal_level=$4,training_days_per_week=$5,editorial_priority=$6,description=$7,intended_audience=$8,approved_hint_version_id=NULL WHERE id=$1`,
+      `UPDATE program_versions SET title=$2,primary_goal=$3,ideal_level=$4,training_days_per_week=$5,description=$6,intended_audience=$7,approved_hint_version_id=NULL WHERE id=$1`,
       [
         id,
         input.title,
         input.primaryGoal,
         input.idealLevel,
         input.trainingDaysPerWeek,
-        input.editorialPriority,
         input.description,
         input.intendedAudience,
       ],

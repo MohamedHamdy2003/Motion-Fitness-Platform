@@ -19,8 +19,11 @@ import {
   emptyMonth,
   emptyProgram,
   emptyWorkout,
+  extractMonthCustomName,
+  formatMonthTitle,
   fromProgram,
   makeAutoSlug,
+  monthOrdinalLabel,
   readableCode,
   validateProgram,
 } from './program';
@@ -232,7 +235,23 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         onBack('تمت أرشفة البرنامج.');
         return;
       }
-      const { slug, ...body } = form;
+      if (action === 'delete') {
+        await api(`/admin/programs/${loaded.id}/permanent`, {
+          method: 'DELETE',
+          body: {},
+        });
+        onDirty(false);
+        onBack('تم حذف البرنامج نهائياً.');
+        return;
+      }
+      const { slug, ...rawBody } = form;
+      const body = {
+        ...rawBody,
+        months: rawBody.months.map((m, idx) => ({
+          ...m,
+          title: formatMonthTitle(idx, extractMonthCustomName(m.title)),
+        })),
+      };
       const resolvedSlug = slug?.trim() || makeAutoSlug('program', form.title);
       const data =
         action === 'publish'
@@ -308,6 +327,17 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
           </p>
         </div>
         <div className="actions">
+          {loaded && (
+            <button
+              className="button ghost-danger"
+              type="button"
+              disabled={saving}
+              onClick={() => setVerify('delete')}
+            >
+              <Trash2 size={16} aria-hidden="true" />
+              <span>حذف نهائي</span>
+            </button>
+          )}
           {loaded && !loaded.archived && (
             <button
               className="button secondary"
@@ -416,20 +446,52 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
           )}
         </fieldset>
       </section>
-      {verify && (
+      {verify &&
+      verify === 'delete' &&
+      Number(loaded?.enrollment_count || 0) > 0 ? (
         <ConfirmDialog
-          title={
-            verify === 'archive' ? 'أرشفة هذا البرنامج؟' : 'نشر هذا البرنامج؟'
-          }
-          destructive={verify === 'archive'}
-          action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
+          title="تعذر الحذف النهائي للبرنامج"
+          action={loaded?.archived ? 'حسناً' : 'أرشفة بدلاً من الحذف'}
+          destructive={!loaded?.archived}
           onCancel={() => setVerify(null)}
-          onConfirm={() => perform(verify)}
+          onConfirm={() => {
+            if (loaded?.archived) setVerify(null);
+            else void perform('archive');
+          }}
         >
-          {verify === 'archive'
-            ? 'سيُزال البرنامج من البرامج المتاحة للمطابقة المستقبلية مع الاحتفاظ بنسخه في قاعدة البيانات.'
-            : 'سيصبح هذا الإصدار متاحاً للمطابقة التلقائية عبر Gemini بمجرد التحقق من اكتمال التمارين والوجبات.'}
+          لا يمكن حذف هذا البرنامج نهائياً لوجود{' '}
+          <strong className="numeric">{loaded.enrollment_count}</strong> اشتراك
+          متدرب مرتبط به أو بسجلاته التاريخية. يمكنك أرشفته بدلاً من ذلك لإخفائه
+          عن المطابقات المستقبلية مع الحفاظ على بيانات المتدربين.
         </ConfirmDialog>
+      ) : (
+        verify && (
+          <ConfirmDialog
+            title={
+              verify === 'delete'
+                ? 'حذف هذا البرنامج نهائياً؟'
+                : verify === 'archive'
+                  ? 'أرشفة هذا البرنامج؟'
+                  : 'نشر هذا البرنامج؟'
+            }
+            destructive={verify === 'archive' || verify === 'delete'}
+            action={
+              verify === 'delete'
+                ? 'تأكيد الحذف النهائي'
+                : verify === 'archive'
+                  ? 'تأكيد الأرشفة'
+                  : 'تأكيد النشر'
+            }
+            onCancel={() => setVerify(null)}
+            onConfirm={() => perform(verify)}
+          >
+            {verify === 'delete'
+              ? 'سيُحذف البرنامج نهائياً مع جميع إصداراته وأشهره وتدريباته وتلميحاته من قاعدة البيانات، ولا يمكن التراجع عن هذا الإجراء.'
+              : verify === 'archive'
+                ? 'سيُزال البرنامج من البرامج المتاحة للمطابقة المستقبلية مع الاحتفاظ بنسخه في قاعدة البيانات.'
+                : 'سيصبح هذا الإصدار متاحاً للمطابقة التلقائية عبر Gemini بمجرد التحقق من اكتمال التمارين والوجبات.'}
+          </ConfirmDialog>
+        )
       )}
     </>
   );
@@ -619,7 +681,7 @@ function ProgramDetails({ form, update, options }) {
       copy[name] =
         name === 'intendedAudience'
           ? value || null
-          : name === 'trainingDaysPerWeek' || name === 'editorialPriority'
+          : name === 'trainingDaysPerWeek'
             ? Number(value)
             : value;
       if (
@@ -710,20 +772,9 @@ function ProgramDetails({ form, update, options }) {
           }))}
         />
       </Field>
-      <Field label="الأولوية التحريرية">
-        <input
-          name="editorialPriority"
-          type="number"
-          min="-1000"
-          max="1000"
-          value={form.editorialPriority}
-          onChange={change}
-        />
-      </Field>
       <Field
         label="الفئة المستهدفة"
         hint="وصف مختصر لمتدربي الجيم الأنسب لهذا البرنامج."
-        full
       >
         <input
           name="intendedAudience"
@@ -818,7 +869,13 @@ function Schedule({
   const mealOptions = options.meals;
 
   function removeMonth() {
-    update((copy) => copy.months.splice(month, 1));
+    update((copy) => {
+      copy.months.splice(month, 1);
+      copy.months = copy.months.map((item, idx) => ({
+        ...item,
+        title: formatMonthTitle(idx, extractMonthCustomName(item.title)),
+      }));
+    });
     setLocation({ month: Math.max(0, month - 1), week: 0, day: 0 });
     setMonthDeleteDialog(false);
   }
@@ -896,8 +953,9 @@ function Schedule({
   return (
     <div className="editor-body schedule">
       <div className="schedule-month-bar">
-        <Field label="الشهر">
+        <Field label="الشهور">
           <CustomSelect
+            ariaLabel="الشهور"
             value={String(month)}
             onChange={(value) =>
               setLocation({
@@ -906,22 +964,33 @@ function Schedule({
                 day: 0,
               })
             }
-            options={form.months.map((item, i) => ({
+            options={form.months.map((_, i) => ({
               value: String(i),
-              label: item.title || `الشهر ${i + 1}`,
+              label: monthOrdinalLabel(i),
             }))}
           />
         </Field>
         <Field label="عنوان الشهر">
-          <input
-            maxLength="160"
-            value={monthData.title}
-            onChange={(event) =>
-              update((copy) => {
-                copy.months[month].title = event.target.value;
-              })
-            }
-          />
+          <div className="month-title-input">
+            <span className="month-title-prefix" aria-hidden="true">
+              {monthOrdinalLabel(month)} :
+            </span>
+            <input
+              aria-label={`عنوان ${monthOrdinalLabel(month)}`}
+              maxLength="135"
+              placeholder="أدخل اسم الشهر (مثال: التأسيس والحركة)"
+              value={extractMonthCustomName(monthData.title, { trim: false })}
+              onChange={(event) =>
+                update((copy) => {
+                  copy.months[month].title = formatMonthTitle(
+                    month,
+                    event.target.value,
+                    { trim: false },
+                  );
+                })
+              }
+            />
+          </div>
         </Field>
         <div className="schedule-month-actions">
           <button
@@ -1233,7 +1302,7 @@ function Schedule({
       )}
       {monthDeleteDialog && (
         <ConfirmDialog
-          title={`حذف ${monthData.title || `الشهر ${month + 1}`}؟`}
+          title={`حذف ${monthData.title || monthOrdinalLabel(month)}؟`}
           action="تأكيد حذف الشهر"
           destructive
           onConfirm={removeMonth}
@@ -1307,7 +1376,7 @@ function ExercisePrescription({
         </div>
       </div>
       <div className="repeatable-fields exercise-select-row">
-        <Field label="التمرين">
+        <Field label="اسم التمرين">
           <VersionSelect
             value={item.exerciseRevisionId}
             items={options}

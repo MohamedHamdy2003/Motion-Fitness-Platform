@@ -453,7 +453,6 @@ Table program_versions {
   primary_goal text [not null]
   ideal_level text [not null]
   training_days_per_week integer [not null]
-  editorial_priority integer [not null]
   description text [not null]
   intended_audience text
   nutrition_plan_version_id uuid [unique, not null]

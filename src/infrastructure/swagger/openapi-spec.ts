@@ -1333,6 +1333,16 @@ const ROUTES: RouteDoc[] = [
     params: [uuidParam('id', 'Program ID')],
   },
   {
+    method: 'delete',
+    path: '/admin/programs/:id/permanent',
+    audience: 'admin',
+    tag: '02. Admin — Programs & Hints',
+    summary:
+      'Permanently delete a program (rejected with 409 PROGRAM_IN_USE if referenced by trainee enrollments or history)',
+    auth: 'bearer',
+    params: [uuidParam('id', 'Program ID')],
+  },
+  {
     method: 'post',
     path: '/admin/programs/:id/hints',
     audience: 'admin',
