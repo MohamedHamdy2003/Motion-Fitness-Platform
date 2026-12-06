@@ -1958,12 +1958,56 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
   const admin2Headers = bearer(admin2.accessToken);
   await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [admin2.user.id]);
 
-  // Verify GET returns both versions before deleting only v1 (published with approved hint)
+  // Verify GET returns both versions and flags v1 (live published) as requiring archive first
   const beforeDelete = await api
     .get(prefix + `/admin/programs/${created.body.id}`)
     .set(admin2Headers);
   expect(beforeDelete.status).toBe(200);
   expect(beforeDelete.body.versions).toHaveLength(2);
+  expect(
+    beforeDelete.body.versions.find(
+      (v: { id: string }) => v.id === published.body.version_id,
+    ),
+  ).toMatchObject({
+    requires_archive: true,
+    active_enrollment_count: 0,
+    deletion_mode: 'HARD',
+  });
+  expect(
+    beforeDelete.body.versions.find(
+      (v: { id: string }) => v.id === nextDraft.body.version_id,
+    ),
+  ).toMatchObject({
+    requires_archive: false,
+    active_enrollment_count: 0,
+    deletion_mode: 'HARD',
+  });
+
+  // Live published version and whole published program cannot be deleted before archiving
+  const blockedLiveVersion = await api
+    .delete(
+      prefix +
+        `/admin/programs/${created.body.id}/versions/${published.body.version_id}`,
+    )
+    .set(admin2Headers)
+    .send({});
+  expect(blockedLiveVersion.status).toBe(409);
+  expect(blockedLiveVersion.body.code).toBe('PROGRAM_MUST_BE_ARCHIVED');
+
+  const blockedLiveProgram = await api
+    .delete(prefix + `/admin/programs/${created.body.id}/permanent`)
+    .set(admin2Headers)
+    .send({});
+  expect(blockedLiveProgram.status).toBe(409);
+  expect(blockedLiveProgram.body.code).toBe('PROGRAM_MUST_BE_ARCHIVED');
+
+  // Archive first, then delete only v1 while keeping v2 intact
+  const archivedProgram = await api
+    .delete(prefix + `/admin/programs/${created.body.id}`)
+    .set(admin2Headers)
+    .send({});
+  expect(archivedProgram.status, archivedProgram.text).toBe(200);
+  expect(archivedProgram.body.archived).toBe(true);
 
   const removedV1 = await api
     .delete(
@@ -1978,6 +2022,7 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
     versionId: published.body.version_id,
     version: 1,
     deleted: true,
+    deletionMode: 'HARD',
     deletedProgram: false,
     remainingVersions: 1,
   });
@@ -2004,6 +2049,7 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
     versionId: nextDraft.body.version_id,
     version: 2,
     deleted: true,
+    deletionMode: 'HARD',
     deletedProgram: true,
     remainingVersions: 0,
   });
@@ -3962,6 +4008,130 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       stopWhenGoalReached: true,
     });
     expect(waterRemindersUpdated.body.nextReminderLocalAt).toBeTruthy();
+
+    // Verify archive-first gate, active enrollment countdown, and safe SOFT delete once enrollments finish
+    const deleteAdmin = await register(
+      'program-delete-countdown-admin@example.test',
+    );
+    await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [
+      deleteAdmin.user.id,
+    ]);
+    const deleteAdminHeaders = bearer(deleteAdmin.accessToken);
+    const [enrolledProgram] = await db.query(
+      `SELECT p.id FROM programs p WHERE p.slug='fat-loss-foundation-3d'`,
+    );
+
+    const beforeArchive = await api
+      .delete(
+        prefix +
+          `/admin/programs/${enrolledProgram.id}/versions/${programVersion.id}`,
+      )
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(409);
+    expect(beforeArchive.body.code).toBe('PROGRAM_MUST_BE_ARCHIVED');
+
+    await api
+      .delete(prefix + `/admin/programs/${enrolledProgram.id}`)
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(200);
+
+    const archivedDetail = await api
+      .get(prefix + `/admin/programs/${enrolledProgram.id}`)
+      .set(deleteAdminHeaders)
+      .expect(200);
+    expect(archivedDetail.body.active_enrollment_count).toBe(1);
+    expect(archivedDetail.body.days_remaining).toBeGreaterThanOrEqual(20);
+    expect(archivedDetail.body.latest_enrollment_ends_on).toMatch(
+      /^\d{4}-\d{2}-\d{2}$/,
+    );
+    expect(archivedDetail.body.earliest_deletable_on).toMatch(
+      /^\d{4}-\d{2}-\d{2}$/,
+    );
+    expect(archivedDetail.body.versions[0]).toMatchObject({
+      id: programVersion.id,
+      requires_archive: false,
+      active_enrollment_count: 1,
+      enrollment_count: 1,
+      deletion_mode: 'SOFT',
+    });
+
+    const activeVersionBlock = await api
+      .delete(
+        prefix +
+          `/admin/programs/${enrolledProgram.id}/versions/${programVersion.id}`,
+      )
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(409);
+    expect(activeVersionBlock.body.code).toBe('PROGRAM_VERSION_IN_USE');
+    expect(activeVersionBlock.body.details).toMatchObject({
+      activeEnrollments: 1,
+      totalEnrollments: 1,
+      latestEnrollmentEndsOn: archivedDetail.body.latest_enrollment_ends_on,
+      earliestDeletableOn: archivedDetail.body.earliest_deletable_on,
+    });
+    expect(activeVersionBlock.body.details.daysRemaining).toBe(
+      archivedDetail.body.days_remaining,
+    );
+
+    const activeProgramBlock = await api
+      .delete(prefix + `/admin/programs/${enrolledProgram.id}/permanent`)
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(409);
+    expect(activeProgramBlock.body.code).toBe('PROGRAM_IN_USE');
+    expect(activeProgramBlock.body.details.activeEnrollments).toBe(1);
+
+    // Once active enrollment ends, deletion succeeds via SOFT delete preserving trainee history
+    await db.query(
+      `UPDATE program_enrollments SET ended_at = now() WHERE program_version_id = $1`,
+      [programVersion.id],
+    );
+    const softDeleted = await api
+      .delete(
+        prefix +
+          `/admin/programs/${enrolledProgram.id}/versions/${programVersion.id}`,
+      )
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(200);
+    expect(softDeleted.body).toEqual({
+      id: enrolledProgram.id,
+      versionId: programVersion.id,
+      version: 1,
+      deleted: true,
+      deletionMode: 'SOFT',
+      deletedProgram: true,
+      remainingVersions: 0,
+    });
+
+    await api
+      .get(prefix + `/admin/programs/${enrolledProgram.id}`)
+      .set(deleteAdminHeaders)
+      .expect(404);
+    const archivedList = await api
+      .get(prefix + '/admin/programs?status=ARCHIVED')
+      .set(deleteAdminHeaders)
+      .expect(200);
+    expect(
+      archivedList.body.items.some(
+        (item: { id: string }) => item.id === enrolledProgram.id,
+      ),
+    ).toBe(false);
+
+    const [preservedEnrollment] = await db.query(
+      `SELECT count(*)::int AS count FROM program_enrollments WHERE program_version_id = $1`,
+      [programVersion.id],
+    );
+    expect(preservedEnrollment.count).toBe(1);
+
+    await expect(
+      db.query(`UPDATE program_versions SET title='tampered' WHERE id=$1`, [
+        programVersion.id,
+      ]),
+    ).rejects.toThrow('Published program version is immutable');
   });
 
   it('serves bilingual FAQ, active legal documents, user legal acceptances, and admin support CRUD', async () => {

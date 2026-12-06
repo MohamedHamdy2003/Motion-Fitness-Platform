@@ -1,3 +1,57 @@
+function formatArabicDays(days) {
+  const n = Number(days);
+  if (!Number.isFinite(n) || n <= 0) return 'اليوم';
+  if (n === 1) return 'يوم واحد';
+  if (n === 2) return 'يومان';
+  if (n <= 10) return `${n} أيام`;
+  return `${n} يوماً`;
+}
+
+function formatArabicTrainees(count) {
+  const n = Number(count);
+  if (n === 1) return 'متدرب واحد نشط';
+  if (n === 2) return 'متدربان نشطان';
+  if (n <= 10) return `${n} متدربين نشطين`;
+  return `${n} متدرباً نشطاً`;
+}
+
+function formatIsoDateAr(isoDate) {
+  if (!isoDate) return '';
+  try {
+    return new Intl.DateTimeFormat('ar-EG', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(`${isoDate}T12:00:00Z`));
+  } catch {
+    return isoDate;
+  }
+}
+
+function formatActiveEnrollmentError(code, rawDetails) {
+  if (
+    (code !== 'PROGRAM_IN_USE' && code !== 'PROGRAM_VERSION_IN_USE') ||
+    !rawDetails ||
+    typeof rawDetails !== 'object' ||
+    Number(rawDetails.activeEnrollments || 0) <= 0
+  ) {
+    return null;
+  }
+  const target = code === 'PROGRAM_IN_USE' ? 'هذا البرنامج' : 'هذا الإصدار';
+  const countLabel = formatArabicTrainees(rawDetails.activeEnrollments);
+  const endDate = formatIsoDateAr(rawDetails.latestEnrollmentEndsOn);
+  const days = Number(rawDetails.daysRemaining);
+  if (endDate && Number.isFinite(days)) {
+    const timing =
+      days <= 0
+        ? `وينتهي أحدث تسجيل اليوم (${endDate})`
+        : `وينتهي أحدث تسجيل بعد ${formatArabicDays(days)} (${endDate})`;
+    return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}، ${timing}.`;
+  }
+  return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}.`;
+}
+
 export class ApiError extends Error {
   constructor(status, body) {
     const details = Array.isArray(body?.details)
@@ -21,10 +75,12 @@ export class ApiError extends Error {
         'تعذر التحقق من بيانات الملف المرفوع. حاول الرفع مجدداً.',
       MEDIA_IN_USE:
         'لا يمكن حذف هذا الملف لأنه مرتبط حالياً بتمرين أو وجبة أو كصورة مصغّرة لفيديو.',
+      PROGRAM_MUST_BE_ARCHIVED:
+        'لا يمكن حذف برنامج منشور مباشرةً. يرجى أرشفته أولاً لإيقاف ترشيحه للمتدربين الجدد.',
       PROGRAM_IN_USE:
-        'لا يمكن حذف هذا البرنامج نهائياً لأنه مرتبط بمتدربين أو سجلات تدريب حالية؛ يمكنك أرشفته بدلاً من ذلك.',
+        'لا يمكن حذف هذا البرنامج حالياً لوجود متدربين مسجّلين فيه. يمكنك حذفه بعد انتهاء أحدث تسجيل.',
       PROGRAM_VERSION_IN_USE:
-        'لا يمكن حذف هذا الإصدار نهائياً لأنه مرتبط بمتدربين أو سجلات تدريب حالية؛ اختر إصداراً آخر غير مرتبط أو أرشف البرنامج.',
+        'لا يمكن حذف هذا الإصدار حالياً لوجود متدربين مسجّلين فيه. يمكنك حذفه بعد انتهاء أحدث تسجيل.',
       INVALID_THUMBNAIL:
         'الصورة المصغّرة المحددة غير صالحة. يرجى اختيار صورة جاهزة من المكتبة.',
       CONFLICT:
@@ -34,13 +90,15 @@ export class ApiError extends Error {
       RATE_LIMITED: 'تم تجاوز الحد المسموح من المحاولات. حاول مجدداً بعد قليل.',
     };
     super(
-      text[body?.code] ||
+      formatActiveEnrollmentError(body?.code, body?.details) ||
+        text[body?.code] ||
         body?.message ||
         `تعذر تنفيذ الطلب (رمز الاستجابة ${status}).`,
     );
     this.code = body?.code;
     this.status = status;
     this.details = details;
+    this.rawDetails = body?.details ?? null;
     this.requestId = body?.requestId;
   }
 }
