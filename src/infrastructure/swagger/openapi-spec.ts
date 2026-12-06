@@ -1343,6 +1343,48 @@ const ROUTES: RouteDoc[] = [
     params: [uuidParam('id', 'Program ID')],
   },
   {
+    method: 'delete',
+    path: '/admin/programs/:id/versions/:versionId',
+    audience: 'admin',
+    tag: '02. Admin — Programs & Hints',
+    summary:
+      'Permanently delete a single program version without removing other versions (removes the parent program if it was the last remaining version; returns 409 PROGRAM_VERSION_IN_USE if referenced by trainees)',
+    auth: 'bearer',
+    params: [
+      uuidParam('id', 'Program ID'),
+      uuidParam('versionId', 'Program version ID'),
+    ],
+  },
+  {
+    method: 'put',
+    path: '/admin/programs/:id/hint',
+    audience: 'admin',
+    tag: '02. Admin — Programs & Hints',
+    summary:
+      'Replace and immediately activate the single AI matching hint for a draft or published program version (no version history accumulated)',
+    auth: 'bearer',
+    params: [uuidParam('id', 'Program ID')],
+    bodyExample: {
+      originalText:
+        'Ideal for beginners looking for 3-day joint-friendly fat loss.',
+      structuredHints: {
+        summary: 'Joint-friendly 3-day gym fat loss template.',
+        intendedAudience: 'Beginner and intermediate gym trainees',
+        suitabilityNotes: ['Low-impact lower body progressions'],
+      },
+    },
+  },
+  {
+    method: 'delete',
+    path: '/admin/programs/:id/hint',
+    audience: 'admin',
+    tag: '02. Admin — Programs & Hints',
+    summary:
+      'Clear the active AI matching hint from a draft or published program version',
+    auth: 'bearer',
+    params: [uuidParam('id', 'Program ID')],
+  },
+  {
     method: 'post',
     path: '/admin/programs/:id/hints',
     audience: 'admin',
@@ -1357,7 +1399,8 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/programs/:id/hints/rewrite',
     audience: 'admin',
     tag: '02. Admin — Programs & Hints',
-    summary: 'Preview AI-structured program matching hints using Gemini',
+    summary:
+      'Audit and preview AI-rewritten program matching hints with detected conflicts and improvement notes using Gemini',
     auth: 'bearer',
     successStatus: 201,
     params: [uuidParam('id', 'Program ID')],

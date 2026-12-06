@@ -8,6 +8,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   UseGuards,
@@ -87,6 +88,41 @@ export class ProgramController {
   ) {
     parse(emptyBody, body);
     return this.programs.deletePermanently(req.principal, parse(uuid, id));
+  }
+
+  @Delete(':id/versions/:versionId')
+  deleteVersionPermanently(
+    @Req() req: ApiRequest,
+    @Param('id') id: string,
+    @Param('versionId') versionId: string,
+    @Body() body: unknown,
+  ) {
+    parse(emptyBody, body);
+    return this.programs.deleteVersionPermanently(
+      req.principal,
+      parse(uuid, id),
+      parse(uuid, versionId),
+    );
+  }
+
+  @Put(':id/hint')
+  saveActiveHint(
+    @Req() req: ApiRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const input = parse(dto.hintDraft, body);
+    return this.programs.saveActiveHint(req.principal, parse(uuid, id), input);
+  }
+
+  @Delete(':id/hint')
+  clearActiveHint(
+    @Req() req: ApiRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    parse(emptyBody, body);
+    return this.programs.clearActiveHint(req.principal, parse(uuid, id));
   }
 
   @Post(':id/hints')
