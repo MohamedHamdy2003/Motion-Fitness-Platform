@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Check,
   CheckCircle2,
   Copy,
   Plus,
-  Sparkles,
+  RotateCcw,
   Trash2,
   Wand2,
+  X,
 } from 'lucide-react';
 import { fetchPage, getCachedReference } from './api';
 import {
@@ -28,6 +32,7 @@ import {
   validateProgram,
 } from './program';
 import {
+  ButtonContent,
   ConfirmDialog,
   CustomSelect,
   ErrorNotice,
@@ -81,6 +86,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
   const [loaded, setLoaded] = useState(null);
   const [form, setForm] = useState(emptyProgram);
   const [dirtyState, setDirtyState] = useState(false);
+  const [hintDirty, setHintDirty] = useState(false);
   const [options, setOptions] = useState(null);
   const [tab, setTab] = useState('details');
   const [location, setLocation] = useState({ month: 0, week: 0, day: 0 });
@@ -133,7 +139,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
     [api],
   );
 
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
+  useEffect(() => onDirty(dirty || hintDirty), [dirty, hintDirty, onDirty]);
   useEffect(() => () => onDirty(false), [onDirty]);
   useEffect(() => {
     let alive = true;
@@ -235,15 +241,6 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         onBack('تمت أرشفة البرنامج.');
         return;
       }
-      if (action === 'delete') {
-        await api(`/admin/programs/${loaded.id}/permanent`, {
-          method: 'DELETE',
-          body: {},
-        });
-        onDirty(false);
-        onBack('تم حذف البرنامج نهائياً.');
-        return;
-      }
       const { slug, ...rawBody } = form;
       const body = {
         ...rawBody,
@@ -274,6 +271,38 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setDirtyState(false);
       setSuccess(
         action === 'publish' ? 'تم نشر البرنامج بنجاح.' : 'تم حفظ المسودة.',
+      );
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteSelectedVersion(versionId) {
+    if (!loaded?.id || !versionId) return;
+    setVerify(null);
+    setError(null);
+    setSuccess('');
+    setSaving(true);
+    try {
+      const result = await api(
+        `/admin/programs/${loaded.id}/versions/${versionId}`,
+        { method: 'DELETE', body: {} },
+      );
+      if (result.deletedProgram) {
+        onDirty(false);
+        onBack('تم حذف الإصدار الأخير والبرنامج نهائياً.');
+        return;
+      }
+      const fresh = await api(`/admin/programs/${loaded.id}`);
+      const next = fromProgram(fresh);
+      setLoaded(fresh);
+      setForm(next);
+      setDirtyState(false);
+      setLocation({ month: 0, week: 0, day: 0 });
+      setSuccess(
+        `تم حذف الإصدار ${result.version} نهائياً مع الإبقاء على باقي الإصدارات.`,
       );
     } catch (reason) {
       setError(reason);
@@ -314,17 +343,18 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       </button>
       <header className="page-heading editor-heading">
         <div>
-          <h1>{loaded ? form.title || loaded.title : 'إنشاء برنامج جديد'}</h1>
-          <p className="editor-meta-line">
-            {loaded ? (
-              <>
+          <div className="editor-title-row">
+            <h1>{loaded ? form.title || loaded.title : 'إنشاء برنامج جديد'}</h1>
+            {loaded && (
+              <div className="editor-meta-line">
                 <Status value={loaded.archived ? 'ARCHIVED' : loaded.status} />
                 <span className="version">الإصدار {loaded.version}</span>
-              </>
-            ) : (
-              'أدخل تفاصيل البرنامج والجدول الأسبوعي للتدريب والتغذية.'
+              </div>
             )}
-          </p>
+          </div>
+          {!loaded && (
+            <p>أدخل تفاصيل البرنامج والجدول الأسبوعي للتدريب والتغذية.</p>
+          )}
         </div>
         <div className="actions">
           {loaded && (
@@ -372,12 +402,14 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       </header>
       <ErrorNotice error={error} />
       <Notice text={success} />
-      {loaded?.status === 'PUBLISHED' && !loaded.archived && (
-        <p className="inline-help">
-          حفظ التعديلات ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور
-          الحالي للمتدربين.
-        </p>
-      )}
+      {loaded?.status === 'PUBLISHED' &&
+        !loaded.archived &&
+        tab !== 'hints' && (
+          <p className="inline-help">
+            حفظ التعديلات ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور
+            الحالي للمتدربين.
+          </p>
+        )}
       {dirty && loaded?.status === 'DRAFT' && (
         <p className="inline-help">احفظ التعديلات أولاً قبل النشر.</p>
       )}
@@ -441,55 +473,35 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               loaded={loaded}
               api={api}
               onUpdated={refreshProgram}
+              onNotice={setSuccess}
               onError={setError}
+              onDirtyChange={setHintDirty}
             />
           )}
         </fieldset>
       </section>
-      {verify &&
-      verify === 'delete' &&
-      Number(loaded?.enrollment_count || 0) > 0 ? (
-        <ConfirmDialog
-          title="تعذر الحذف النهائي للبرنامج"
-          action={loaded?.archived ? 'حسناً' : 'أرشفة بدلاً من الحذف'}
-          destructive={!loaded?.archived}
+      {verify === 'delete' && loaded ? (
+        <ProgramVersionDeleteDialog
+          loaded={loaded}
+          busy={saving}
           onCancel={() => setVerify(null)}
-          onConfirm={() => {
-            if (loaded?.archived) setVerify(null);
-            else void perform('archive');
-          }}
-        >
-          لا يمكن حذف هذا البرنامج نهائياً لوجود{' '}
-          <strong className="numeric">{loaded.enrollment_count}</strong> اشتراك
-          متدرب مرتبط به أو بسجلاته التاريخية. يمكنك أرشفته بدلاً من ذلك لإخفائه
-          عن المطابقات المستقبلية مع الحفاظ على بيانات المتدربين.
-        </ConfirmDialog>
+          onArchive={() => void perform('archive')}
+          onConfirmVersion={deleteSelectedVersion}
+        />
       ) : (
         verify && (
           <ConfirmDialog
             title={
-              verify === 'delete'
-                ? 'حذف هذا البرنامج نهائياً؟'
-                : verify === 'archive'
-                  ? 'أرشفة هذا البرنامج؟'
-                  : 'نشر هذا البرنامج؟'
+              verify === 'archive' ? 'أرشفة هذا البرنامج؟' : 'نشر هذا البرنامج؟'
             }
-            destructive={verify === 'archive' || verify === 'delete'}
-            action={
-              verify === 'delete'
-                ? 'تأكيد الحذف النهائي'
-                : verify === 'archive'
-                  ? 'تأكيد الأرشفة'
-                  : 'تأكيد النشر'
-            }
+            destructive={verify === 'archive'}
+            action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
             onCancel={() => setVerify(null)}
             onConfirm={() => perform(verify)}
           >
-            {verify === 'delete'
-              ? 'سيُحذف البرنامج نهائياً مع جميع إصداراته وأشهره وتدريباته وتلميحاته من قاعدة البيانات، ولا يمكن التراجع عن هذا الإجراء.'
-              : verify === 'archive'
-                ? 'سيُزال البرنامج من البرامج المتاحة للمطابقة المستقبلية مع الاحتفاظ بنسخه في قاعدة البيانات.'
-                : 'سيصبح هذا الإصدار متاحاً للمطابقة التلقائية عبر Gemini بمجرد التحقق من اكتمال التمارين والوجبات.'}
+            {verify === 'archive'
+              ? 'سيُزال البرنامج من البرامج المتاحة للمطابقة المستقبلية مع الاحتفاظ بنسخه في قاعدة البيانات.'
+              : 'سيصبح هذا الإصدار متاحاً للمطابقة التلقائية عبر Gemini بمجرد التحقق من اكتمال التمارين والوجبات.'}
           </ConfirmDialog>
         )
       )}
@@ -497,179 +509,691 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
   );
 }
 
-function ProgramHints({ loaded, api, onUpdated, onError }) {
-  const [originalText, setOriginalText] = useState('');
-  const [notesText, setNotesText] = useState('');
-  const [summaryText, setSummaryText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const isDraft = loaded.status === 'DRAFT' && !loaded.archived;
+function formatVersionDate(value) {
+  if (!value) return '';
+  try {
+    return new Intl.DateTimeFormat('ar-EG', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(value));
+  } catch {
+    return '';
+  }
+}
 
-  async function rewriteWithAi() {
-    if (!originalText.trim()) return;
-    setBusy(true);
+function ProgramVersionDeleteDialog({
+  loaded,
+  busy,
+  onCancel,
+  onArchive,
+  onConfirmVersion,
+}) {
+  const dialogRef = useRef(null);
+  const versions =
+    Array.isArray(loaded.versions) && loaded.versions.length > 0
+      ? loaded.versions
+      : [
+          {
+            id: loaded.version_id,
+            version: loaded.version,
+            status: loaded.status,
+            title: loaded.title,
+            created_at: loaded.created_at,
+            enrollment_count: Number(loaded.enrollment_count || 0),
+          },
+        ];
+
+  const deletable = versions.filter(
+    (entry) => Number(entry.enrollment_count || 0) === 0,
+  );
+  const defaultTarget =
+    deletable.length > 0 ? deletable[deletable.length - 1].id : '';
+  const [selectedId, setSelectedId] = useState(defaultTarget);
+
+  useEffect(() => {
+    const node = dialogRef.current;
+    if (!node) return;
+    if (!node.open) node.showModal();
+    return () => {
+      if (node.open) node.close();
+    };
+  }, []);
+
+  const selectedVersion = versions.find((entry) => entry.id === selectedId);
+  const isOnlyVersion = versions.length === 1;
+
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      className="confirm modal-wide"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onCancel();
+      }}
+      onClick={(event) => {
+        if (event.target === dialogRef.current && !busy) onCancel();
+      }}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>
+            {isOnlyVersion
+              ? 'حذف هذا الإصدار نهائياً؟'
+              : 'اختر الإصدار المراد حذفه نهائياً'}
+          </h2>
+          <p>
+            {isOnlyVersion
+              ? 'يحتوي هذا البرنامج على إصدار واحد فقط.'
+              : 'سيتم حذف الإصدار الذي تختاره فقط دون المساس بباقي إصدارات البرنامج.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="إغلاق النافذة"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <div
+        className="version-delete-list"
+        role="radiogroup"
+        aria-label="إصدارات البرنامج"
+      >
+        {versions.map((entry) => {
+          const enrollments = Number(entry.enrollment_count || 0);
+          const locked = enrollments > 0;
+          const checked = !locked && selectedId === entry.id;
+          const dateLabel = formatVersionDate(entry.created_at);
+          return (
+            <label
+              key={entry.id}
+              className={
+                'version-delete-item' +
+                (checked ? ' is-selected' : '') +
+                (locked ? ' is-locked' : '')
+              }
+            >
+              <input
+                type="radio"
+                name="delete-program-version"
+                value={entry.id}
+                disabled={locked || busy}
+                checked={checked}
+                onChange={() => setSelectedId(entry.id)}
+              />
+              <div className="version-delete-body">
+                <div className="version-delete-head">
+                  <strong>الإصدار {entry.version}</strong>
+                  <Status value={entry.status} />
+                  {entry.id === loaded.version_id && (
+                    <span className="version">المعروض حالياً</span>
+                  )}
+                </div>
+                <div className="version-delete-meta">
+                  {entry.title && <span>{entry.title}</span>}
+                  {dateLabel && <span>{dateLabel}</span>}
+                  <span>
+                    {locked
+                      ? `مرتبط بـ ${enrollments} متدرب (محمي من الحذف)`
+                      : 'غير مرتبط بمتدربين'}
+                  </span>
+                </div>
+              </div>
+            </label>
+          );
+        })}
+      </div>
+
+      <p className="version-delete-note">
+        {deletable.length === 0
+          ? 'جميع إصدارات هذا البرنامج مرتبطة بمتدربين أو سجلات تدريب تاريخية ولا يمكن حذفها نهائياً. يمكنك أرشفة البرنامج بدلاً من ذلك.'
+          : isOnlyVersion
+            ? 'تنبيه: هذا هو الإصدار الوحيد في البرنامج، وحذفه النهائي سيزيل البرنامج بالكامل ولا يمكن التراجع عنه.'
+            : 'تنبيه: سيُحذف الإصدار المحدد مع أشهره وتدريباته وتلميحاته نهائياً ولا يمكن التراجع عنه، بينما تبقى باقي الإصدارات محفوظة.'}
+      </p>
+
+      <div className="actions">
+        <button
+          type="button"
+          className="button secondary"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          إلغاء
+        </button>
+        {deletable.length === 0 ? (
+          !loaded.archived ? (
+            <button
+              type="button"
+              className="button danger"
+              disabled={busy}
+              onClick={onArchive}
+            >
+              أرشفة بدلاً من الحذف
+            </button>
+          ) : null
+        ) : (
+          <button
+            type="button"
+            className="button danger"
+            disabled={busy || !selectedVersion}
+            onClick={() => onConfirmVersion(selectedVersion.id)}
+          >
+            {busy
+              ? 'جارٍ الحذف…'
+              : selectedVersion
+                ? `تأكيد حذف الإصدار ${selectedVersion.version}`
+                : 'تأكيد الحذف'}
+          </button>
+        )}
+      </div>
+    </dialog>,
+    document.body,
+  );
+}
+
+function extractHintFields(hint) {
+  if (!hint) {
+    return {
+      originalText: '',
+      summaryText: '',
+      audienceText: '',
+      notesText: '',
+    };
+  }
+  const structured =
+    hint.structured_hints && typeof hint.structured_hints === 'object'
+      ? hint.structured_hints
+      : {};
+  const notes = Array.isArray(structured.suitabilityNotes)
+    ? structured.suitabilityNotes
+        .map((item) => String(item ?? '').trim())
+        .filter(Boolean)
+    : [];
+  return {
+    originalText: String(hint.original_text ?? ''),
+    summaryText: String(structured.summary ?? ''),
+    audienceText: String(structured.intendedAudience ?? ''),
+    notesText: notes.join('\n'),
+  };
+}
+
+function formatFallbackHintText(structured) {
+  const parts = [];
+  if (structured?.summary)
+    parts.push(`[Summary]\n${structured.summary.trim()}`);
+  if (structured?.intendedAudience) {
+    parts.push(`[Intended Audience]\n${structured.intendedAudience.trim()}`);
+  }
+  const notes = Array.isArray(structured?.suitabilityNotes)
+    ? structured.suitabilityNotes
+        .map((item) => String(item ?? '').trim())
+        .filter(Boolean)
+    : [];
+  if (notes.length > 0) {
+    parts.push(
+      `[Suitability Notes]\n${notes.map((n, i) => `${i + 1}. ${n}`).join('\n')}`,
+    );
+  }
+  return parts.join('\n\n');
+}
+
+function normalizePreviewConflicts(preview) {
+  if (Array.isArray(preview?.conflicts) && preview.conflicts.length > 0) {
+    return preview.conflicts;
+  }
+  const structured = preview?.structuredHints || {};
+  const derived = [];
+  for (const claim of structured.unsupportedClaims || []) {
+    derived.push({
+      originalExcerpt: claim,
+      reason: 'عبارة طبية أو وعد بنتيجة مضمونة غير مسموح به في قواعد المنصة.',
+      resolution: 'تمت إزالتها أو إعادة صياغتها بشكل واقعي وآمن.',
+    });
+  }
+  for (const note of structured.ambiguities || []) {
+    derived.push({
+      originalExcerpt: note,
+      reason: 'صياغة عامة أو غير محددة قد تربك المطابق الذكي.',
+      resolution: 'تم توضيحها ضمن الملخص ونقاط الملاءمة المقترحة.',
+    });
+  }
+  return derived;
+}
+
+function ProgramHints({
+  loaded,
+  api,
+  onUpdated,
+  onNotice,
+  onError,
+  onDirtyChange,
+}) {
+  const hints = loaded.hints || [];
+  const activeHint =
+    (loaded.approved_hint_version_id
+      ? hints.find((h) => h.id === loaded.approved_hint_version_id)
+      : null) ||
+    hints[hints.length - 1] ||
+    null;
+  const isApprovedActive = Boolean(
+    activeHint &&
+    activeHint.id === loaded.approved_hint_version_id &&
+    activeHint.status === 'APPROVED',
+  );
+  const savedFields = extractHintFields(activeHint);
+  const syncKey = `${loaded.version_id || ''}:${activeHint?.id || 'none'}`;
+
+  const [originalText, setOriginalText] = useState(savedFields.originalText);
+  const [summaryText, setSummaryText] = useState(savedFields.summaryText);
+  const [audienceText, setAudienceText] = useState(savedFields.audienceText);
+  const [notesText, setNotesText] = useState(savedFields.notesText);
+  const [savingHint, setSavingHint] = useState(false);
+  const [clearingHint, setClearingHint] = useState(false);
+  const [rewriting, setRewriting] = useState(false);
+  const [rewritePreview, setRewritePreview] = useState(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const syncedKeyRef = useRef(syncKey);
+  const rewriteAbortRef = useRef(null);
+
+  useEffect(() => {
+    if (syncedKeyRef.current === syncKey) return;
+    syncedKeyRef.current = syncKey;
+    const next = extractHintFields(activeHint);
+    setOriginalText(next.originalText);
+    setSummaryText(next.summaryText);
+    setAudienceText(next.audienceText);
+    setNotesText(next.notesText);
+    setRewritePreview(null);
+  }, [syncKey, activeHint]);
+
+  const isDirty =
+    originalText.trim() !== savedFields.originalText.trim() ||
+    summaryText.trim() !== savedFields.summaryText.trim() ||
+    audienceText.trim() !== savedFields.audienceText.trim() ||
+    notesText.trim() !== savedFields.notesText.trim();
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      rewriteAbortRef.current?.abort();
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const busy = savingHint || clearingHint || rewriting;
+
+  async function handleRewriteHint() {
+    const trimmed = originalText.trim();
+    if (trimmed.length < 5) {
+      onError(new Error('يرجى كتابة مسودة للتلميح أولاً (5 أحرف على الأقل).'));
+      return;
+    }
     onError(null);
+    onNotice('');
+    rewriteAbortRef.current?.abort();
+    const controller = new AbortController();
+    rewriteAbortRef.current = controller;
+    setRewriting(true);
     try {
       const preview = await api(`/admin/programs/${loaded.id}/hints/rewrite`, {
         method: 'POST',
-        body: { originalText },
+        signal: controller.signal,
+        body: { originalText: trimmed },
       });
-      setSummaryText(preview.structuredHints.summary || '');
-      setNotesText((preview.structuredHints.suitabilityNotes || []).join('\n'));
+      if (!controller.signal.aborted) {
+        setRewritePreview(preview);
+      }
     } catch (reason) {
+      if (reason?.name === 'AbortError' || controller.signal.aborted) return;
       onError(reason);
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setRewriting(false);
     }
   }
 
-  async function saveHintDraft() {
-    if (!originalText.trim()) return;
-    setBusy(true);
+  function applyRewrittenHint() {
+    if (!rewritePreview?.structuredHints) return;
+    const structured = rewritePreview.structuredHints;
+    const formatted =
+      rewritePreview.rewrittenText || formatFallbackHintText(structured);
+    if (formatted) setOriginalText(formatted);
+    setSummaryText(structured.summary || '');
+    setAudienceText(structured.intendedAudience || '');
+    setNotesText((structured.suitabilityNotes || []).join('\n'));
+    setRewritePreview(null);
     onError(null);
+    onNotice(
+      'تم نقل الصياغة المقترحة إلى المحرر. راجعها ثم اضغط «حفظ وتفعيل التلميح».',
+    );
+  }
+
+  async function handleSaveAndActivate(event) {
+    event.preventDefault();
+    const trimmedOriginal = originalText.trim();
+    if (!trimmedOriginal) {
+      onError(new Error('يرجى كتابة النص الإرشادي للتلميح قبل الحفظ.'));
+      return;
+    }
+    setSavingHint(true);
+    onError(null);
+    onNotice('');
     try {
       const suitabilityNotes = notesText
         .split('\n')
-        .map((s) => s.trim())
+        .map((line) => line.trim())
         .filter(Boolean);
-      await api(`/admin/programs/${loaded.id}/hints`, {
-        method: 'POST',
+      const structuredHints = {
+        ...(summaryText.trim() ? { summary: summaryText.trim() } : {}),
+        ...(audienceText.trim()
+          ? { intendedAudience: audienceText.trim() }
+          : {}),
+        suitabilityNotes: suitabilityNotes.length
+          ? suitabilityNotes
+          : [trimmedOriginal],
+      };
+      await api(`/admin/programs/${loaded.id}/hint`, {
+        method: 'PUT',
         body: {
-          originalText,
-          structuredHints: {
-            ...(summaryText.trim() ? { summary: summaryText.trim() } : {}),
-            suitabilityNotes: suitabilityNotes.length
-              ? suitabilityNotes
-              : [originalText.trim()],
-          },
+          originalText: trimmedOriginal,
+          structuredHints,
         },
       });
-      setOriginalText('');
-      setSummaryText('');
-      setNotesText('');
-      await onUpdated(
-        'تم حفظ مسودة التلميحات. اعتمد التلميح الأحدث قبل نشر البرنامج.',
-      );
+      setRewritePreview(null);
+      await onUpdated('تم حفظ وتفعيل تلميح البرنامج للمطابقة الذكية بنجاح.');
     } catch (reason) {
       onError(reason);
     } finally {
-      setBusy(false);
+      setSavingHint(false);
     }
   }
 
-  async function approveHint(hintId) {
-    setBusy(true);
+  async function handleClearHint() {
+    setConfirmClear(false);
+    setClearingHint(true);
     onError(null);
+    onNotice('');
     try {
-      await api(`/admin/programs/${loaded.id}/hints/${hintId}/approve`, {
-        method: 'POST',
+      await api(`/admin/programs/${loaded.id}/hint`, {
+        method: 'DELETE',
         body: {},
       });
-      await onUpdated('تم اعتماد تلميحات البرنامج للمطابقة الذكية.');
+      setRewritePreview(null);
+      await onUpdated('تم مسح تلميح البرنامج بنجاح.');
     } catch (reason) {
       onError(reason);
     } finally {
-      setBusy(false);
+      setClearingHint(false);
     }
   }
 
-  const hints = loaded.hints || [];
-  const latestVersion = hints.reduce((max, h) => Math.max(max, h.version), 0);
+  const previewConflicts = rewritePreview
+    ? normalizePreviewConflicts(rewritePreview)
+    : [];
+  const previewStructured = rewritePreview?.structuredHints || null;
 
   return (
     <div className="editor-body">
       <div className="section-heading">
         <div>
-          <h2>تلميحات المطابقة الذكية (AI Matching Hints)</h2>
+          <h2>تلميحات المطابقة الذكية</h2>
           <p>
-            تساعد التلميحات المعتمدة وكيل Gemini في المفاضلة الدقيقة بين البرامج
-            المؤهلة لملف كل متدرب.
+            توجيهات اختيارية تساعد وكيل Gemini في المفاضلة بين البرامج المؤهلة
+            للمتدربين الجدد. يمكنك تعديلها وحفظها في أي وقت دون إنشاء إصدار جديد
+            أو التأثير على المتدربين الحاليين.
           </p>
         </div>
+        {isApprovedActive ? (
+          <Status value="PUBLISHED" customLabel="مفعّل للمطابقة" />
+        ) : activeHint ? (
+          <Status value="DRAFT" customLabel="غير مفعّل بعد" />
+        ) : (
+          <Status value="DRAFT" customLabel="غير مضاف بعد" />
+        )}
       </div>
-      {hints.length > 0 ? (
-        <div className="repeatable-list">
-          {hints.map((h) => (
-            <div key={h.id} className="repeatable-card">
-              <div className="repeatable-card-head">
-                <strong className="repeatable-card-title">
-                  إصدار التلميح v{h.version}
-                </strong>
-                <div className="actions">
-                  <Status
-                    value={h.status === 'APPROVED' ? 'PUBLISHED' : 'DRAFT'}
-                    customLabel={h.status === 'APPROVED' ? 'معتمد' : 'مسودة'}
-                  />
-                  {isDraft &&
-                    h.status === 'DRAFT' &&
-                    h.version === latestVersion && (
-                      <button
-                        type="button"
-                        className="button primary compact"
-                        disabled={busy}
-                        onClick={() => approveHint(h.id)}
-                      >
-                        <CheckCircle2 size={15} /> اعتماد التلميح
-                      </button>
-                    )}
-                </div>
-              </div>
-              <p className="inline-help">{h.original_text}</p>
-              <pre className="code-preview" dir="ltr">
-                {JSON.stringify(h.structured_hints, null, 2)}
-              </pre>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="inline-help">لم تُضف تلميحات لهذا البرنامج بعد.</p>
-      )}
 
-      {isDraft && (
-        <div className="schedule-section">
-          <div className="field-grid">
-            <Field label="النص الإرشادي للبرنامج" full>
-              <textarea
-                rows="3"
-                value={originalText}
-                onChange={(e) => setOriginalText(e.target.value)}
-                placeholder="اشرح لمن يناسب هذا البرنامج داخل الجيم (مثال: مناسب لمبتدئي الجيم لخسارة الدهون 3 أيام أسبوعياً بتمارين خفيفة على المفاصل)…"
-              />
-            </Field>
-            <Field label="الملخص الهيكلي">
-              <input
-                value={summaryText}
-                onChange={(e) => setSummaryText(e.target.value)}
-                placeholder="ملخص مختصر لملاءمة البرنامج"
-              />
-            </Field>
-            <Field label="نقاط الملاءمة (نقطة في كل سطر)">
-              <textarea
-                rows="3"
-                value={notesText}
-                onChange={(e) => setNotesText(e.target.value)}
-                placeholder="تمارين جيم منخفضة الضغط على الركبة&#10;توازن ممتاز بين الجهد والاستشفاء"
-              />
-            </Field>
-          </div>
-          <div className="section-actions">
+      <form onSubmit={handleSaveAndActivate}>
+        <div className="field-grid">
+          <Field
+            label="النص الإرشادي للبرنامج"
+            hint="اكتب التوجيهات بالعربية أو الإنجليزية ثم اضغط «مراجعة وصياغة بالذكاء الاصطناعي» لتنظيمها وكشف أي تعارضات مع قيود النظام أو بيانات البرنامج قبل الحفظ."
+            full
+          >
+            <textarea
+              dir="auto"
+              rows="6"
+              maxLength="4000"
+              value={originalText}
+              onChange={(e) => setOriginalText(e.target.value)}
+              placeholder="مثال: مناسب للمبتدئين في الجيم الراغبين في خسارة الدهون 3 أيام أسبوعياً بتمارين لطيفة على المفاصل وتدرّج هادئ في الشدة…"
+            />
+          </Field>
+          <Field
+            label="الملخص الهيكلي (اختياري)"
+            hint="يُعبّأ تلقائياً عند اعتماد الصياغة بالذكاء الاصطناعي."
+          >
+            <input
+              dir="auto"
+              maxLength="1000"
+              value={summaryText}
+              onChange={(e) => setSummaryText(e.target.value)}
+              placeholder="ملخص مختصر لمتى يُفضّل اختيار هذا البرنامج"
+            />
+          </Field>
+          <Field
+            label="نقاط الملاءمة — نقطة في كل سطر (اختياري)"
+            hint="إذا تُرك فارغاً يُرسل النص الإرشادي مباشرة إلى المطابق الذكي."
+          >
+            <textarea
+              dir="auto"
+              rows="3"
+              value={notesText}
+              onChange={(e) => setNotesText(e.target.value)}
+              placeholder="Prefer for trainees seeking joint-friendly gym progressions&#10;Balanced 3-day schedule with steady recovery"
+            />
+          </Field>
+        </div>
+
+        <div className="actions panel-spaced-sm">
+          <button
+            type="submit"
+            className="button primary"
+            disabled={
+              busy || !originalText.trim() || (!isDirty && isApprovedActive)
+            }
+          >
+            <ButtonContent busy={savingHint}>
+              <CheckCircle2 size={17} aria-hidden="true" />
+              <span>حفظ وتفعيل التلميح</span>
+            </ButtonContent>
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || originalText.trim().length < 5}
+            onClick={() => void handleRewriteHint()}
+          >
+            <ButtonContent busy={rewriting}>
+              <Wand2 size={16} aria-hidden="true" />
+              <span>مراجعة وصياغة بالذكاء الاصطناعي</span>
+            </ButtonContent>
+          </button>
+          {isDirty && activeHint && (
             <button
               type="button"
               className="button secondary"
-              disabled={busy || !originalText.trim()}
-              onClick={rewriteWithAi}
+              disabled={busy}
+              onClick={() => {
+                setOriginalText(savedFields.originalText);
+                setSummaryText(savedFields.summaryText);
+                setAudienceText(savedFields.audienceText);
+                setNotesText(savedFields.notesText);
+                setRewritePreview(null);
+                onError(null);
+                onNotice('تم التراجع واستعادة التلميح المحفوظ.');
+              }}
             >
-              <Sparkles size={16} /> صياغة تلقائية بـ Gemini
+              <RotateCcw size={15} aria-hidden="true" />
+              <span>
+                {isApprovedActive
+                  ? 'التراجع للتلميح المفعّل'
+                  : 'التراجع للتلميح المحفوظ'}
+              </span>
             </button>
+          )}
+          {activeHint && !loaded.archived && (
+            <button
+              type="button"
+              className="button ghost-danger"
+              disabled={busy}
+              onClick={() => setConfirmClear(true)}
+            >
+              <ButtonContent busy={clearingHint}>
+                <Trash2 size={15} aria-hidden="true" />
+                <span>مسح التلميح</span>
+              </ButtonContent>
+            </button>
+          )}
+        </div>
+      </form>
+
+      {rewritePreview && previewStructured && (
+        <div
+          className="rules-rewrite-preview schedule-section"
+          role="region"
+          aria-label="معاينة مراجعة وإعادة صياغة تلميح البرنامج"
+        >
+          <div className="candidate-header">
+            <h3>
+              <Wand2 size={16} className="heading-icon" />
+              معاينة الصياغة المقترحة (AiRewriter)
+            </h3>
+            <Status
+              value={previewConflicts.length > 0 ? 'DRAFT' : 'PUBLISHED'}
+              customLabel={
+                previewConflicts.length > 0
+                  ? `تم كشف ${previewConflicts.length} ${previewConflicts.length === 1 ? 'تعارض' : 'تعارضات'}`
+                  : 'متوافقة مع قيود البرنامج والنظام'
+              }
+            />
+          </div>
+
+          {previewConflicts.length > 0 && (
+            <div className="rewrite-conflicts" role="alert">
+              <div className="rewrite-subhead is-warning">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span>تعارضات وملاحظات تم اكتشافها وتصحيحها تلقائياً</span>
+              </div>
+              <ul className="rewrite-conflict-list">
+                {previewConflicts.map((conflict, idx) => (
+                  <li key={idx} className="rewrite-conflict-item">
+                    <div className="rewrite-conflict-excerpt">
+                      «{conflict.originalExcerpt}»
+                    </div>
+                    <div className="rewrite-conflict-detail">
+                      <strong>السبب:</strong> {conflict.reason}
+                    </div>
+                    <div className="rewrite-conflict-detail">
+                      <strong>التصحيح:</strong> {conflict.resolution}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="rewrite-sections">
+            <div className="rewrite-subhead">
+              التلميح المنسّق والجاهز للمطابق الذكي
+            </div>
+            <div className="rewrite-section-cards">
+              {previewStructured.summary && (
+                <div className="rewrite-section-card" dir="ltr">
+                  <div className="rewrite-section-title">[Summary]</div>
+                  <p className="rewrite-section-copy">
+                    {previewStructured.summary}
+                  </p>
+                </div>
+              )}
+              {previewStructured.intendedAudience && (
+                <div className="rewrite-section-card" dir="ltr">
+                  <div className="rewrite-section-title">
+                    [Intended Audience]
+                  </div>
+                  <p className="rewrite-section-copy">
+                    {previewStructured.intendedAudience}
+                  </p>
+                </div>
+              )}
+              {previewStructured.suitabilityNotes?.length > 0 && (
+                <div className="rewrite-section-card" dir="ltr">
+                  <div className="rewrite-section-title">
+                    [Suitability Notes]
+                  </div>
+                  <ol className="rewrite-rule-list">
+                    {previewStructured.suitabilityNotes.map((note, idx) => (
+                      <li key={idx}>{note}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {rewritePreview.improvements?.length > 0 && (
+            <div className="rewrite-improvements">
+              <div className="rewrite-subhead">التحسينات المطبّقة</div>
+              <ul>
+                {rewritePreview.improvements.map((item, idx) => (
+                  <li key={idx}>
+                    <Check size={14} aria-hidden="true" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="actions panel-spaced-sm">
             <button
               type="button"
               className="button primary"
-              disabled={busy || !originalText.trim()}
-              onClick={saveHintDraft}
+              onClick={applyRewrittenHint}
             >
-              <Plus size={16} /> حفظ مسودة التلميح
+              <Check size={16} aria-hidden="true" />
+              <span>اعتماد الصياغة في المحرر</span>
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setRewritePreview(null)}
+            >
+              <X size={16} aria-hidden="true" />
+              <span>تجاهل المعاينة</span>
             </button>
           </div>
         </div>
+      )}
+
+      {confirmClear && (
+        <ConfirmDialog
+          title="مسح تلميح البرنامج؟"
+          destructive
+          action="تأكيد المسح"
+          onCancel={() => setConfirmClear(false)}
+          onConfirm={() => void handleClearHint()}
+        >
+          سيُزال التلميح النشط من هذا الإصدار ولن يُرسل لوكيل المطابقة عند ترشيح
+          البرنامج للمتدربين الجدد. يمكنك إضافة تلميح جديد في أي وقت.
+        </ConfirmDialog>
       )}
     </div>
   );
@@ -906,50 +1430,6 @@ function Schedule({
     setCopyDialog(false);
   }
 
-  function autoFillWeek() {
-    const defaultExId =
-      exerciseOptions.find((e) => e.status === 'PUBLISHED')?.value ||
-      exerciseOptions[0]?.value ||
-      '';
-    const defaultMealId =
-      mealOptions.find((m) => m.status === 'PUBLISHED')?.value ||
-      mealOptions[0]?.value ||
-      '';
-    update((copy) => {
-      const targetWeek = copy.months[month].weeks[week];
-      targetWeek.days = targetWeek.days.map((existingDay, idx) => {
-        const isTraining = idx < copy.trainingDaysPerWeek;
-        const meals = existingDay.meals.length
-          ? existingDay.meals
-          : [
-              {
-                mealType: 'LUNCH',
-                localTime: '12:00',
-                mealVersionId: defaultMealId,
-              },
-            ];
-        if (!isTraining) return { kind: 'REST', meals };
-        const workout = existingDay.workout || {
-          title: `الحصة التدريبية ${idx + 1}`,
-          description: 'أكمل المجموعات المحددة بأداء مضبوط وراحة منتظمة.',
-          exercises: [
-            {
-              exerciseRevisionId: defaultExId,
-              prescription: {
-                mode: 'REPS',
-                setCount: 3,
-                repsMin: 8,
-                repsMax: 12,
-                restSeconds: 60,
-              },
-            },
-          ],
-        };
-        return { kind: 'TRAINING', workout, meals };
-      });
-    });
-  }
-
   return (
     <div className="editor-body schedule">
       <div className="schedule-month-bar">
@@ -1038,14 +1518,6 @@ function Schedule({
           <button
             className="button secondary compact"
             type="button"
-            onClick={autoFillWeek}
-          >
-            <Wand2 size={16} aria-hidden="true" />
-            <span>تعبئة سريعة للأسبوع</span>
-          </button>
-          <button
-            className="button secondary compact"
-            type="button"
             onClick={() => setCopyDialog(true)}
           >
             <Copy size={16} aria-hidden="true" />
@@ -1086,7 +1558,9 @@ function Schedule({
           <div className="section-heading day-section-heading">
             <div>
               <h2>تدريب اليوم {dayOrdinal(day)}</h2>
-              <p>حدد نوع اليوم سواء كان يوم تدريب أو يوم راحة.</p>
+              <p>
+                حدد أيام التدريب وأيام الراحة وأضف التمارين والوجبات لكل يوم.
+              </p>
             </div>
             <div className="day-kind-control">
               <span className="day-kind-label">نوع اليوم</span>
@@ -1122,8 +1596,8 @@ function Schedule({
                   />
                 </Field>
                 <Field label="تعليمات التمرين">
-                  <textarea
-                    rows="2"
+                  <input
+                    type="text"
                     maxLength="4000"
                     value={dayData.workout.description}
                     onChange={(event) =>
