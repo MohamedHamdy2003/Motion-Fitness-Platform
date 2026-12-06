@@ -1957,12 +1957,56 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
   const admin2 = await register('admin-delete-check@example.test');
   const admin2Headers = bearer(admin2.accessToken);
   await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [admin2.user.id]);
-  const removed = await api
-    .delete(prefix + `/admin/programs/${created.body.id}/permanent`)
+
+  // Verify GET returns both versions before deleting only v1 (published with approved hint)
+  const beforeDelete = await api
+    .get(prefix + `/admin/programs/${created.body.id}`)
+    .set(admin2Headers);
+  expect(beforeDelete.status).toBe(200);
+  expect(beforeDelete.body.versions).toHaveLength(2);
+
+  const removedV1 = await api
+    .delete(
+      prefix +
+        `/admin/programs/${created.body.id}/versions/${published.body.version_id}`,
+    )
     .set(admin2Headers)
     .send({});
-  expect(removed.status, removed.text).toBe(200);
-  expect(removed.body).toEqual({ id: created.body.id, deleted: true });
+  expect(removedV1.status, removedV1.text).toBe(200);
+  expect(removedV1.body).toEqual({
+    id: created.body.id,
+    versionId: published.body.version_id,
+    version: 1,
+    deleted: true,
+    deletedProgram: false,
+    remainingVersions: 1,
+  });
+
+  // v2 must remain intact after removing v1
+  const afterV1 = await api
+    .get(prefix + `/admin/programs/${created.body.id}`)
+    .set(admin2Headers);
+  expect(afterV1.status, afterV1.text).toBe(200);
+  expect(afterV1.body.version_id).toBe(nextDraft.body.version_id);
+  expect(afterV1.body.versions).toHaveLength(1);
+
+  // Deleting the final remaining version also deletes the parent program
+  const removedV2 = await api
+    .delete(
+      prefix +
+        `/admin/programs/${created.body.id}/versions/${nextDraft.body.version_id}`,
+    )
+    .set(admin2Headers)
+    .send({});
+  expect(removedV2.status, removedV2.text).toBe(200);
+  expect(removedV2.body).toEqual({
+    id: created.body.id,
+    versionId: nextDraft.body.version_id,
+    version: 2,
+    deleted: true,
+    deletedProgram: true,
+    remainingVersions: 0,
+  });
   expect(
     (
       await api

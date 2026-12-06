@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowRight,
@@ -8,7 +9,7 @@ import {
   Plus,
   Sparkles,
   Trash2,
-  Wand2,
+  X,
 } from 'lucide-react';
 import { fetchPage, getCachedReference } from './api';
 import {
@@ -235,15 +236,6 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         onBack('تمت أرشفة البرنامج.');
         return;
       }
-      if (action === 'delete') {
-        await api(`/admin/programs/${loaded.id}/permanent`, {
-          method: 'DELETE',
-          body: {},
-        });
-        onDirty(false);
-        onBack('تم حذف البرنامج نهائياً.');
-        return;
-      }
       const { slug, ...rawBody } = form;
       const body = {
         ...rawBody,
@@ -274,6 +266,38 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setDirtyState(false);
       setSuccess(
         action === 'publish' ? 'تم نشر البرنامج بنجاح.' : 'تم حفظ المسودة.',
+      );
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteSelectedVersion(versionId) {
+    if (!loaded?.id || !versionId) return;
+    setVerify(null);
+    setError(null);
+    setSuccess('');
+    setSaving(true);
+    try {
+      const result = await api(
+        `/admin/programs/${loaded.id}/versions/${versionId}`,
+        { method: 'DELETE', body: {} },
+      );
+      if (result.deletedProgram) {
+        onDirty(false);
+        onBack('تم حذف الإصدار الأخير والبرنامج نهائياً.');
+        return;
+      }
+      const fresh = await api(`/admin/programs/${loaded.id}`);
+      const next = fromProgram(fresh);
+      setLoaded(fresh);
+      setForm(next);
+      setDirtyState(false);
+      setLocation({ month: 0, week: 0, day: 0 });
+      setSuccess(
+        `تم حذف الإصدار ${result.version} نهائياً مع الإبقاء على باقي الإصدارات.`,
       );
     } catch (reason) {
       setError(reason);
@@ -314,17 +338,18 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       </button>
       <header className="page-heading editor-heading">
         <div>
-          <h1>{loaded ? form.title || loaded.title : 'إنشاء برنامج جديد'}</h1>
-          <p className="editor-meta-line">
-            {loaded ? (
-              <>
+          <div className="editor-title-row">
+            <h1>{loaded ? form.title || loaded.title : 'إنشاء برنامج جديد'}</h1>
+            {loaded && (
+              <div className="editor-meta-line">
                 <Status value={loaded.archived ? 'ARCHIVED' : loaded.status} />
                 <span className="version">الإصدار {loaded.version}</span>
-              </>
-            ) : (
-              'أدخل تفاصيل البرنامج والجدول الأسبوعي للتدريب والتغذية.'
+              </div>
             )}
-          </p>
+          </div>
+          {!loaded && (
+            <p>أدخل تفاصيل البرنامج والجدول الأسبوعي للتدريب والتغذية.</p>
+          )}
         </div>
         <div className="actions">
           {loaded && (
@@ -446,54 +471,220 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
           )}
         </fieldset>
       </section>
-      {verify &&
-      verify === 'delete' &&
-      Number(loaded?.enrollment_count || 0) > 0 ? (
-        <ConfirmDialog
-          title="تعذر الحذف النهائي للبرنامج"
-          action={loaded?.archived ? 'حسناً' : 'أرشفة بدلاً من الحذف'}
-          destructive={!loaded?.archived}
+      {verify === 'delete' && loaded ? (
+        <ProgramVersionDeleteDialog
+          loaded={loaded}
+          busy={saving}
           onCancel={() => setVerify(null)}
-          onConfirm={() => {
-            if (loaded?.archived) setVerify(null);
-            else void perform('archive');
-          }}
-        >
-          لا يمكن حذف هذا البرنامج نهائياً لوجود{' '}
-          <strong className="numeric">{loaded.enrollment_count}</strong> اشتراك
-          متدرب مرتبط به أو بسجلاته التاريخية. يمكنك أرشفته بدلاً من ذلك لإخفائه
-          عن المطابقات المستقبلية مع الحفاظ على بيانات المتدربين.
-        </ConfirmDialog>
+          onArchive={() => void perform('archive')}
+          onConfirmVersion={deleteSelectedVersion}
+        />
       ) : (
         verify && (
           <ConfirmDialog
             title={
-              verify === 'delete'
-                ? 'حذف هذا البرنامج نهائياً؟'
-                : verify === 'archive'
-                  ? 'أرشفة هذا البرنامج؟'
-                  : 'نشر هذا البرنامج؟'
+              verify === 'archive' ? 'أرشفة هذا البرنامج؟' : 'نشر هذا البرنامج؟'
             }
-            destructive={verify === 'archive' || verify === 'delete'}
-            action={
-              verify === 'delete'
-                ? 'تأكيد الحذف النهائي'
-                : verify === 'archive'
-                  ? 'تأكيد الأرشفة'
-                  : 'تأكيد النشر'
-            }
+            destructive={verify === 'archive'}
+            action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
             onCancel={() => setVerify(null)}
             onConfirm={() => perform(verify)}
           >
-            {verify === 'delete'
-              ? 'سيُحذف البرنامج نهائياً مع جميع إصداراته وأشهره وتدريباته وتلميحاته من قاعدة البيانات، ولا يمكن التراجع عن هذا الإجراء.'
-              : verify === 'archive'
-                ? 'سيُزال البرنامج من البرامج المتاحة للمطابقة المستقبلية مع الاحتفاظ بنسخه في قاعدة البيانات.'
-                : 'سيصبح هذا الإصدار متاحاً للمطابقة التلقائية عبر Gemini بمجرد التحقق من اكتمال التمارين والوجبات.'}
+            {verify === 'archive'
+              ? 'سيُزال البرنامج من البرامج المتاحة للمطابقة المستقبلية مع الاحتفاظ بنسخه في قاعدة البيانات.'
+              : 'سيصبح هذا الإصدار متاحاً للمطابقة التلقائية عبر Gemini بمجرد التحقق من اكتمال التمارين والوجبات.'}
           </ConfirmDialog>
         )
       )}
     </>
+  );
+}
+
+function formatVersionDate(value) {
+  if (!value) return '';
+  try {
+    return new Intl.DateTimeFormat('ar-EG', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(value));
+  } catch {
+    return '';
+  }
+}
+
+function ProgramVersionDeleteDialog({
+  loaded,
+  busy,
+  onCancel,
+  onArchive,
+  onConfirmVersion,
+}) {
+  const dialogRef = useRef(null);
+  const versions =
+    Array.isArray(loaded.versions) && loaded.versions.length > 0
+      ? loaded.versions
+      : [
+          {
+            id: loaded.version_id,
+            version: loaded.version,
+            status: loaded.status,
+            title: loaded.title,
+            created_at: loaded.created_at,
+            enrollment_count: Number(loaded.enrollment_count || 0),
+          },
+        ];
+
+  const deletable = versions.filter(
+    (entry) => Number(entry.enrollment_count || 0) === 0,
+  );
+  const defaultTarget =
+    deletable.length > 0 ? deletable[deletable.length - 1].id : '';
+  const [selectedId, setSelectedId] = useState(defaultTarget);
+
+  useEffect(() => {
+    const node = dialogRef.current;
+    if (!node) return;
+    if (!node.open) node.showModal();
+    return () => {
+      if (node.open) node.close();
+    };
+  }, []);
+
+  const selectedVersion = versions.find((entry) => entry.id === selectedId);
+  const isOnlyVersion = versions.length === 1;
+
+  return createPortal(
+    <dialog
+      ref={dialogRef}
+      className="confirm modal-wide"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onCancel();
+      }}
+      onClick={(event) => {
+        if (event.target === dialogRef.current && !busy) onCancel();
+      }}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>
+            {isOnlyVersion
+              ? 'حذف هذا الإصدار نهائياً؟'
+              : 'اختر الإصدار المراد حذفه نهائياً'}
+          </h2>
+          <p>
+            {isOnlyVersion
+              ? 'يحتوي هذا البرنامج على إصدار واحد فقط.'
+              : 'سيتم حذف الإصدار الذي تختاره فقط دون المساس بباقي إصدارات البرنامج.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="إغلاق النافذة"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <div
+        className="version-delete-list"
+        role="radiogroup"
+        aria-label="إصدارات البرنامج"
+      >
+        {versions.map((entry) => {
+          const enrollments = Number(entry.enrollment_count || 0);
+          const locked = enrollments > 0;
+          const checked = !locked && selectedId === entry.id;
+          const dateLabel = formatVersionDate(entry.created_at);
+          return (
+            <label
+              key={entry.id}
+              className={
+                'version-delete-item' +
+                (checked ? ' is-selected' : '') +
+                (locked ? ' is-locked' : '')
+              }
+            >
+              <input
+                type="radio"
+                name="delete-program-version"
+                value={entry.id}
+                disabled={locked || busy}
+                checked={checked}
+                onChange={() => setSelectedId(entry.id)}
+              />
+              <div className="version-delete-body">
+                <div className="version-delete-head">
+                  <strong>الإصدار {entry.version}</strong>
+                  <Status value={entry.status} />
+                  {entry.id === loaded.version_id && (
+                    <span className="version">المعروض حالياً</span>
+                  )}
+                </div>
+                <div className="version-delete-meta">
+                  {entry.title && <span>{entry.title}</span>}
+                  {dateLabel && <span>{dateLabel}</span>}
+                  <span>
+                    {locked
+                      ? `مرتبط بـ ${enrollments} متدرب (محمي من الحذف)`
+                      : 'غير مرتبط بمتدربين'}
+                  </span>
+                </div>
+              </div>
+            </label>
+          );
+        })}
+      </div>
+
+      <p className="version-delete-note">
+        {deletable.length === 0
+          ? 'جميع إصدارات هذا البرنامج مرتبطة بمتدربين أو سجلات تدريب تاريخية ولا يمكن حذفها نهائياً. يمكنك أرشفة البرنامج بدلاً من ذلك.'
+          : isOnlyVersion
+            ? 'تنبيه: هذا هو الإصدار الوحيد في البرنامج، وحذفه النهائي سيزيل البرنامج بالكامل ولا يمكن التراجع عنه.'
+            : 'تنبيه: سيُحذف الإصدار المحدد مع أشهره وتدريباته وتلميحاته نهائياً ولا يمكن التراجع عنه، بينما تبقى باقي الإصدارات محفوظة.'}
+      </p>
+
+      <div className="actions">
+        <button
+          type="button"
+          className="button secondary"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          إلغاء
+        </button>
+        {deletable.length === 0 ? (
+          !loaded.archived ? (
+            <button
+              type="button"
+              className="button danger"
+              disabled={busy}
+              onClick={onArchive}
+            >
+              أرشفة بدلاً من الحذف
+            </button>
+          ) : null
+        ) : (
+          <button
+            type="button"
+            className="button danger"
+            disabled={busy || !selectedVersion}
+            onClick={() => onConfirmVersion(selectedVersion.id)}
+          >
+            {busy
+              ? 'جارٍ الحذف…'
+              : selectedVersion
+                ? `تأكيد حذف الإصدار ${selectedVersion.version}`
+                : 'تأكيد الحذف'}
+          </button>
+        )}
+      </div>
+    </dialog>,
+    document.body,
   );
 }
 
@@ -622,6 +813,14 @@ function ProgramHints({ loaded, api, onUpdated, onError }) {
         </div>
       ) : (
         <p className="inline-help">لم تُضف تلميحات لهذا البرنامج بعد.</p>
+      )}
+
+      {!isDraft && !loaded.archived && (
+        <p className="inline-help">
+          هذا الإصدار منشور وغير قابل للتعديل مباشرة. لإضافة أو تحديث تلميح
+          جديد، احفظ أي تعديل على البرنامج لإنشاء مسودة إصدار جديد ثم أضف
+          التلميح واعتمده قبل النشر.
+        </p>
       )}
 
       {isDraft && (
@@ -906,50 +1105,6 @@ function Schedule({
     setCopyDialog(false);
   }
 
-  function autoFillWeek() {
-    const defaultExId =
-      exerciseOptions.find((e) => e.status === 'PUBLISHED')?.value ||
-      exerciseOptions[0]?.value ||
-      '';
-    const defaultMealId =
-      mealOptions.find((m) => m.status === 'PUBLISHED')?.value ||
-      mealOptions[0]?.value ||
-      '';
-    update((copy) => {
-      const targetWeek = copy.months[month].weeks[week];
-      targetWeek.days = targetWeek.days.map((existingDay, idx) => {
-        const isTraining = idx < copy.trainingDaysPerWeek;
-        const meals = existingDay.meals.length
-          ? existingDay.meals
-          : [
-              {
-                mealType: 'LUNCH',
-                localTime: '12:00',
-                mealVersionId: defaultMealId,
-              },
-            ];
-        if (!isTraining) return { kind: 'REST', meals };
-        const workout = existingDay.workout || {
-          title: `الحصة التدريبية ${idx + 1}`,
-          description: 'أكمل المجموعات المحددة بأداء مضبوط وراحة منتظمة.',
-          exercises: [
-            {
-              exerciseRevisionId: defaultExId,
-              prescription: {
-                mode: 'REPS',
-                setCount: 3,
-                repsMin: 8,
-                repsMax: 12,
-                restSeconds: 60,
-              },
-            },
-          ],
-        };
-        return { kind: 'TRAINING', workout, meals };
-      });
-    });
-  }
-
   return (
     <div className="editor-body schedule">
       <div className="schedule-month-bar">
@@ -1038,14 +1193,6 @@ function Schedule({
           <button
             className="button secondary compact"
             type="button"
-            onClick={autoFillWeek}
-          >
-            <Wand2 size={16} aria-hidden="true" />
-            <span>تعبئة سريعة للأسبوع</span>
-          </button>
-          <button
-            className="button secondary compact"
-            type="button"
             onClick={() => setCopyDialog(true)}
           >
             <Copy size={16} aria-hidden="true" />
@@ -1086,7 +1233,9 @@ function Schedule({
           <div className="section-heading day-section-heading">
             <div>
               <h2>تدريب اليوم {dayOrdinal(day)}</h2>
-              <p>حدد نوع اليوم سواء كان يوم تدريب أو يوم راحة.</p>
+              <p>
+                حدد أيام التدريب وأيام الراحة وأضف التمارين والوجبات لكل يوم.
+              </p>
             </div>
             <div className="day-kind-control">
               <span className="day-kind-label">نوع اليوم</span>
@@ -1122,8 +1271,8 @@ function Schedule({
                   />
                 </Field>
                 <Field label="تعليمات التمرين">
-                  <textarea
-                    rows="2"
+                  <input
+                    type="text"
                     maxLength="4000"
                     value={dayData.workout.description}
                     onChange={(event) =>
