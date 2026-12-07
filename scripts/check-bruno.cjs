@@ -77,9 +77,11 @@ for (const file of files(path.join(root, 'src')).filter((f) =>
             url
               .split('/')
               .map((part) =>
-                part.startsWith(':')
-                  ? '[^/]+'
-                  : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                part === ':kind'
+                  ? '(?:exercises|foods)'
+                  : part.startsWith(':')
+                    ? '[^/]+'
+                    : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
               )
               .join('/') +
             '$',

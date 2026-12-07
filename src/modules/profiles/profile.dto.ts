@@ -11,8 +11,11 @@ export enum TrainingWeekday {
 }
 export const timezone = z
   .string()
+  .trim()
+  .min(1)
   .max(100)
   .refine((v) => {
+    if (/^[+-]\d/.test(v)) return false;
     try {
       new Intl.DateTimeFormat('en', { timeZone: v });
       return true;

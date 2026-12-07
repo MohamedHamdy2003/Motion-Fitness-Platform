@@ -2,7 +2,7 @@ import { foodDisplay } from './food-display';
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
-import { ApiError } from '../../common/http';
+import { ApiError, escapeLike } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import { z } from 'zod';
 import * as dto from './content.dto';
@@ -23,18 +23,23 @@ export class ContentService {
       search?: string;
       status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
       includeArchived?: boolean;
+      preferPublished?: boolean;
       hasVideo?: boolean;
       ids?: string[];
     } = {},
   ) {
     const [itemsTable, versions, fk] = tables[kind];
     const params: unknown[] = [];
-    const conditions: string[] = ['i.deleted_at IS NULL'];
+    const hasIds = Boolean(filters.ids?.length);
+    const conditions: string[] = hasIds ? [] : ['i.deleted_at IS NULL'];
+    const versionOrder = filters.preferPublished
+      ? `(status = 'PUBLISHED') DESC, version DESC`
+      : `version DESC`;
 
-    if (filters.ids?.length) {
+    if (hasIds) {
       params.push(filters.ids);
       conditions.push(
-        `(v.id = ANY($${params.length}::uuid[]) OR i.id = ANY($${params.length}::uuid[]))`,
+        `(v.id = ANY($${params.length}::uuid[]) OR (i.id = ANY($${params.length}::uuid[]) AND i.deleted_at IS NULL AND v.id = (SELECT lv.id FROM ${versions} lv WHERE lv.${fk}=i.id AND lv.deleted_at IS NULL ORDER BY ${versionOrder} LIMIT 1)))`,
       );
     }
     if (filters.status === 'ARCHIVED') {
@@ -51,16 +56,18 @@ export class ContentService {
       );
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(coalesce(v.content->>'title', '') ILIKE $${params.length} OR i.slug ILIKE $${params.length})`,
+        `(coalesce(v.content->>'title', '') ILIKE $${params.length} ESCAPE '\\' OR i.slug ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
     const whereClause = conditions.length
       ? `WHERE ${conditions.join(' AND ')}`
       : '';
-    const baseFrom = `FROM ${itemsTable} i JOIN LATERAL (SELECT * FROM ${versions} WHERE ${fk}=i.id AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) v ON true ${whereClause}`;
+    const baseFrom = hasIds
+      ? `FROM ${itemsTable} i JOIN ${versions} v ON v.${fk}=i.id ${whereClause}`
+      : `FROM ${itemsTable} i JOIN LATERAL (SELECT * FROM ${versions} WHERE ${fk}=i.id AND deleted_at IS NULL ORDER BY ${versionOrder} LIMIT 1) v ON true ${whereClause}`;
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
@@ -388,6 +395,7 @@ export class ContentService {
       );
       const remainingVersions = Number(remainingVisible?.count ?? 0);
       let deletedItem = false;
+      let effectiveDeletionMode: 'HARD' | 'SOFT' = meta.deletion_mode;
       if (remainingVersions === 0) {
         const [remainingTotal] = await query(
           m,
@@ -399,7 +407,7 @@ export class ContentService {
         if (!hasTotal && kind === 'foods') {
           const [pref] = await query(
             m,
-            `SELECT EXISTS(SELECT 1 FROM user_food_exclusions WHERE food_id=$1) AS used`,
+            `SELECT EXISTS(SELECT 1 FROM user_disliked_foods WHERE food_id=$1) AS used`,
             [id],
           );
           blockedByUserPref = Boolean(pref?.used);
@@ -417,8 +425,30 @@ export class ContentService {
             `UPDATE ${items} SET deleted_at = now(), archived = true WHERE id=$1`,
             [id],
           );
+          effectiveDeletionMode = 'SOFT';
         }
         deletedItem = true;
+      } else if (kind === 'foods' && target.status === 'PUBLISHED') {
+        const [latestPub] = await query(
+          m,
+          `SELECT content FROM food_versions WHERE food_id=$1 AND deleted_at IS NULL AND status='PUBLISHED' ORDER BY version DESC LIMIT 1`,
+          [id],
+        );
+        if (latestPub?.content) {
+          await query(
+            m,
+            `UPDATE food_reference_items SET name=$2,description=$3 WHERE id=$1`,
+            [
+              id,
+              ...Object.values(
+                foodDisplay(
+                  latestPub.content.title,
+                  latestPub.content.description,
+                ),
+              ),
+            ],
+          );
+        }
       }
 
       return {
@@ -426,7 +456,7 @@ export class ContentService {
         versionId,
         version: Number(target.version),
         deleted: true,
-        deletionMode: meta.deletion_mode,
+        deletionMode: effectiveDeletionMode,
         deletedItem,
         remainingVersions,
       };
@@ -458,9 +488,9 @@ export class ContentService {
       conditions.push('NOT i.archived');
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(i.title ILIKE $${params.length} OR i.slug ILIKE $${params.length})`,
+        `(i.title ILIKE $${params.length} ESCAPE '\\' OR i.slug ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 

@@ -31,6 +31,24 @@ export class LibraryVersionSoftDeleteAndGuards1793448040000 implements Migration
       CREATE INDEX IF NOT EXISTS idx_meal_versions_not_deleted
         ON meal_versions (meal_id, version DESC) WHERE deleted_at IS NULL;
 
+      -- Allow reusing slugs after soft-deletion while preserving uniqueness for active rows.
+      ALTER TABLE exercises DROP CONSTRAINT IF EXISTS exercises_slug_key;
+      ALTER TABLE foods DROP CONSTRAINT IF EXISTS foods_slug_key;
+      ALTER TABLE food_exchange_groups DROP CONSTRAINT IF EXISTS food_exchange_groups_slug_key;
+      ALTER TABLE meals DROP CONSTRAINT IF EXISTS meals_slug_key;
+      ALTER TABLE programs DROP CONSTRAINT IF EXISTS programs_slug_key;
+
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_exercises_slug_active
+        ON exercises (slug) WHERE deleted_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_foods_slug_active
+        ON foods (slug) WHERE deleted_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_food_exchange_groups_slug_active
+        ON food_exchange_groups (slug) WHERE deleted_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_meals_slug_active
+        ON meals (slug) WHERE deleted_at IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_programs_slug_active
+        ON programs (slug) WHERE deleted_at IS NULL;
+
       CREATE OR REPLACE VIEW available_food_references AS
       SELECT r.*
       FROM food_reference_items r
@@ -225,6 +243,18 @@ export class LibraryVersionSoftDeleteAndGuards1793448040000 implements Migration
             AND v.status = 'PUBLISHED'
         )
       );
+
+      DROP INDEX IF EXISTS idx_programs_slug_active;
+      DROP INDEX IF EXISTS idx_meals_slug_active;
+      DROP INDEX IF EXISTS idx_food_exchange_groups_slug_active;
+      DROP INDEX IF EXISTS idx_foods_slug_active;
+      DROP INDEX IF EXISTS idx_exercises_slug_active;
+
+      ALTER TABLE programs ADD CONSTRAINT programs_slug_key UNIQUE (slug);
+      ALTER TABLE meals ADD CONSTRAINT meals_slug_key UNIQUE (slug);
+      ALTER TABLE food_exchange_groups ADD CONSTRAINT food_exchange_groups_slug_key UNIQUE (slug);
+      ALTER TABLE foods ADD CONSTRAINT foods_slug_key UNIQUE (slug);
+      ALTER TABLE exercises ADD CONSTRAINT exercises_slug_key UNIQUE (slug);
 
       DROP INDEX IF EXISTS idx_meal_versions_not_deleted;
       DROP INDEX IF EXISTS idx_meals_not_deleted;

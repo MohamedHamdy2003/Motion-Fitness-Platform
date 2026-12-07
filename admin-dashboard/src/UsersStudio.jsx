@@ -603,15 +603,30 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
           <div className="loading-list" role="status">
             <span className="spinner" /> جارٍ تحميل قائمة المتدربين…
           </div>
-        ) : users.length === 0 ? (
+        ) : !error && users.length === 0 ? (
           <div className="empty-state">
             <Users size={24} aria-hidden="true" />
-            <h2>لا يوجد متدربون مطابقون</h2>
+            <h2>
+              {page > 0 && total > 0
+                ? 'لا يوجد متدربون في هذه الصفحة'
+                : 'لا يوجد متدربون مطابقون'}
+            </h2>
             <p>
-              {search || statusFilter
-                ? 'جرّب تعديل كلمة البحث أو تغيير تصفية الحالة.'
-                : 'لم يسجّل أي متدرب في التطبيق بعد.'}
+              {page > 0 && total > 0
+                ? 'تغيّر عدد النتائج المعروضة. يمكنك العودة إلى الصفحة الأولى.'
+                : search || statusFilter
+                  ? 'جرّب تعديل كلمة البحث أو تغيير تصفية الحالة.'
+                  : 'لم يسجّل أي متدرب في التطبيق بعد.'}
             </p>
+            {page > 0 && total > 0 && (
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setPage(0)}
+              >
+                العودة للصفحة الأولى
+              </button>
+            )}
           </div>
         ) : (
           <>

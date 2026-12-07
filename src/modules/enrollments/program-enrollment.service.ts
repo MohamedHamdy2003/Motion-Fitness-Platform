@@ -4,11 +4,14 @@ import { DataSource, EntityManager } from 'typeorm';
 import { ApiError } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import { ExerciseFittingService } from '../fitting/fitting.service';
+import { fingerprint, matchingProfile } from '../matching/matching.contract';
+import { ProgramEligibilityPolicy } from '../matching/program-eligibility.policy';
 import { MediaService } from '../media/media.service';
 import {
   PushNotificationPayload,
   PushNotificationService,
 } from '../notifications/push-notification.service';
+import { assertAgeEligible } from '../profiles/profile.policy';
 
 @Injectable()
 export class ProgramEnrollmentService {
@@ -29,12 +32,15 @@ export class ProgramEnrollmentService {
     runId: string,
     programVersionId: string,
   ): Promise<PushNotificationPayload | null> {
-    const [history] = await query(
+    const [active] = await query(
       manager,
-      'SELECT id,program_version_id FROM program_enrollments WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',
+      'SELECT id,program_version_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1',
       [userId],
     );
-    if (history) {
+    if (active) {
+      if (active.program_version_id === programVersionId) {
+        return null;
+      }
       const [notification] = (await query(
         manager,
         `INSERT INTO notifications(id,user_id,type,title,body,payload)
@@ -119,7 +125,7 @@ export class ProgramEnrollmentService {
 
       const [active] = await query(
         manager,
-        'SELECT id,recommendation_run_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL FOR UPDATE',
+        'SELECT id,recommendation_run_id,program_version_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL FOR UPDATE',
         [userId],
       );
       if (active?.recommendation_run_id === recommendationRunId) {
@@ -128,7 +134,8 @@ export class ProgramEnrollmentService {
 
       const [latestRun] = await query(
         manager,
-        `SELECT id,status,decision->>'selectedProgramVersionId' AS "selectedProgramVersionId"
+        `SELECT id,status,ruleset_id,input_hash,candidates,
+                decision->>'selectedProgramVersionId' AS "selectedProgramVersionId"
          FROM recommendation_runs
          WHERE user_id=$1 AND kind='USER'
          ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`,
@@ -144,6 +151,17 @@ export class ProgramEnrollmentService {
           'PROGRAM_CHANGE_UNAVAILABLE',
           409,
           'This program recommendation is no longer current or eligible for activation.',
+        );
+      }
+      if (active?.program_version_id === latestRun.selectedProgramVersionId) {
+        return this.readCurrent(manager, userId);
+      }
+      const isFresh = await this.isRunFresh(manager, userId, latestRun);
+      if (!isFresh) {
+        throw new ApiError(
+          'PROGRAM_CHANGE_UNAVAILABLE',
+          409,
+          'This program recommendation is no longer current. Retry matching before activating a new program.',
         );
       }
 
@@ -278,6 +296,76 @@ export class ProgramEnrollmentService {
     );
   }
 
+  private async isRunFresh(
+    manager: EntityManager,
+    userId: string,
+    run: {
+      ruleset_id: string | null;
+      input_hash: string;
+      candidates: unknown;
+    },
+  ): Promise<boolean> {
+    const [activeRuleset] = await query(
+      manager,
+      'SELECT id FROM matching_rulesets WHERE active LIMIT 1',
+    );
+    if (!activeRuleset || activeRuleset.id !== run.ruleset_id) return false;
+    const [r] = await query(
+      manager,
+      `SELECT primary_goal,fitness_level,training_weekdays,date_of_birth,timezone,height_cm,weight_kg,target_weight_kg,gender
+       FROM user_profiles WHERE user_id=$1`,
+      [userId],
+    );
+    if (
+      !r ||
+      !r.date_of_birth ||
+      !r.timezone ||
+      !Array.isArray(r.training_weekdays) ||
+      !r.primary_goal ||
+      !r.fitness_level ||
+      !r.gender
+    ) {
+      return false;
+    }
+    const birth =
+      typeof r.date_of_birth === 'string'
+        ? r.date_of_birth.slice(0, 10)
+        : r.date_of_birth.toISOString().slice(0, 10);
+    try {
+      assertAgeEligible(birth, r.timezone);
+    } catch {
+      return false;
+    }
+    const dateParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: r.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (type: string) => dateParts.find((v) => v.type === type)!.value;
+    const today = `${get('year')}-${get('month')}-${get('day')}`;
+    let age = Number(get('year')) - Number(birth.slice(0, 4));
+    if (today.slice(5) < birth.slice(5)) age--;
+    const parsed = matchingProfile.safeParse({
+      primaryGoal: r.primary_goal,
+      fitnessLevel: r.fitness_level,
+      trainingDaysPerWeek: r.training_weekdays.length,
+      age,
+      heightCm: Number(r.height_cm),
+      weightKg: Number(r.weight_kg),
+      targetWeightKg: Number(r.target_weight_kg),
+      gender: r.gender,
+    });
+    if (!parsed.success || fingerprint(parsed.data) !== run.input_hash) {
+      return false;
+    }
+    const candidates = await new ProgramEligibilityPolicy().candidates(
+      manager,
+      parsed.data,
+    );
+    return fingerprint(candidates) === fingerprint(run.candidates);
+  }
+
   private async readCurrent(manager: EntityManager, userId: string) {
     const [assigned] = await query(
       manager,
@@ -293,9 +381,11 @@ export class ProgramEnrollmentService {
     const [run] = await query(
       manager,
       `SELECT r.id,r.status,r.failure_code,r.decision->>'selectedProgramVersionId' AS "selectedProgramVersionId",
-              pv.title AS "selectedProgramTitle"
+              pv.title AS "selectedProgramTitle",
+              (pv.id IS NOT NULL AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL AND pg.id IS NOT NULL AND NOT pg.archived AND pg.deleted_at IS NULL) AS "targetEligible"
        FROM recommendation_runs r
        LEFT JOIN program_versions pv ON pv.id::text=r.decision->>'selectedProgramVersionId'
+       LEFT JOIN programs pg ON pg.id=pv.program_id
        WHERE r.user_id=$1 AND r.kind='USER'
        ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,
       [userId],
@@ -305,7 +395,9 @@ export class ProgramEnrollmentService {
         run &&
         run.status === 'MATCH' &&
         run.id !== assigned.recommendationRunId &&
-        run.selectedProgramVersionId
+        run.selectedProgramVersionId &&
+        run.selectedProgramVersionId !== assigned.programVersionId &&
+        run.targetEligible
           ? {
               recommendationRunId: run.id,
               programVersionId: run.selectedProgramVersionId,
@@ -459,11 +551,11 @@ export class ProgramEnrollmentService {
               sm.id AS "scheduledMealId",
               COALESCE(sm.status,'PENDING') AS status
        FROM meal_slots ms
-       LEFT JOIN nutrition_days nd ON nd.template_day_id=ms.template_day_id AND nd.enrollment_id=$2
+       LEFT JOIN nutrition_days nd ON nd.enrollment_id=$2 AND nd.local_date=$3::date
        LEFT JOIN scheduled_meals sm ON sm.nutrition_day_id=nd.id AND sm.meal_slot_id=ms.id
        JOIN meal_versions mv ON mv.id=COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id)
        WHERE ms.template_day_id=$1 ORDER BY ms.position`,
-      [day.nutritionTemplateDayId, enrollmentId],
+      [day.nutritionTemplateDayId, enrollmentId, date],
     );
     const workoutSession = sessionId
       ? {

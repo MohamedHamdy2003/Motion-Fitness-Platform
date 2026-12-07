@@ -165,7 +165,7 @@ export async function importLibrary(db: DataSource, path: string) {
       for (const member of section.members) {
         const [foodVersion] = await query(
           m,
-          `SELECT id FROM food_versions WHERE food_id=$1 AND version=1`,
+          `SELECT id FROM food_versions WHERE food_id=$1 AND version=1 AND deleted_at IS NULL`,
           [member.foodId],
         );
         if (!foodVersion) throw Error(`Unknown seeded food ${member.foodId}`);
@@ -207,9 +207,11 @@ export async function importLibrary(db: DataSource, path: string) {
         [versionId, foodSection.id, meal.sectionId, meal.title],
       );
       for (const item of meal.items) {
-        const [food] = await query(m, `SELECT id FROM foods WHERE slug=$1`, [
-          item.foodSlug,
-        ]);
+        const [food] = await query(
+          m,
+          `SELECT id FROM foods WHERE slug=$1 AND deleted_at IS NULL`,
+          [item.foodSlug],
+        );
         const memberId = food
           ? memberIds.get(`${food.id}:${item.foodSectionSlug}`)
           : undefined;

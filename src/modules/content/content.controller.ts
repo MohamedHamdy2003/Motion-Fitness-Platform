@@ -162,6 +162,7 @@ export class ContentController {
         p.includeArchived === undefined
           ? undefined
           : p.includeArchived === 'true',
+      preferPublished: p.preferPublished === 'true',
       ids: p.ids,
     });
   }
@@ -274,6 +275,7 @@ export class ContentController {
         p.includeArchived === undefined
           ? undefined
           : p.includeArchived === 'true',
+      preferPublished: p.preferPublished === 'true',
       hasVideo: p.hasVideo === undefined ? undefined : p.hasVideo === 'true',
       ids: p.ids,
     });

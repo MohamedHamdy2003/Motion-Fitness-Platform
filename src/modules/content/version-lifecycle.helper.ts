@@ -28,6 +28,7 @@ export type OutdatedReference = {
   title: string;
   currentVersion: number;
   latestVersion: number;
+  requiresSectionUpdate?: boolean;
 };
 
 export type VersionBlockReason =
@@ -206,7 +207,9 @@ function enrollmentLinksCte(kind: LibraryEntityKind): string {
           UNION
           SELECT mi.default_exchange_member_id AS member_id, nd.enrollment_id
           FROM meal_items mi
-          JOIN scheduled_meals sm ON sm.selected_meal_version_id = mi.meal_version_id
+          JOIN scheduled_meals sm
+            ON sm.selected_meal_version_id = mi.meal_version_id
+            OR sm.original_meal_version_id = mi.meal_version_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
           UNION
           SELECT smi.original_exchange_member_id AS member_id, nd.enrollment_id
@@ -235,8 +238,9 @@ function enrollmentLinksCte(kind: LibraryEntityKind): string {
       `;
     case 'food':
       return `
-        SELECT DISTINCT fem.food_version_id AS target_id, links.enrollment_id
+        SELECT DISTINCT alt.food_version_id AS target_id, links.enrollment_id
         FROM food_exchange_members fem
+        JOIN food_exchange_members alt ON alt.group_version_id = fem.group_version_id
         JOIN (
           SELECT mi.default_exchange_member_id AS member_id, pe.id AS enrollment_id
           FROM meal_items mi
@@ -247,7 +251,9 @@ function enrollmentLinksCte(kind: LibraryEntityKind): string {
           UNION
           SELECT mi.default_exchange_member_id AS member_id, nd.enrollment_id
           FROM meal_items mi
-          JOIN scheduled_meals sm ON sm.selected_meal_version_id = mi.meal_version_id
+          JOIN scheduled_meals sm
+            ON sm.selected_meal_version_id = mi.meal_version_id
+            OR sm.original_meal_version_id = mi.meal_version_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
           UNION
           SELECT smi.original_exchange_member_id AS member_id, nd.enrollment_id
@@ -272,7 +278,7 @@ function enrollmentLinksCte(kind: LibraryEntityKind): string {
           JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
         ) links ON links.member_id = fem.id
-        WHERE fem.food_version_id = ANY($1::uuid[])
+        WHERE alt.food_version_id = ANY($1::uuid[])
       `;
   }
 }
@@ -298,13 +304,22 @@ export async function getLibraryEnrollmentStats(
          (now() AT TIME ZONE pe.timezone)::date AS local_today,
          GREATEST(
            (pe.starts_on + GREATEST(npv.duration_days - 1, 0)),
-           COALESCE(
-             (SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id = pe.id),
-             pe.starts_on
+           (
+             COALESCE(
+               (SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id = pe.id),
+               (pe.starts_on - 1)
+             ) + GREATEST(
+               (SELECT count(*)::int FROM monthly_plans mp WHERE mp.program_version_id = pv.id) -
+               (SELECT count(DISTINCT mp.id)::int
+                FROM scheduled_days sd
+                JOIN plan_days pd ON pd.id = sd.plan_day_id
+                JOIN plan_weeks pw ON pw.id = pd.week_id
+                JOIN monthly_plans mp ON mp.id = pw.monthly_plan_id
+                WHERE sd.enrollment_id = pe.id),
+               0
+             ) * 28
            )
-         ) AS expected_end_date,
-         (SELECT count(*)::int FROM monthly_plans mp WHERE mp.program_version_id = pv.id) AS total_months,
-         (SELECT count(*)::int FROM completed_training_months ctm WHERE ctm.enrollment_id = pe.id) AS completed_months
+         ) AS expected_end_date
        FROM linked l
        JOIN program_enrollments pe ON pe.id = l.enrollment_id
        JOIN program_versions pv ON pv.id = pe.program_version_id
@@ -314,7 +329,6 @@ export async function getLibraryEnrollmentStats(
        SELECT *
        FROM enrollment_bounds
        WHERE ended_at IS NULL
-         AND (total_months = 0 OR completed_months < total_months)
          AND expected_end_date >= local_today
      )
      SELECT
@@ -324,7 +338,7 @@ export async function getLibraryEnrollmentStats(
        to_char(MAX(ab.starts_on), 'YYYY-MM-DD') AS latest_enrollment_starts_on,
        to_char(MAX(ab.expected_end_date), 'YYYY-MM-DD') AS latest_enrollment_ends_on,
        to_char((MAX(ab.expected_end_date) + 1), 'YYYY-MM-DD') AS earliest_deletable_on,
-       MAX(GREATEST(0, (ab.expected_end_date - ab.local_today)::int)) AS days_remaining
+       MAX(GREATEST(1, (ab.expected_end_date - ab.local_today + 1)::int)) AS days_remaining
      FROM enrollment_bounds eb
      LEFT JOIN active_bounds ab
        ON ab.target_id = eb.target_id AND ab.enrollment_id = eb.enrollment_id
@@ -467,16 +481,16 @@ export async function getPhysicalReferenceSet(
     `;
   } else {
     sql = `
-      SELECT id AS target_id
-      FROM unnest($1::uuid[]) AS id
-      WHERE EXISTS (SELECT 1 FROM meal_slots ms WHERE ms.default_meal_version_id = id)
+      SELECT t.id AS target_id
+      FROM unnest($1::uuid[]) AS t(id)
+      WHERE EXISTS (SELECT 1 FROM meal_slots ms WHERE ms.default_meal_version_id = t.id)
          OR EXISTS (
            SELECT 1 FROM scheduled_meals sm
-           WHERE sm.original_meal_version_id = id OR sm.selected_meal_version_id = id
+           WHERE sm.original_meal_version_id = t.id OR sm.selected_meal_version_id = t.id
          )
          OR EXISTS (
            SELECT 1 FROM meal_substitutions sub
-           WHERE sub.from_meal_version_id = id OR sub.to_meal_version_id = id
+           WHERE sub.from_meal_version_id = t.id OR sub.to_meal_version_id = t.id
          )
     `;
   }
@@ -537,7 +551,7 @@ export async function getFoodSectionOutdatedRefs(
             latest.version AS latest_version
      FROM food_exchange_members fem
      JOIN food_versions cur ON cur.id = fem.food_version_id
-     JOIN foods f ON f.id = cur.food_id AND f.deleted_at IS NULL
+     JOIN foods f ON f.id = cur.food_id AND f.deleted_at IS NULL AND NOT f.archived
      JOIN LATERAL (
        SELECT fv.version, fv.content
        FROM food_versions fv
@@ -573,7 +587,7 @@ export async function getMealOutdatedRefs(
        FROM meal_items mi
        JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
        JOIN food_exchange_group_versions cur ON cur.id = fem.group_version_id
-       JOIN food_exchange_groups fg ON fg.id = cur.group_id AND fg.deleted_at IS NULL
+       JOIN food_exchange_groups fg ON fg.id = cur.group_id AND fg.deleted_at IS NULL AND NOT fg.archived
        JOIN LATERAL (
          SELECT gv.version, gv.title
          FROM food_exchange_group_versions gv
@@ -589,13 +603,15 @@ export async function getMealOutdatedRefs(
       db,
       `SELECT DISTINCT ON (f.id)
               f.id,
+              cur_g.group_id,
               COALESCE(latest.content->>'title', cur.content->>'title', f.slug) AS title,
               cur.version AS current_version,
               latest.version AS latest_version
        FROM meal_items mi
        JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
+       JOIN food_exchange_group_versions cur_g ON cur_g.id = fem.group_version_id
        JOIN food_versions cur ON cur.id = fem.food_version_id
-       JOIN foods f ON f.id = cur.food_id AND f.deleted_at IS NULL
+       JOIN foods f ON f.id = cur.food_id AND f.deleted_at IS NULL AND NOT f.archived
        JOIN LATERAL (
          SELECT fv.version, fv.content
          FROM food_versions fv
@@ -604,6 +620,17 @@ export async function getMealOutdatedRefs(
          LIMIT 1
        ) latest ON latest.version > cur.version
        WHERE mi.meal_version_id = $1
+         AND NOT EXISTS (
+           SELECT 1
+           FROM food_exchange_group_versions ng
+           JOIN food_exchange_groups nfg ON nfg.id = ng.group_id
+           WHERE ng.group_id = cur_g.group_id
+             AND nfg.deleted_at IS NULL
+             AND NOT nfg.archived
+             AND ng.deleted_at IS NULL
+             AND ng.status = 'PUBLISHED'
+             AND ng.version > cur_g.version
+         )
        ORDER BY f.id, cur.version ASC`,
       [mealVersionId],
     ),
@@ -622,6 +649,7 @@ export async function getMealOutdatedRefs(
       title: String(r.title || ''),
       currentVersion: Number(r.current_version),
       latestVersion: Number(r.latest_version),
+      requiresSectionUpdate: true,
     })),
   ];
 }
@@ -644,7 +672,7 @@ export async function getProgramOutdatedRefs(
        JOIN plan_days pd ON pd.week_id = pw.id
        JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id
        JOIN exercise_revisions cur ON cur.id = we.exercise_revision_id
-       JOIN exercises e ON e.id = cur.exercise_id AND e.deleted_at IS NULL
+       JOIN exercises e ON e.id = cur.exercise_id AND e.deleted_at IS NULL AND NOT e.archived
        JOIN LATERAL (
          SELECT er.version, er.content
          FROM exercise_revisions er
@@ -666,11 +694,15 @@ export async function getProgramOutdatedRefs(
        FROM nutrition_template_days ntd
        JOIN meal_slots ms ON ms.template_day_id = ntd.id
        JOIN meal_versions cur ON cur.id = ms.default_meal_version_id
-       JOIN meals m ON m.id = cur.meal_id AND m.deleted_at IS NULL
+       JOIN meals m ON m.id = cur.meal_id AND m.deleted_at IS NULL AND NOT m.archived
        JOIN LATERAL (
          SELECT mv.version, mv.title
          FROM meal_versions mv
-         WHERE mv.meal_id = m.id AND mv.deleted_at IS NULL AND mv.status = 'PUBLISHED'
+         JOIN meal_sections sec ON sec.id = mv.section_id AND NOT sec.archived
+         WHERE mv.meal_id = m.id
+           AND mv.deleted_at IS NULL
+           AND mv.status = 'PUBLISHED'
+           AND mv.availability_status = 'AVAILABLE'
          ORDER BY mv.version DESC
          LIMIT 1
        ) latest ON latest.version > cur.version

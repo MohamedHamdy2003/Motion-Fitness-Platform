@@ -106,6 +106,20 @@ const apiErrorMessages: Record<string, string> = {
     'Approve the program hint version before publishing this program.',
   PROGRAM_NUTRITION_PAIR_INVALID:
     'Each program day must map to the corresponding day in its paired nutrition schedule.',
+  AI_REWRITE_NOT_CONFIGURED:
+    'AI rewrite requires the private AI service and approved data settings.',
+  AI_REWRITE_UNAVAILABLE:
+    'AI rewrite is temporarily unavailable. Try again later.',
+  AI_REWRITE_INVALID_OUTPUT:
+    'The AI rewrite service returned an invalid response. Please try again.',
+  INGREDIENT_UNAVAILABLE:
+    'One or more selected ingredients do not exist or are archived.',
+  UPLOAD_NOT_FOUND: 'The uploaded file was not found in storage.',
+  STORAGE_INVALID_RESPONSE:
+    'Storage returned an invalid response while verifying the file.',
+  CHECK_IN_ALREADY_SUBMITTED: 'A check-in has already been submitted today.',
+  PROGRAM_CHANGE_STALE:
+    'The proposed program recommendation is no longer current. Please retry matching.',
   PROGRAM_HINT_NOT_FOUND: 'The draft program hint was not found.',
 };
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
@@ -210,4 +224,8 @@ export const email = z
   .email()
   .max(254)
   .transform((v) => v.toLowerCase());
-export const empty = z.object({}).strict();
+export const empty = z.object({}).strict().optional();
+
+export function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}

@@ -144,7 +144,12 @@ export const programList = z
 export const hintDraft = z
   .object({
     originalText: text,
-    structuredHints: z.record(z.string(), z.unknown()),
+    structuredHints: z
+      .record(z.string(), z.unknown())
+      .refine(
+        (value) => Buffer.byteLength(JSON.stringify(value), 'utf8') <= 32768,
+        'Structured hints payload exceeds 32 KB limit.',
+      ),
   })
   .strict();
 export const hintRewriteInput = z

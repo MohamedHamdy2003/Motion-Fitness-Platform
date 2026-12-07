@@ -122,6 +122,8 @@ export class RewriterService {
       env.AI_RETENTION_APPROVED !== 'true'
     )
       throw new ApiError('AI_REWRITE_NOT_CONFIGURED', 503);
+    if (!URL.canParse(env.AI_REWRITE_URL))
+      throw new ApiError('AI_REWRITE_NOT_CONFIGURED', 503);
     const url = new URL(env.AI_REWRITE_URL);
     const isInternalDocker =
       url.protocol === 'http:' &&
@@ -176,7 +178,13 @@ export class RewriterService {
       const text = await response.text();
       if (text.length > 15000)
         throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
-      const r = rewriteOutput.safeParse(JSON.parse(text));
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+      }
+      const r = rewriteOutput.safeParse(json);
       if (!r.success || r.data.description === input.description)
         throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
       output = r.data;
@@ -257,9 +265,15 @@ export class RewriterService {
         throw new ApiError(diagnostic, 503);
       }
       const text = await response.text();
-      if (text.length > 32000)
+      if (text.length > 80000)
         throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
-      const parsed = programHintsRewriteOutput.safeParse(JSON.parse(text));
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+      }
+      const parsed = programHintsRewriteOutput.safeParse(json);
       if (!parsed.success) throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
       output = parsed.data;
     } catch (error) {
@@ -344,9 +358,15 @@ export class RewriterService {
         throw new ApiError(diagnostic, 503);
       }
       const text = await response.text();
-      if (text.length > 32000)
+      if (text.length > 80000)
         throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
-      const parsed = matchingRulesRewriteOutput.safeParse(JSON.parse(text));
+      let json: unknown;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+      }
+      const parsed = matchingRulesRewriteOutput.safeParse(json);
       if (!parsed.success) throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
       output = parsed.data;
     } catch (error) {

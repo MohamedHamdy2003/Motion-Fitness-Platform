@@ -29,6 +29,6 @@ tests {
 
 docs {
   Contract version: v1 / 0.4.0.
-  Permanently deletes a program that has no trainee enrollments or training history. Returns 409 PROGRAM_IN_USE otherwise.
+  Deletes a program (requires archiving first when published: 409 PROGRAM_MUST_BE_ARCHIVED). Blocks with 409 PROGRAM_IN_USE and active trainee countdown when enrollments are still active. Uses HARD delete when unreferenced or SOFT delete (deleted_at) when retired historical enrollments exist.
   Never commit populated credentials or runtime tokens.
 }

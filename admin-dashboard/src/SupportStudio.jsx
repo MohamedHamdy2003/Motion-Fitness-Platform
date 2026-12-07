@@ -251,9 +251,18 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
     active: true,
   });
 
+  const [legalVersionSource, setLegalVersionSource] = useState([]);
+  const editingFaqRef = useRef(editingFaq);
+  editingFaqRef.current = editingFaq;
+
   const upcomingLegalVersion = useMemo(
-    () => nextLegalVersion(legalItems, legalForm.type, legalForm.locale),
-    [legalItems, legalForm.type, legalForm.locale],
+    () =>
+      nextLegalVersion(
+        legalVersionSource.length ? legalVersionSource : legalItems,
+        legalForm.type,
+        legalForm.locale,
+      ),
+    [legalVersionSource, legalItems, legalForm.type, legalForm.locale],
   );
 
   useEffect(() => {
@@ -287,7 +296,11 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
         faqLoadedRef.current = true;
         setFaqItems(res.items);
         setFaqTotal(res.total);
-        if (!debouncedFaqSearch && !faqCategoryFilter && !editingFaq) {
+        if (
+          !debouncedFaqSearch &&
+          !faqCategoryFilter &&
+          !editingFaqRef.current
+        ) {
           setFaqForm((prev) =>
             prev.questionAr || prev.questionEn || prev.answerAr || prev.answerEn
               ? prev
@@ -304,7 +317,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
         }
       }
     },
-    [api, faqPage, debouncedFaqSearch, faqCategoryFilter, editingFaq],
+    [api, faqPage, debouncedFaqSearch, faqCategoryFilter],
   );
 
   const loadLegal = useCallback(
@@ -313,15 +326,23 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
       else setLegalLoading(true);
       setError(null);
       try {
-        const res = await fetchPage(api, '/admin/legal', {
-          limit: PAGE_SIZE,
-          offset: legalPage * PAGE_SIZE,
-          search: debouncedLegalSearch,
-          signal,
-        });
+        const [res, allVersions] = await Promise.all([
+          fetchPage(api, '/admin/legal', {
+            limit: PAGE_SIZE,
+            offset: legalPage * PAGE_SIZE,
+            search: debouncedLegalSearch,
+            signal,
+          }),
+          fetchPage(api, '/admin/legal', {
+            limit: 100,
+            offset: 0,
+            signal,
+          }).catch(() => null),
+        ]);
         legalLoadedRef.current = true;
         setLegalItems(res.items);
         setLegalTotal(res.total);
+        if (allVersions?.items) setLegalVersionSource(allVersions.items);
       } catch (reason) {
         if (reason?.name === 'AbortError') return;
         setError(reason);

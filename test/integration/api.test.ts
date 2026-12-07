@@ -581,6 +581,16 @@ describe('social adapter orchestration with verified-provider fixtures', () => {
     };
     const first = await api.post(prefix + '/auth/google').send(input);
     expect(first.status, first.text).toBe(200);
+    // Verified non-Gmail Google account receives an active session (not dead 403 EMAIL_NOT_VERIFIED)
+    await api
+      .get(prefix + '/me')
+      .set(bearer(first.body.accessToken))
+      .expect(200);
+    // Express 5 empty body logout succeeds without explicit {} JSON payload
+    await api
+      .post(prefix + '/auth/logout')
+      .set(bearer(first.body.accessToken))
+      .expect(200);
     expect(
       (await api.post(prefix + '/auth/google').send(input)).body.code,
     ).toBe('INVALID_OR_REUSED_CHALLENGE');
@@ -1822,6 +1832,57 @@ it('creates and publishes an admin food section and a meal from published foods'
     [foodA.body.id],
   );
   expect(goneFoodV1.count).toBe(0);
+
+  // Last-version food deletion checks user_disliked_foods (SOFT delete) and allows slug reuse via partial unique index
+  const singleFood = await api
+    .post(prefix + '/admin/foods')
+    .set(headers)
+    .send({
+      slug: 'f08-single-food',
+      content: foodContent('Single version food'),
+    })
+    .expect(201);
+  const [anyUser] = await db.query(`SELECT id FROM users LIMIT 1`);
+  await db.query(
+    `INSERT INTO user_disliked_foods(user_id, food_id) VALUES($1, $2)`,
+    [anyUser.id, singleFood.body.food_id],
+  );
+  const softSingle = await api
+    .delete(
+      prefix +
+        `/admin/foods/${singleFood.body.food_id}/versions/${singleFood.body.id}`,
+    )
+    .set(headers)
+    .expect(200);
+  expect(softSingle.body).toMatchObject({
+    deleted: true,
+    deletedItem: true,
+    deletionMode: 'SOFT',
+    remainingVersions: 0,
+  });
+
+  // Same slug is reusable after soft deletion, and deleting unreferenced last version performs HARD delete
+  const reusedFood = await api
+    .post(prefix + '/admin/foods')
+    .set(headers)
+    .send({
+      slug: 'f08-single-food',
+      content: foodContent('Reused slug food'),
+    })
+    .expect(201);
+  const hardSingle = await api
+    .delete(
+      prefix +
+        `/admin/foods/${reusedFood.body.food_id}/versions/${reusedFood.body.id}`,
+    )
+    .set(headers)
+    .expect(200);
+  expect(hardSingle.body).toMatchObject({
+    deleted: true,
+    deletedItem: true,
+    deletionMode: 'HARD',
+    remainingVersions: 0,
+  });
 });
 
 it('saves an atomic paired program draft, publishes it, and versions later edits', async () => {
@@ -2128,11 +2189,14 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
   const admin2Headers = bearer(admin2.accessToken);
   await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [admin2.user.id]);
 
-  // Verify GET returns both versions and flags v1 (live published) as requiring archive first
+  // Verify GET returns both versions, hydrates day meals, and flags v1 (live published) as requiring archive first
   const beforeDelete = await api
     .get(prefix + `/admin/programs/${created.body.id}`)
     .set(admin2Headers);
   expect(beforeDelete.status).toBe(200);
+  expect(
+    beforeDelete.body.months[0].weeks[0].days[0].meals.length,
+  ).toBeGreaterThan(0);
   expect(beforeDelete.body.versions).toHaveLength(2);
   expect(
     beforeDelete.body.versions.find(
@@ -4047,6 +4111,9 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .set(headers)
       .send({})
       .expect(404);
+    await db.query(`UPDATE programs SET archived = false WHERE id = $1`, [
+      prog.id,
+    ]);
   });
 
   it('tracks weight history, periodic 3-day check-ins, notifications inbox, and water reminder schedules', async () => {
@@ -4132,6 +4199,18 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(submittedCheckIn.body.daysUntilDue).toBe(3);
     expect(submittedCheckIn.body.weightKg).toBe(86.5);
     expect(submittedCheckIn.body.automatedSummary).toContain('86.5 kg');
+
+    // Duplicate check-in on the same local day is rejected
+    const dupCheckIn = await api
+      .post(prefix + '/me/check-ins')
+      .set(headers)
+      .send({
+        workoutDifficulty: 'MODERATE',
+        nutritionAdherence: 'HIGH',
+        weightKg: 86.4,
+      })
+      .expect(409);
+    expect(dupCheckIn.body.code).toBe('CHECK_IN_ALREADY_SUBMITTED');
 
     // Verify weight history and profile weight update
     const weightHistory = await api
@@ -4349,6 +4428,9 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         programVersion.id,
       ]),
     ).rejects.toThrow('Published program version is immutable');
+    await db.query(`UPDATE exercises SET archived = false WHERE id = $1`, [
+      usedExercise.exercise_id,
+    ]);
   });
 
   it('serves bilingual FAQ, active legal documents, user legal acceptances, and admin support CRUD', async () => {

@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
-import { ApiError } from '../../common/http';
+import { ApiError, escapeLike } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import {
   enrichLibraryVersions,
@@ -50,9 +50,9 @@ export class NutritionLibraryService {
       conditions.push('NOT g.archived');
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(v.title ILIKE $${params.length} OR g.slug ILIKE $${params.length})`,
+        `(v.title ILIKE $${params.length} ESCAPE '\\' OR g.slug ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
@@ -79,6 +79,7 @@ export class NutritionLibraryService {
                      JOIN foods nf ON nf.id = newer.food_id
                      WHERE newer.food_id = cur.food_id
                        AND nf.deleted_at IS NULL
+                       AND NOT nf.archived
                        AND newer.deleted_at IS NULL
                        AND newer.status = 'PUBLISHED'
                        AND newer.version > cur.version
@@ -106,31 +107,43 @@ export class NutritionLibraryService {
     } = {},
   ) {
     const params: unknown[] = [];
-    const conditions: string[] = ['NOT g.archived', 'g.deleted_at IS NULL'];
+    const hasIds = Boolean(filters.ids?.length);
+    const conditions: string[] = hasIds
+      ? []
+      : ['NOT g.archived', 'g.deleted_at IS NULL', 'NOT food.archived'];
 
-    if (filters.ids?.length) {
+    if (hasIds) {
       params.push(filters.ids);
       conditions.push(`m.id = ANY($${params.length}::uuid[])`);
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(coalesce(f.content->>'title', '') ILIKE $${params.length} OR v.title ILIKE $${params.length} OR g.slug ILIKE $${params.length})`,
+        `(coalesce(f.content->>'title', '') ILIKE $${params.length} ESCAPE '\\' OR v.title ILIKE $${params.length} ESCAPE '\\' OR g.slug ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
-    const whereClause = `WHERE ${conditions.join(' AND ')}`;
-    const baseFrom = `FROM food_exchange_groups g
-      JOIN LATERAL (
-        SELECT * FROM food_exchange_group_versions
-        WHERE group_id = g.id AND deleted_at IS NULL
-        ORDER BY (status = 'PUBLISHED') DESC, version DESC
-        LIMIT 1
-      ) v ON true
-      JOIN food_exchange_members m ON m.group_version_id = v.id
-      JOIN food_versions f ON f.id = m.food_version_id AND f.deleted_at IS NULL
-      JOIN foods food ON food.id = f.food_id AND food.deleted_at IS NULL
-      ${whereClause}`;
+    const whereClause = conditions.length
+      ? `WHERE ${conditions.join(' AND ')}`
+      : '';
+    const baseFrom = hasIds
+      ? `FROM food_exchange_members m
+         JOIN food_exchange_group_versions v ON v.id = m.group_version_id
+         JOIN food_exchange_groups g ON g.id = v.group_id
+         JOIN food_versions f ON f.id = m.food_version_id
+         JOIN foods food ON food.id = f.food_id
+         ${whereClause}`
+      : `FROM food_exchange_groups g
+         JOIN LATERAL (
+           SELECT * FROM food_exchange_group_versions
+           WHERE group_id = g.id AND deleted_at IS NULL
+           ORDER BY (status = 'PUBLISHED') DESC, version DESC
+           LIMIT 1
+         ) v ON true
+         JOIN food_exchange_members m ON m.group_version_id = v.id
+         JOIN food_versions f ON f.id = m.food_version_id AND f.deleted_at IS NULL
+         JOIN foods food ON food.id = f.food_id AND food.deleted_at IS NULL
+         ${whereClause}`;
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
@@ -140,10 +153,14 @@ export class NutritionLibraryService {
         `SELECT
            m.id,
            g.id AS group_id,
+           g.archived AS group_archived,
            v.id AS group_version_id,
+           v.version AS group_version,
            v.title AS group_title,
            v.status AS group_status,
            m.food_version_id,
+           f.version AS food_version,
+           food.archived AS food_archived,
            m.portion_g_per_unit,
            m.display_portion,
            f.content->>'title' AS food_title,
@@ -392,6 +409,7 @@ export class NutritionLibraryService {
       );
       const remainingVersions = Number(remainingVisible?.count ?? 0);
       let deletedItem = false;
+      let effectiveDeletionMode: 'HARD' | 'SOFT' = meta.deletion_mode;
       if (remainingVersions === 0) {
         const [remainingTotal] = await query(
           m,
@@ -406,6 +424,7 @@ export class NutritionLibraryService {
             `UPDATE food_exchange_groups SET deleted_at = now(), archived = true WHERE id=$1`,
             [id],
           );
+          effectiveDeletionMode = 'SOFT';
         }
         deletedItem = true;
       }
@@ -415,7 +434,7 @@ export class NutritionLibraryService {
         versionId,
         version: Number(target.version),
         deleted: true,
-        deletionMode: meta.deletion_mode,
+        deletionMode: effectiveDeletionMode,
         deletedItem,
         remainingVersions,
       };
@@ -492,9 +511,9 @@ export class NutritionLibraryService {
       conditions.push('NOT s.archived');
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(s.title ILIKE $${params.length} OR s.slug ILIKE $${params.length})`,
+        `(s.title ILIKE $${params.length} ESCAPE '\\' OR s.slug ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
@@ -577,16 +596,21 @@ export class NutritionLibraryService {
       search?: string;
       status?: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
       includeArchived?: boolean;
+      preferPublished?: boolean;
       ids?: string[];
     } = {},
   ) {
     const params: unknown[] = [];
-    const conditions: string[] = ['m.deleted_at IS NULL'];
+    const hasIds = Boolean(filters.ids?.length);
+    const conditions: string[] = hasIds ? [] : ['m.deleted_at IS NULL'];
+    const versionOrder = filters.preferPublished
+      ? `(status = 'PUBLISHED') DESC, version DESC`
+      : `version DESC`;
 
-    if (filters.ids?.length) {
+    if (hasIds) {
       params.push(filters.ids);
       conditions.push(
-        `(v.id = ANY($${params.length}::uuid[]) OR m.id = ANY($${params.length}::uuid[]))`,
+        `(v.id = ANY($${params.length}::uuid[]) OR (m.id = ANY($${params.length}::uuid[]) AND m.deleted_at IS NULL AND v.id = (SELECT lv.id FROM meal_versions lv WHERE lv.meal_id=m.id AND lv.deleted_at IS NULL ORDER BY ${versionOrder} LIMIT 1)))`,
       );
     }
     if (filters.status === 'ARCHIVED') {
@@ -598,16 +622,18 @@ export class NutritionLibraryService {
       conditions.push('NOT m.archived');
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(v.title ILIKE $${params.length} OR m.slug ILIKE $${params.length})`,
+        `(v.title ILIKE $${params.length} ESCAPE '\\' OR m.slug ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
     const whereClause = conditions.length
       ? `WHERE ${conditions.join(' AND ')}`
       : '';
-    const baseFrom = `FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) v ON true ${whereClause}`;
+    const baseFrom = hasIds
+      ? `FROM meals m JOIN meal_versions v ON v.meal_id=m.id ${whereClause}`
+      : `FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND deleted_at IS NULL ORDER BY ${versionOrder} LIMIT 1) v ON true ${whereClause}`;
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
@@ -626,18 +652,24 @@ export class NutritionLibraryService {
                      AND EXISTS (
                        SELECT 1 FROM food_exchange_group_versions ng
                        JOIN food_exchange_groups fg ON fg.id = ng.group_id
-                       WHERE ng.group_id = cg.group_id AND fg.deleted_at IS NULL AND ng.deleted_at IS NULL AND ng.status = 'PUBLISHED' AND ng.version > cg.version
+                       WHERE ng.group_id = cg.group_id AND NOT fg.archived AND fg.deleted_at IS NULL AND ng.deleted_at IS NULL AND ng.status = 'PUBLISHED' AND ng.version > cg.version
                      ))
                   +
                   (SELECT count(DISTINCT cf.food_id)::integer
                    FROM meal_items mi
                    JOIN food_exchange_members fm ON fm.id = mi.default_exchange_member_id
+                   JOIN food_exchange_group_versions cg ON cg.id = fm.group_version_id
                    JOIN food_versions cf ON cf.id = fm.food_version_id
                    WHERE mi.meal_version_id = v.id
+                     AND NOT EXISTS (
+                       SELECT 1 FROM food_exchange_group_versions ng
+                       JOIN food_exchange_groups fg ON fg.id = ng.group_id
+                       WHERE ng.group_id = cg.group_id AND NOT fg.archived AND fg.deleted_at IS NULL AND ng.deleted_at IS NULL AND ng.status = 'PUBLISHED' AND ng.version > cg.version
+                     )
                      AND EXISTS (
                        SELECT 1 FROM food_versions nf
                        JOIN foods f ON f.id = nf.food_id
-                       WHERE nf.food_id = cf.food_id AND f.deleted_at IS NULL AND nf.deleted_at IS NULL AND nf.status = 'PUBLISHED' AND nf.version > cf.version
+                       WHERE nf.food_id = cf.food_id AND NOT f.archived AND f.deleted_at IS NULL AND nf.deleted_at IS NULL AND nf.status = 'PUBLISHED' AND nf.version > cf.version
                      ))
                 ) AS outdated_ref_count
          ${baseFrom} ORDER BY m.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
@@ -884,7 +916,8 @@ export class NutritionLibraryService {
        JOIN food_exchange_groups g ON g.id = gv.group_id AND g.deleted_at IS NULL
        JOIN food_versions fv ON fv.id = fm.food_version_id AND fv.deleted_at IS NULL
        JOIN foods f ON f.id = fv.food_id AND f.deleted_at IS NULL
-       WHERE fm.id = $1`,
+       WHERE fm.id = $1
+       FOR SHARE OF gv, g, fv, f`,
       [memberId],
     );
     if (!member)
@@ -1120,6 +1153,7 @@ export class NutritionLibraryService {
       );
       const remainingVersions = Number(remainingVisible?.count ?? 0);
       let deletedItem = false;
+      let effectiveDeletionMode: 'HARD' | 'SOFT' = meta.deletion_mode;
       if (remainingVersions === 0) {
         const [remainingTotal] = await query(
           m,
@@ -1134,6 +1168,7 @@ export class NutritionLibraryService {
             `UPDATE meals SET deleted_at = now(), archived = true WHERE id=$1`,
             [id],
           );
+          effectiveDeletionMode = 'SOFT';
         }
         deletedItem = true;
       }
@@ -1143,7 +1178,7 @@ export class NutritionLibraryService {
         versionId,
         version: Number(target.version),
         deleted: true,
-        deletionMode: meta.deletion_mode,
+        deletionMode: effectiveDeletionMode,
         deletedItem,
         remainingVersions,
       };
@@ -1216,7 +1251,7 @@ export class NutritionLibraryService {
     const foodIds = [...new Set(members.map((member) => member.foodVersionId))];
     const existing = await query(
       m,
-      `SELECT fv.id FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND f.deleted_at IS NULL`,
+      `SELECT fv.id FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
       [foodIds],
     );
     const known = new Set(existing.map((row: { id: string }) => row.id));
@@ -1260,7 +1295,8 @@ export class NutritionLibraryService {
        JOIN food_exchange_groups g ON g.id = gv.group_id AND g.deleted_at IS NULL
        JOIN food_versions fv ON fv.id = fm.food_version_id AND fv.deleted_at IS NULL
        JOIN foods f ON f.id = fv.food_id AND f.deleted_at IS NULL
-       WHERE fm.id = ANY($1::uuid[])`,
+       WHERE fm.id = ANY($1::uuid[])
+       FOR SHARE OF gv, g, fv, f`,
       [memberIds],
     );
     const known = new Set(existing.map((row: { id: string }) => row.id));

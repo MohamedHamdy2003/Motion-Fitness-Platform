@@ -1488,7 +1488,7 @@ fieldset,
    TABLES, LIST CONTROLS & PAGINATION
    ========================================================= */
 .listing {
-  overflow: hidden;
+  overflow: visible;
 }
 
 .list-controls {
@@ -3178,7 +3178,7 @@ tbody tr:hover {
   overflow: hidden;
   background: var(--brand-surface);
   border: 1px solid var(--brand-border);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-panel);
   transition:
     border-color var(--motion-fast) var(--ease-out),
     transform var(--motion-fast) var(--ease-out),
@@ -3935,7 +3935,7 @@ tbody tr:hover {
   border-radius: 14px;
   background: var(--brand-surface);
   border: 1px solid var(--brand-border);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-panel);
 }
 
 .exercise-coverage-info {

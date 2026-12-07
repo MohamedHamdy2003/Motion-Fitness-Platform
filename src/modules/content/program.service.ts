@@ -1,77 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
-import { ApiError } from '../../common/http';
+import { ApiError, escapeLike } from '../../common/http';
 import { RewriterService } from '../../infrastructure/ai/rewriter.service';
 import { query } from '../../infrastructure/database/query';
 import { ProgramAggregate } from './program.dto';
-import { getProgramOutdatedRefs } from './version-lifecycle.helper';
+import {
+  EMPTY_ENROLLMENT_STATS,
+  EnrollmentWindowStats,
+  getProgramOutdatedRefs,
+  summarizeEnrollmentStats,
+} from './version-lifecycle.helper';
+
+export { EnrollmentWindowStats, summarizeEnrollmentStats };
 
 type Actor = { userId: string };
-
-export type EnrollmentWindowStats = {
-  totalEnrollments: number;
-  activeEnrollments: number;
-  latestEnrollmentStartsOn: string | null;
-  latestEnrollmentEndsOn: string | null;
-  earliestDeletableOn: string | null;
-  daysRemaining: number | null;
-};
-
-const EMPTY_ENROLLMENT_STATS: EnrollmentWindowStats = {
-  totalEnrollments: 0,
-  activeEnrollments: 0,
-  latestEnrollmentStartsOn: null,
-  latestEnrollmentEndsOn: null,
-  earliestDeletableOn: null,
-  daysRemaining: null,
-};
-
-export function summarizeEnrollmentStats(
-  items: EnrollmentWindowStats[],
-): EnrollmentWindowStats {
-  let totalEnrollments = 0;
-  let activeEnrollments = 0;
-  let latestEnrollmentStartsOn: string | null = null;
-  let latestEnrollmentEndsOn: string | null = null;
-  let earliestDeletableOn: string | null = null;
-  let daysRemaining: number | null = null;
-
-  for (const item of items) {
-    totalEnrollments += item.totalEnrollments;
-    activeEnrollments += item.activeEnrollments;
-    if (
-      item.latestEnrollmentStartsOn &&
-      (!latestEnrollmentStartsOn ||
-        item.latestEnrollmentStartsOn > latestEnrollmentStartsOn)
-    ) {
-      latestEnrollmentStartsOn = item.latestEnrollmentStartsOn;
-    }
-    if (
-      item.latestEnrollmentEndsOn &&
-      (!latestEnrollmentEndsOn ||
-        item.latestEnrollmentEndsOn > latestEnrollmentEndsOn)
-    ) {
-      latestEnrollmentEndsOn = item.latestEnrollmentEndsOn;
-      earliestDeletableOn = item.earliestDeletableOn;
-    }
-    if (
-      item.daysRemaining !== null &&
-      (daysRemaining === null || item.daysRemaining > daysRemaining)
-    ) {
-      daysRemaining = item.daysRemaining;
-    }
-  }
-
-  return {
-    totalEnrollments,
-    activeEnrollments,
-    latestEnrollmentStartsOn,
-    latestEnrollmentEndsOn,
-    earliestDeletableOn,
-    daysRemaining,
-  };
-}
 
 @Injectable()
 export class ProgramService {
@@ -107,9 +50,9 @@ export class ProgramService {
     }
 
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(pv.title ILIKE $${params.length} OR p.slug ILIKE $${params.length})`,
+        `(pv.title ILIKE $${params.length} ESCAPE '\\' OR p.slug ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
@@ -135,7 +78,7 @@ export class ProgramService {
                      AND EXISTS (
                        SELECT 1 FROM exercise_revisions ne
                        JOIN exercises e ON e.id = ne.exercise_id
-                       WHERE ne.exercise_id = cur.exercise_id AND e.deleted_at IS NULL AND ne.deleted_at IS NULL AND ne.status = 'PUBLISHED' AND ne.version > cur.version
+                       WHERE ne.exercise_id = cur.exercise_id AND NOT e.archived AND e.deleted_at IS NULL AND ne.deleted_at IS NULL AND ne.status = 'PUBLISHED' AND ne.version > cur.version
                      ))
                   +
                   (SELECT count(DISTINCT cur.meal_id)::integer
@@ -146,7 +89,8 @@ export class ProgramService {
                      AND EXISTS (
                        SELECT 1 FROM meal_versions nm
                        JOIN meals m ON m.id = nm.meal_id
-                       WHERE nm.meal_id = cur.meal_id AND m.deleted_at IS NULL AND nm.deleted_at IS NULL AND nm.status = 'PUBLISHED' AND nm.version > cur.version
+                       JOIN meal_sections sec ON sec.id = nm.section_id AND NOT sec.archived
+                       WHERE nm.meal_id = cur.meal_id AND NOT m.archived AND m.deleted_at IS NULL AND nm.deleted_at IS NULL AND nm.status = 'PUBLISHED' AND nm.availability_status = 'AVAILABLE' AND nm.version > cur.version
                      ))
                 ) AS outdated_ref_count
          ${baseFrom} ORDER BY p.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
@@ -265,6 +209,7 @@ export class ProgramService {
     const monthMap = new Map<string, Record<string, any>>();
     const weekMap = new Map<string, Record<string, any>>();
     const dayMap = new Map<string, Record<string, any>>();
+    const nutritionDayMap = new Map<string, Record<string, any>>();
     for (const row of schedule) {
       let month = monthMap.get(row.month_id);
       if (!month) {
@@ -296,10 +241,13 @@ export class ProgramService {
         meals: [],
       };
       dayMap.set(row.day_id, day);
+      if (row.nutrition_template_day_id) {
+        nutritionDayMap.set(row.nutrition_template_day_id, day);
+      }
       week.days.push(day);
     }
     for (const row of exercises) dayMap.get(row.day_id)?.exercises.push(row);
-    for (const row of meals) dayMap.get(row.day_id)?.meals.push(row);
+    for (const row of meals) nutritionDayMap.get(row.day_id)?.meals.push(row);
     program.months = [...monthMap.values()];
     return program;
   }
@@ -348,12 +296,39 @@ export class ProgramService {
           `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM program_versions WHERE program_id=$1`,
           [id],
         );
-        await this.createVersion(
+        const newVersionId = await this.createVersion(
           m,
           id,
           Number(maxVer?.max_version ?? current.version) + 1,
           input,
         );
+        if (current.approved_hint_version_id) {
+          const [prevHint] = await query(
+            m,
+            `SELECT original_text, structured_hints FROM program_hint_versions WHERE id=$1 AND status='APPROVED'`,
+            [current.approved_hint_version_id],
+          );
+          if (prevHint) {
+            const copiedHintId = randomUUID();
+            await query(
+              m,
+              `INSERT INTO program_hint_versions(id,program_version_id,version,original_text,structured_hints,status,approved_by,approved_at)
+               VALUES($1,$2,1,$3,$4,'APPROVED',$5,now())`,
+              [
+                copiedHintId,
+                newVersionId,
+                prevHint.original_text,
+                prevHint.structured_hints,
+                actor.userId,
+              ],
+            );
+            await query(
+              m,
+              `UPDATE program_versions SET approved_hint_version_id=$2 WHERE id=$1`,
+              [newVersionId, copiedHintId],
+            );
+          }
+        }
         return id;
       }
       if (current.status !== 'DRAFT' || nutrition.status !== 'DRAFT')
@@ -466,13 +441,22 @@ export class ProgramService {
            (now() AT TIME ZONE pe.timezone)::date AS local_today,
            GREATEST(
              (pe.starts_on + GREATEST(npv.duration_days - 1, 0)),
-             COALESCE(
-               (SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id = pe.id),
-               pe.starts_on
+             (
+               COALESCE(
+                 (SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id = pe.id),
+                 (pe.starts_on - 1)
+               ) + GREATEST(
+                 COALESCE(vm.month_count, 0) -
+                 (SELECT count(DISTINCT mp.id)::int
+                  FROM scheduled_days sd
+                  JOIN plan_days pd ON pd.id = sd.plan_day_id
+                  JOIN plan_weeks pw ON pw.id = pd.week_id
+                  JOIN monthly_plans mp ON mp.id = pw.monthly_plan_id
+                  WHERE sd.enrollment_id = pe.id),
+                 0
+               ) * 28
              )
-           ) AS expected_end_date,
-           COALESCE(vm.month_count, 0) AS total_months,
-           (SELECT count(*)::int FROM completed_training_months ctm WHERE ctm.enrollment_id = pe.id) AS completed_months
+           ) AS expected_end_date
          FROM program_enrollments pe
          JOIN program_versions pv ON pv.id = pe.program_version_id
          JOIN nutrition_plan_versions npv ON npv.id = pv.nutrition_plan_version_id
@@ -483,7 +467,6 @@ export class ProgramService {
          SELECT *
          FROM enrollment_bounds
          WHERE ended_at IS NULL
-           AND (total_months = 0 OR completed_months < total_months)
            AND expected_end_date >= local_today
        )
        SELECT
@@ -493,7 +476,7 @@ export class ProgramService {
          to_char(MAX(ab.starts_on), 'YYYY-MM-DD') AS latest_enrollment_starts_on,
          to_char(MAX(ab.expected_end_date), 'YYYY-MM-DD') AS latest_enrollment_ends_on,
          to_char((MAX(ab.expected_end_date) + 1), 'YYYY-MM-DD') AS earliest_deletable_on,
-         MAX(GREATEST(0, (ab.expected_end_date - ab.local_today)::int)) AS days_remaining
+         MAX(GREATEST(1, (ab.expected_end_date - ab.local_today + 1)::int)) AS days_remaining
        FROM enrollment_bounds eb
        LEFT JOIN active_bounds ab ON ab.id = eb.id
        GROUP BY eb.program_version_id`,
@@ -803,6 +786,7 @@ export class ProgramService {
       );
       const remainingVersions = Number(remainingVisible?.count ?? 0);
       let deletedProgram = false;
+      let effectiveDeletionMode: 'HARD' | 'SOFT' = deletionMode;
       if (remainingVersions === 0) {
         const [remainingTotal] = await query(
           m,
@@ -819,6 +803,7 @@ export class ProgramService {
             `UPDATE programs SET deleted_at=now(), archived=true WHERE id=$1`,
             [id],
           );
+          effectiveDeletionMode = 'SOFT';
         }
         deletedProgram = true;
       }
@@ -828,7 +813,7 @@ export class ProgramService {
         versionId,
         version: Number(target.version),
         deleted: true,
-        deletionMode,
+        deletionMode: effectiveDeletionMode,
         deletedProgram,
         remainingVersions,
       };
@@ -882,7 +867,7 @@ export class ProgramService {
         versionIds,
         nutritionVersionIds,
       );
-      const deletionMode: 'HARD' | 'SOFT' = hasHistory ? 'SOFT' : 'HARD';
+      let deletionMode: 'HARD' | 'SOFT' = hasHistory ? 'SOFT' : 'HARD';
 
       if (deletionMode === 'SOFT') {
         await query(m, `SET LOCAL motion.allow_program_delete = 'on'`);
@@ -913,6 +898,7 @@ export class ProgramService {
             `UPDATE programs SET deleted_at=now(), archived=true WHERE id=$1`,
             [id],
           );
+          deletionMode = 'SOFT';
         }
       }
 
@@ -936,35 +922,50 @@ export class ProgramService {
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
-      const createdId = randomUUID();
+      const targetVersionIds: string[] = [version.id as string];
+      if (version.status === 'DRAFT') {
+        const [livePublished] = await query(
+          m,
+          `SELECT id FROM program_versions WHERE program_id=$1 AND status='PUBLISHED' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1 FOR UPDATE`,
+          [id],
+        );
+        if (livePublished && livePublished.id !== version.id) {
+          targetVersionIds.push(livePublished.id as string);
+        }
+      }
       await query(m, `SET LOCAL motion.allow_hint_replace = 'on'`);
-      await query(
-        m,
-        `UPDATE program_versions SET approved_hint_version_id=NULL WHERE id=$1`,
-        [version.id],
-      );
-      await query(
-        m,
-        `DELETE FROM program_hint_versions WHERE program_version_id=$1`,
-        [version.id],
-      );
-      await query(
-        m,
-        `INSERT INTO program_hint_versions(id,program_version_id,version,original_text,structured_hints,status,approved_by,approved_at) VALUES($1,$2,1,$3,$4,'APPROVED',$5,now())`,
-        [
-          createdId,
-          version.id,
-          input.originalText,
-          input.structuredHints,
-          actor.userId,
-        ],
-      );
-      await query(
-        m,
-        `UPDATE program_versions SET approved_hint_version_id=$2 WHERE id=$1`,
-        [version.id, createdId],
-      );
-      return createdId;
+      let primaryHintId = '';
+      for (const targetVersionId of targetVersionIds) {
+        const createdId = randomUUID();
+        if (!primaryHintId) primaryHintId = createdId;
+        await query(
+          m,
+          `UPDATE program_versions SET approved_hint_version_id=NULL WHERE id=$1`,
+          [targetVersionId],
+        );
+        await query(
+          m,
+          `DELETE FROM program_hint_versions WHERE program_version_id=$1`,
+          [targetVersionId],
+        );
+        await query(
+          m,
+          `INSERT INTO program_hint_versions(id,program_version_id,version,original_text,structured_hints,status,approved_by,approved_at) VALUES($1,$2,1,$3,$4,'APPROVED',$5,now())`,
+          [
+            createdId,
+            targetVersionId,
+            input.originalText,
+            input.structuredHints,
+            actor.userId,
+          ],
+        );
+        await query(
+          m,
+          `UPDATE program_versions SET approved_hint_version_id=$2 WHERE id=$1`,
+          [targetVersionId, createdId],
+        );
+      }
+      return primaryHintId;
     });
     const [hint] = await query(
       this.db,
@@ -983,16 +984,27 @@ export class ProgramService {
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
+      const targetVersionIds: string[] = [version.id as string];
+      if (version.status === 'DRAFT') {
+        const [livePublished] = await query(
+          m,
+          `SELECT id FROM program_versions WHERE program_id=$1 AND status='PUBLISHED' AND deleted_at IS NULL ORDER BY version DESC LIMIT 1 FOR UPDATE`,
+          [id],
+        );
+        if (livePublished && livePublished.id !== version.id) {
+          targetVersionIds.push(livePublished.id as string);
+        }
+      }
       await query(m, `SET LOCAL motion.allow_hint_replace = 'on'`);
       await query(
         m,
-        `UPDATE program_versions SET approved_hint_version_id=NULL WHERE id=$1`,
-        [version.id],
+        `UPDATE program_versions SET approved_hint_version_id=NULL WHERE id = ANY($1::uuid[])`,
+        [targetVersionIds],
       );
       await query(
         m,
-        `DELETE FROM program_hint_versions WHERE program_version_id=$1`,
-        [version.id],
+        `DELETE FROM program_hint_versions WHERE program_version_id = ANY($1::uuid[])`,
+        [targetVersionIds],
       );
       return { programId: id, programVersionId: version.id, cleared: true };
     });
@@ -1116,7 +1128,7 @@ export class ProgramService {
     const versionId = randomUUID();
     await query(m, `INSERT INTO nutrition_plans(id,slug) VALUES($1,$2)`, [
       nutritionPlanId,
-      `${program.slug}-nutrition-v${version}`,
+      `${program.slug}-nutrition-v${version}-${nutritionPlanId.slice(0, 8)}`,
     ]);
     await query(
       m,
@@ -1166,7 +1178,7 @@ export class ProgramService {
   ) {
     await query(
       m,
-      `UPDATE program_versions SET title=$2,primary_goal=$3,ideal_level=$4,training_days_per_week=$5,description=$6,intended_audience=$7,approved_hint_version_id=NULL WHERE id=$1`,
+      `UPDATE program_versions SET title=$2,primary_goal=$3,ideal_level=$4,training_days_per_week=$5,description=$6,intended_audience=$7 WHERE id=$1`,
       [
         id,
         input.title,

@@ -286,14 +286,22 @@ export class ProfileService {
     if (!p) throw new ApiError('NOT_FOUND', 404);
     const allergenCodes = [...new Set(input.allergen_codes)];
     if (allergenCodes.length) {
-      const validAllergens = await query(
-        m,
-        `SELECT code FROM allergens WHERE code = ANY($1::text[]) AND active`,
-        [allergenCodes],
-      );
-      const knownAllergens = new Set(
-        validAllergens.map((row: { code: string }) => row.code),
-      );
+      const [validAllergens, existingAllergens] = await Promise.all([
+        query(
+          m,
+          `SELECT code FROM allergens WHERE code = ANY($1::text[]) AND active`,
+          [allergenCodes],
+        ),
+        query(
+          m,
+          `SELECT allergen_code AS code FROM user_allergies WHERE user_id = $1`,
+          [id],
+        ),
+      ]);
+      const knownAllergens = new Set([
+        ...validAllergens.map((row: { code: string }) => row.code),
+        ...existingAllergens.map((row: { code: string }) => row.code),
+      ]);
       const invalidCode = allergenCodes.find(
         (code) => !knownAllergens.has(code),
       );
@@ -308,12 +316,22 @@ export class ProfileService {
     }
     const all = [...new Set(input.disliked_food_ids)];
     if (all.length) {
-      const rows = await query(
-        m,
-        `SELECT id FROM available_food_references WHERE id=ANY($1::uuid[])`,
-        [all],
-      );
-      const knownIds = new Set(rows.map((row: { id: string }) => row.id));
+      const [rows, existingDisliked] = await Promise.all([
+        query(
+          m,
+          `SELECT id FROM available_food_references WHERE id=ANY($1::uuid[])`,
+          [all],
+        ),
+        query(
+          m,
+          `SELECT food_id AS id FROM user_disliked_foods WHERE user_id = $1`,
+          [id],
+        ),
+      ]);
+      const knownIds = new Set([
+        ...rows.map((row: { id: string }) => row.id),
+        ...existingDisliked.map((row: { id: string }) => row.id),
+      ]);
       const unavailableIds = all.filter((foodId) => !knownIds.has(foodId));
       if (unavailableIds.length)
         throw new ApiError(

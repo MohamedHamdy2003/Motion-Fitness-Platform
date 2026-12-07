@@ -252,7 +252,7 @@ export class MediaService {
         ? MAX_LIBRARY_IMAGE_BYTES
         : MAX_AVATAR_IMAGE_BYTES;
       if (media.size > maxImageBytes) {
-        await this.erase(media.upload_key);
+        await this.erase(media.upload_key).catch(() => undefined);
         throw new ApiError('UPLOAD_TOO_LARGE', 422);
       }
 
@@ -365,7 +365,7 @@ export class MediaService {
     if (metadata && Object.keys(metadata).length > 0) {
       await this.updateMetadata(id, metadata);
     }
-    await this.erase(media.upload_key);
+    await this.erase(media.upload_key).catch(() => undefined);
     const [fresh] = await query(
       this.db,
       `SELECT m.title,m.description,m.muscle_groups,m.equipment,

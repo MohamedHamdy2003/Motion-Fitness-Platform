@@ -29,6 +29,6 @@ tests {
 
 docs {
   Contract version: v1 / 0.4.0.
-  Permanently deletes a single program version that has no trainee enrollments or training history. Deletes the parent program only if it was the last version. Returns 409 PROGRAM_VERSION_IN_USE otherwise.
+  Deletes a single program version (requires archiving first when targeting the live published version: 409 PROGRAM_MUST_BE_ARCHIVED). Blocks with 409 PROGRAM_VERSION_IN_USE and active trainee countdown while enrollments are active. Uses HARD delete when unreferenced or SOFT delete (deleted_at) when historical enrollments exist; removes the parent program when the last visible version is deleted.
   Never commit populated credentials or runtime tokens.
 }

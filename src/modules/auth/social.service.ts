@@ -185,6 +185,20 @@ export class SocialService {
         );
         if (u.status !== 'ACTIVE')
           throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
+        const returningVerified =
+          (provider === 'APPLE' &&
+            (!claims.email ||
+              claims.email_verified === true ||
+              claims.email_verified === 'true')) ||
+          (provider === 'GOOGLE' &&
+            typeof claims.email === 'string' &&
+            (claims.email_verified === true ||
+              claims.email_verified === 'true'));
+        if (!u.verified_at && returningVerified) {
+          await query(m, `UPDATE users SET verified_at=now() WHERE id=$1`, [
+            userId,
+          ]);
+        }
         if (appleToken)
           await query(
             m,
@@ -201,17 +215,22 @@ export class SocialService {
           : [];
         if (collision) throw new ApiError('ACCOUNT_LINK_REQUIRED', 409);
         userId = randomUUID();
+        const emailVerified =
+          claims.email_verified === true || claims.email_verified === 'true';
         const trusted =
-          !!email &&
-          (claims.email_verified === true ||
-            claims.email_verified === 'true') &&
-          (provider === 'APPLE' ||
-            email.endsWith('@gmail.com') ||
-            typeof claims.hd === 'string');
+          (provider === 'APPLE' && (!email || emailVerified)) ||
+          (provider === 'GOOGLE' && !!email && emailVerified);
+        if (!trusted) {
+          throw new ApiError(
+            'EMAIL_NOT_VERIFIED',
+            403,
+            'Your social account email must be verified with the provider before signing in.',
+          );
+        }
         await query(
           m,
           `INSERT INTO users(id,email_normalized,verified_at) VALUES($1,$2,$3)`,
-          [userId, email, trusted ? new Date() : null],
+          [userId, email, new Date()],
         );
         await this.auth.initializeUser(m, userId);
         await query(

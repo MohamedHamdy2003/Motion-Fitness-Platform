@@ -6,6 +6,7 @@ import { RateLimit } from '../../common/rate-limit';
 import { query } from '../../infrastructure/database/query';
 import { ActivityService } from '../activity/activity.service';
 import { ProgramEnrollmentService } from '../enrollments/program-enrollment.service';
+import { ProgramMatchingService } from '../matching/program-matching.service';
 import {
   PushNotificationPayload,
   PushNotificationService,
@@ -34,6 +35,9 @@ export class DashboardService {
     @Optional()
     @Inject(PushNotificationService)
     private readonly push?: PushNotificationService,
+    @Optional()
+    @Inject(ProgramMatchingService)
+    private readonly matching?: ProgramMatchingService,
   ) {}
 
   async dashboard(userId: string, requestedDate?: string) {
@@ -52,7 +56,15 @@ export class DashboardService {
       await Promise.all([
         this.enrollment.current(userId),
         this.enrollment.months(userId),
-        this.activity.daily(userId, date),
+        this.activity.daily(userId, date).catch((error) => {
+          if (
+            error instanceof ApiError &&
+            error.code === 'ACTIVITY_DATE_IN_FUTURE'
+          ) {
+            return null;
+          }
+          throw error;
+        }),
         this.computeCheckInStatus(this.db, userId, profileRow.today),
         query(
           this.db,
@@ -195,8 +207,12 @@ export class DashboardService {
                 coalesce(sum(l.actual_reps) FILTER (WHERE l.status='COMPLETED'),0)::integer AS "recordedReps"
          FROM workout_sessions s
          JOIN scheduled_days sd ON sd.id=s.scheduled_day_id
+         JOIN program_enrollments e ON e.id=sd.enrollment_id
          LEFT JOIN workout_set_logs l ON l.session_id=s.id
-         WHERE s.user_id=$1 AND sd.local_date BETWEEN $2::date AND $3::date`,
+         WHERE s.user_id=$1
+           AND e.ended_at IS NULL
+           AND s.status <> 'ABANDONED'
+           AND sd.local_date BETWEEN $2::date AND $3::date`,
         [userId, from, to],
       );
 
@@ -441,6 +457,15 @@ export class DashboardService {
       );
       if (!profileRow) throw new ApiError('NOT_FOUND', 404);
 
+      const [existingToday] = await query(
+        manager,
+        `SELECT id FROM user_check_ins WHERE user_id=$1 AND local_date=$2::date LIMIT 1`,
+        [userId, profileRow.today],
+      );
+      if (existingToday) {
+        throw new ApiError('CHECK_IN_ALREADY_SUBMITTED', 409);
+      }
+
       const [enrollmentRow] = await query(
         manager,
         `SELECT id FROM program_enrollments
@@ -449,11 +474,17 @@ export class DashboardService {
       );
       const enrollmentId = enrollmentRow?.id ?? null;
 
-      await query(
+      const weightChanged =
+        profileRow.previousWeightKg === null ||
+        profileRow.previousWeightKg === undefined ||
+        Number(profileRow.previousWeightKg) !== Number(input.weightKg);
+
+      const [updatedProfile] = await query(
         manager,
         `UPDATE user_profiles
          SET weight_kg=$2, profile_revision=profile_revision+1
-         WHERE user_id=$1`,
+         WHERE user_id=$1
+         RETURNING profile_revision, onboarded_at`,
         [userId, input.weightKg],
       );
       await query(
@@ -464,6 +495,16 @@ export class DashboardService {
            SET weight_kg=EXCLUDED.weight_kg, source='CHECK_IN', created_at=now()`,
         [randomUUID(), userId, profileRow.today, input.weightKg],
       );
+      if (weightChanged) {
+        await query(
+          manager,
+          `INSERT INTO domain_events(id,user_id,type,revision) VALUES($1,$2,'PROFILE_UPDATED',$3)`,
+          [randomUUID(), userId, updatedProfile?.profile_revision ?? 0],
+        );
+        if (updatedProfile?.onboarded_at && this.matching) {
+          await this.matching.triggerUser(userId, false, manager);
+        }
+      }
 
       const [recentStats] = await query(
         manager,
@@ -562,11 +603,16 @@ export class DashboardService {
         payload: notificationPayload,
       };
 
+      const checkInStatus = await this.computeCheckInStatus(
+        manager,
+        userId,
+        profileRow.today,
+      );
       return {
         ...inserted,
         weightKg: Number(inserted.weightKg),
-        status: 'UPCOMING',
-        daysUntilDue: 3,
+        status: checkInStatus.status,
+        daysUntilDue: checkInStatus.daysUntilDue,
       };
     });
     if (pendingNotification) {

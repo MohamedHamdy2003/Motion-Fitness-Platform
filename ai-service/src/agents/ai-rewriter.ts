@@ -84,7 +84,7 @@ export const injuryInputSchema = z
     mode: z.literal('INJURY_DESCRIPTION'),
     body_area_code: z
       .string()
-      .regex(/^[A-Z_]+$/)
+      .regex(/^[A-Z][A-Z0-9_]{1,49}$/)
       .max(50),
     side: z.enum(['LEFT', 'RIGHT', 'BOTH', 'UNSPECIFIED']).nullable(),
     description: z.string().trim().min(1).max(2000),
@@ -100,7 +100,7 @@ export const programHintsInputSchema = z
     supportedLevels: z
       .array(z.string().regex(/^[A-Z][A-Z0-9_]{1,49}$/))
       .min(1)
-      .max(20),
+      .max(50),
     trainingDaysPerWeek: z.number().int().min(2).max(6),
     intendedAudience: z.string().max(500).nullable(),
     originalText: z.string().trim().min(1).max(4000),
@@ -144,7 +144,7 @@ Your job:
    - "originalExcerpt": exact short excerpt from the admin draft.
    - "reason": clear, concise explanation in ARABIC of why it conflicts with system rules or unavailable data.
    - "resolution": clear, concise explanation in ARABIC of how you safely removed or reframed it.
-3. PRESERVE EVERY valid editorial preference and tie-breaking criterion from the admin draft (for example: matching idealLevel/fitnessLevel, aligning with the weightKg vs targetWeightKg delta, comparing description, intendedAudience, and approvedHints). Rewrite all valid guidance (and safely reframed soft preferences) into crisp, unambiguous, actionable ENGLISH rules grouped into 1 to 5 logical "sections" (each section has a short English title and concise single-sentence rules — one clear rule per item). Keep total formatted text compact (well under 3500 characters).
+3. PRESERVE EVERY valid editorial preference and tie-breaking criterion from the admin draft (for example: matching supportedLevels/fitnessLevel, aligning with the weightKg vs targetWeightKg delta, comparing description, intendedAudience, and approvedHints). Rewrite all valid guidance (and safely reframed soft preferences) into crisp, unambiguous, actionable ENGLISH rules grouped into 1 to 5 logical "sections" (each section has a short English title and concise single-sentence rules — one clear rule per item). Keep total formatted text compact (well under 3500 characters).
 4. If the entire draft was invalid or too vague, still produce clean safe baseline comparison rules grounded in the available fields and explain the correction in "conflicts" and "improvements".
 5. Populate "improvements" with concise, natural ARABIC bullet points summarizing the structural, clarity, and safety improvements made (do not cite internal rule numbers like "القيود الخمسة والستة").
 Return ONLY valid JSON matching the schema: sections, conflicts, improvements.`;
@@ -244,11 +244,12 @@ export async function rewrite(
       onUsage(extractTokenUsage(response));
     }
     const parsed = matchingRulesAgentOutputSchema.parse(response.object);
-    const rewrittenInstructions = formatMatchingRulesSections(parsed.sections);
-    if (
-      rewrittenInstructions.length < 20 ||
-      rewrittenInstructions.length > 4000
-    ) {
+    const rawInstructions = formatMatchingRulesSections(parsed.sections);
+    const rewrittenInstructions =
+      rawInstructions.length > 4000
+        ? rawInstructions.slice(0, 4000).trimEnd()
+        : rawInstructions;
+    if (rewrittenInstructions.length < 20) {
       throw new Error('INVALID_REWRITTEN_RULES_LENGTH');
     }
     return {
@@ -281,10 +282,9 @@ export async function rewrite(
       ambiguities: parsed.ambiguities,
       unsupportedClaims: parsed.unsupportedClaims,
     };
-    const rewrittenText = formatProgramHintText(structuredHints);
-    if (rewrittenText.length > 4000) {
-      throw new Error('INVALID_REWRITTEN_HINTS_LENGTH');
-    }
+    const rawText = formatProgramHintText(structuredHints);
+    const rewrittenText =
+      rawText.length > 4000 ? rawText.slice(0, 4000).trimEnd() : rawText;
     return {
       structuredHints,
       rewrittenText,

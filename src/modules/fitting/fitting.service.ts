@@ -142,18 +142,14 @@ export class ExerciseFittingService {
     if (!day.due) throw new ApiError('WORKOUT_DAY_NOT_DUE', 409);
 
     if (day.state === 'COMPLETED') {
-      const [retained] = day.completionRunId
-        ? await query(
-            m,
-            `SELECT * FROM daily_fitting_runs WHERE id=$1 AND scheduled_day_id=$2`,
-            [day.completionRunId, dayId],
-          )
-        : await query(
-            m,
-            `SELECT * FROM daily_fitting_runs WHERE scheduled_day_id=$1 AND status IN ('READY','NEEDS_REVIEW') ORDER BY completed_at DESC,id DESC LIMIT 1`,
-            [dayId],
-          );
-      if (retained) return this.result(retained);
+      if (day.completionRunId) {
+        const [retained] = await query(
+          m,
+          `SELECT * FROM daily_fitting_runs WHERE id=$1 AND scheduled_day_id=$2`,
+          [day.completionRunId, dayId],
+        );
+        if (retained) return this.result(retained);
+      }
       return this.unrestrictedResult(day.exercises);
     }
 

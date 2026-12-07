@@ -245,10 +245,20 @@ export class UserNutritionService {
                 pv.title AS "programTitle",
                 npv.duration_days AS "durationDays",
                 e.starts_on::text AS "startsOn",
-                (e.starts_on + npv.duration_days - 1)::text AS "endsOn",
+                GREATEST(
+                  e.starts_on + npv.duration_days - 1,
+                  COALESCE((SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id=e.id), e.starts_on)
+                )::text AS "endsOn",
                 e.timezone,
                 (now() AT TIME ZONE e.timezone)::date::text AS "localToday",
-                ((now() AT TIME ZONE e.timezone)::date - e.starts_on + 1)::integer AS "currentDayNumber"
+                COALESCE(
+                  (SELECT ntd.day_position
+                   FROM scheduled_days sd
+                   JOIN nutrition_template_days ntd ON ntd.id=sd.nutrition_template_day_id
+                   WHERE sd.enrollment_id=e.id AND sd.local_date=(now() AT TIME ZONE e.timezone)::date
+                   LIMIT 1),
+                  ((now() AT TIME ZONE e.timezone)::date - e.starts_on + 1)::integer
+                )::integer AS "currentDayNumber"
          FROM program_enrollments e
          JOIN program_versions pv ON pv.id=e.program_version_id
          JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id
@@ -291,17 +301,66 @@ export class UserNutritionService {
               pv.nutrition_plan_version_id AS "nutritionPlanVersionId",
               npv.duration_days AS "durationDays",
               e.starts_on::text AS "startsOn",
-              ($2::date - e.starts_on + 1)::integer AS "dayNumber"
+              sd.nutrition_template_day_id AS "scheduledTemplateDayId",
+              ntd.day_position AS "scheduledDayNumber",
+              (SELECT MAX(sd2.local_date)::text FROM scheduled_days sd2 WHERE sd2.enrollment_id=e.id) AS "maxScheduledDate",
+              ($2::date < e.starts_on) AS "beforeStart",
+              ($2::date - e.starts_on + 1)::integer AS "rawDayNumber",
+              (
+                $2::date > GREATEST(
+                  e.starts_on + npv.duration_days - 1,
+                  COALESCE((SELECT MAX(sd3.local_date) FROM scheduled_days sd3 WHERE sd3.enrollment_id=e.id), e.starts_on)
+                )
+              ) AS "afterEnd"
        FROM program_enrollments e
        JOIN program_versions pv ON pv.id=e.program_version_id
        JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id
+       LEFT JOIN scheduled_days sd ON sd.enrollment_id=e.id AND sd.local_date=$2::date
+       LEFT JOIN nutrition_template_days ntd ON ntd.id=sd.nutrition_template_day_id
        WHERE e.user_id=$1 AND e.ended_at IS NULL`,
       [userId, date],
     );
-    if (!enrollment || enrollment.dayNumber < 1) {
+    if (!enrollment || enrollment.beforeStart) {
       throw new ApiError('NOT_FOUND', 404);
     }
-    if (enrollment.dayNumber > enrollment.durationDays) {
+    const [existing] = await query(
+      manager,
+      `SELECT id, day_number AS "dayNumber" FROM nutrition_days WHERE enrollment_id=$1 AND local_date=$2::date`,
+      [enrollment.enrollmentId, date],
+    );
+    if (existing) {
+      return {
+        ...enrollment,
+        dayNumber: Number(
+          enrollment.scheduledDayNumber ??
+            existing.dayNumber ??
+            enrollment.rawDayNumber,
+        ),
+        nutritionDayId: existing.id as string,
+      };
+    }
+
+    if (!enrollment.scheduledTemplateDayId) {
+      if (enrollment.afterEnd) {
+        throw new ApiError(
+          'NUTRITION_PLAN_COMPLETED',
+          409,
+          'The requested date is beyond the assigned program nutrition schedule.',
+        );
+      }
+      if (enrollment.maxScheduledDate) {
+        // Delayed progression gap while the next training month is still locked.
+        throw new ApiError('NOT_FOUND', 404);
+      }
+    }
+
+    const dayNumber = Number(
+      enrollment.scheduledDayNumber ?? enrollment.rawDayNumber,
+    );
+    if (dayNumber < 1) {
+      throw new ApiError('NOT_FOUND', 404);
+    }
+    if (dayNumber > Number(enrollment.durationDays)) {
       throw new ApiError(
         'NUTRITION_PLAN_COMPLETED',
         409,
@@ -309,22 +368,19 @@ export class UserNutritionService {
       );
     }
 
-    const [existing] = await query(
-      manager,
-      `SELECT id FROM nutrition_days WHERE enrollment_id=$1 AND local_date=$2::date`,
-      [enrollment.enrollmentId, date],
-    );
-    if (existing) {
-      return { ...enrollment, nutritionDayId: existing.id as string };
+    let templateDayId = enrollment.scheduledTemplateDayId as string | null;
+    if (!templateDayId) {
+      const [templateDay] = await query(
+        manager,
+        `SELECT id FROM nutrition_template_days
+         WHERE nutrition_plan_version_id=$1 AND day_position=$2`,
+        [enrollment.nutritionPlanVersionId, dayNumber],
+      );
+      if (!templateDay) throw new ApiError('NOT_FOUND', 404);
+      templateDayId = templateDay.id as string;
     }
-
-    const [templateDay] = await query(
-      manager,
-      `SELECT id FROM nutrition_template_days
-       WHERE nutrition_plan_version_id=$1 AND day_position=$2`,
-      [enrollment.nutritionPlanVersionId, enrollment.dayNumber],
-    );
-    if (!templateDay) throw new ApiError('NOT_FOUND', 404);
+    const templateDay = { id: templateDayId };
+    enrollment.dayNumber = dayNumber;
 
     const dayId = randomUUID();
     const [inserted] = await query(
@@ -431,7 +487,7 @@ export class UserNutritionService {
           smiPositions.push(item.position);
           smiMemberIds.push(item.default_exchange_member_id);
           smiUnits.push(Number(item.exchange_units));
-          smiPortions.push(this.round(Number(item.portion_g)));
+          smiPortions.push(Math.max(0.01, this.round(Number(item.portion_g))));
         }
       }
 
@@ -470,31 +526,66 @@ export class UserNutritionService {
           `SELECT e.id AS "enrollmentId",
                   pv.nutrition_plan_version_id AS "nutritionPlanVersionId",
                   npv.duration_days AS "durationDays",
-                  ($2::date - e.starts_on + 1)::integer AS "dayNumber",
-                  nd.id AS "nutritionDayId"
+                  ($2::date < e.starts_on) AS "beforeStart",
+                  sd.nutrition_template_day_id AS "scheduledTemplateDayId",
+                  ntd.day_position AS "scheduledDayNumber",
+                  (SELECT MAX(sd2.local_date)::text FROM scheduled_days sd2 WHERE sd2.enrollment_id=e.id) AS "maxScheduledDate",
+                  (
+                    $2::date > GREATEST(
+                      e.starts_on + npv.duration_days - 1,
+                      COALESCE((SELECT MAX(sd3.local_date) FROM scheduled_days sd3 WHERE sd3.enrollment_id=e.id), e.starts_on)
+                    )
+                  ) AS "afterEnd",
+                  ($2::date - e.starts_on + 1)::integer AS "rawDayNumber",
+                  nd.id AS "nutritionDayId",
+                  nd.day_number AS "existingDayNumber"
            FROM program_enrollments e
            JOIN program_versions pv ON pv.id=e.program_version_id
            JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id
+           LEFT JOIN scheduled_days sd ON sd.enrollment_id=e.id AND sd.local_date=$2::date
+           LEFT JOIN nutrition_template_days ntd ON ntd.id=sd.nutrition_template_day_id
            LEFT JOIN nutrition_days nd ON nd.enrollment_id=e.id AND nd.local_date=$2::date
            WHERE e.user_id=$1 AND e.ended_at IS NULL`,
           [userId, date],
         );
-        if (!row || row.dayNumber < 1) {
+        if (!row || row.beforeStart) {
           throw new ApiError('NOT_FOUND', 404);
         }
-        if (row.dayNumber > row.durationDays) {
+        if (row.nutritionDayId) {
+          return this.readDay(manager, userId, row.nutritionDayId as string, {
+            enrollmentId: row.enrollmentId as string,
+            nutritionPlanVersionId: row.nutritionPlanVersionId as string,
+            dayNumber: Number(
+              row.scheduledDayNumber ??
+                row.existingDayNumber ??
+                row.rawDayNumber,
+            ),
+          });
+        }
+        if (!row.scheduledTemplateDayId) {
+          if (row.afterEnd) {
+            throw new ApiError(
+              'NUTRITION_PLAN_COMPLETED',
+              409,
+              'The requested date is beyond the assigned program nutrition schedule.',
+            );
+          }
+          if (row.maxScheduledDate) {
+            throw new ApiError('NOT_FOUND', 404);
+          }
+        }
+        const dayNumber = Number(row.scheduledDayNumber ?? row.rawDayNumber);
+        if (dayNumber < 1) {
+          throw new ApiError('NOT_FOUND', 404);
+        }
+        if (dayNumber > Number(row.durationDays)) {
           throw new ApiError(
             'NUTRITION_PLAN_COMPLETED',
             409,
             'The requested date is beyond the assigned program nutrition schedule.',
           );
         }
-        if (!row.nutritionDayId) return null;
-        return this.readDay(manager, userId, row.nutritionDayId as string, {
-          enrollmentId: row.enrollmentId as string,
-          nutritionPlanVersionId: row.nutritionPlanVersionId as string,
-          dayNumber: Number(row.dayNumber),
-        });
+        return null;
       },
     );
     if (existingRead) return existingRead;
@@ -909,8 +1000,10 @@ export class UserNutritionService {
     groupVersionId: string,
     currentMemberId: string,
     exchangeUnits: number,
+    lockForShare = false,
   ) {
     const prefs = await this.loadPreferences(manager, userId);
+    const lockSql = lockForShare ? ' FOR SHARE OF fgv, fg, fv, f' : '';
     const members = await query(
       manager,
       `SELECT fem.id AS "memberId",
@@ -933,7 +1026,7 @@ export class UserNutritionService {
          AND fv.deleted_at IS NULL
          AND NOT f.archived
          AND f.deleted_at IS NULL
-       ORDER BY fv.content->>'title', fem.id`,
+       ORDER BY fv.content->>'title', fem.id${lockSql}`,
       [groupVersionId, currentMemberId],
     );
     const foodMap = await this.loadFoodMetadataMap(
@@ -948,8 +1041,9 @@ export class UserNutritionService {
       if (flags.isBlocked || flags.isDisliked || flags.hasUnknownAllergenData) {
         continue;
       }
-      const portionG = this.round(
-        Number(member.portionGPerUnit) * exchangeUnits,
+      const portionG = Math.max(
+        0.01,
+        this.round(Number(member.portionGPerUnit) * exchangeUnits),
       );
       eligible.push({
         memberId: member.memberId,
@@ -994,6 +1088,7 @@ export class UserNutritionService {
         item.originalGroupVersionId,
         item.selectedMemberId,
         Number(item.exchangeUnits),
+        true,
       );
       const chosen = candidates.find((c) => c.memberId === selectedMemberId);
       if (!chosen) {
@@ -1074,8 +1169,11 @@ export class UserNutritionService {
     sectionId: string,
     currentMealId: string,
     currentMealVersionId: string,
+    lockForShare = false,
   ) {
     const prefs = await this.loadPreferences(manager, userId);
+    const mealLockSql = lockForShare ? ' FOR SHARE OF m' : '';
+    const itemLockSql = lockForShare ? ' FOR SHARE OF fgv, fg, fv, f' : '';
     const candidateMeals = await query(
       manager,
       `SELECT m.id AS "mealId",
@@ -1086,23 +1184,31 @@ export class UserNutritionService {
        FROM meals m
        JOIN LATERAL (
          SELECT * FROM meal_versions
-         WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED' AND availability_status='AVAILABLE'
+         WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED'
          ORDER BY version DESC LIMIT 1
        ) mv ON true
        JOIN meal_sections ms ON ms.id=mv.section_id
        WHERE mv.section_id=$1
+         AND mv.availability_status='AVAILABLE'
          AND NOT m.archived
          AND m.deleted_at IS NULL
          AND NOT ms.archived
          AND m.id <> $2
          AND mv.id <> $3
-       ORDER BY mv.title, m.id`,
+       ORDER BY mv.title, m.id${mealLockSql}`,
       [sectionId, currentMealId, currentMealVersionId],
     );
     if (!candidateMeals.length) return [];
     const candidateVersionIds = candidateMeals.map(
       (c: { mealVersionId: string }) => c.mealVersionId,
     );
+    if (lockForShare) {
+      await query(
+        manager,
+        `SELECT id FROM meal_versions WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL FOR SHARE`,
+        [candidateVersionIds],
+      );
+    }
     const allRawItems = await query(
       manager,
       `SELECT mi.meal_version_id AS "mealVersionId",
@@ -1128,7 +1234,7 @@ export class UserNutritionService {
        JOIN food_versions fv ON fv.id=fem.food_version_id
        JOIN foods f ON f.id=fv.food_id
        WHERE mi.meal_version_id = ANY($1::uuid[])
-       ORDER BY mi.meal_version_id, mi.position`,
+       ORDER BY mi.meal_version_id, mi.position${itemLockSql}`,
       [candidateVersionIds],
     );
     const itemsByCandidate = new Map<string, Record<string, any>[]>();
@@ -1177,8 +1283,9 @@ export class UserNutritionService {
           hasConflict = true;
           break;
         }
-        const portionG = this.round(
-          Number(row.portionGPerUnit) * Number(row.exchangeUnits),
+        const portionG = Math.max(
+          0.01,
+          this.round(Number(row.portionGPerUnit) * Number(row.exchangeUnits)),
         );
         hydratedItems.push({
           position: row.position,
@@ -1236,6 +1343,7 @@ export class UserNutritionService {
         meal.originalSectionId,
         meal.mealId,
         meal.selectedMealVersionId,
+        true,
       );
       const chosen = candidates.find(
         (c) => c.mealVersionId === selectedMealVersionId,

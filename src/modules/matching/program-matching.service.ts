@@ -365,12 +365,23 @@ export class ProgramMatchingService {
           fingerprint(p) === run.input_hash &&
           fingerprint(c) === fingerprint(run.candidates) &&
           (run.kind === 'SIMULATION' || active?.id === run.ruleset_id);
-        if (!valid)
+        if (!valid) {
           await query(
             m,
             `UPDATE recommendation_runs SET status='STALE',failure_code='MATCHING_INPUT_CHANGED',completed_at=now(),lease_token=NULL,lease_expires_at=NULL WHERE id=$1 AND lease_token=$2`,
             [run.id, token],
           );
+          if (run.kind === 'USER' && run.user_id && p && active?.id) {
+            const [hasEnrollment] = await query(
+              m,
+              `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,
+              [run.user_id],
+            );
+            if (!hasEnrollment) {
+              await this.triggerUser(run.user_id, false, m);
+            }
+          }
+        }
         return !!valid;
       });
       if (!validBeforeCall) return true;
@@ -424,6 +435,16 @@ export class ProgramMatchingService {
             Date.now() - started,
           ],
         );
+        if (stale && run.kind === 'USER' && run.user_id && p && active?.id) {
+          const [hasEnrollment] = await query(
+            m,
+            `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,
+            [run.user_id],
+          );
+          if (!hasEnrollment) {
+            await this.triggerUser(run.user_id, false, m);
+          }
+        }
         if (
           !stale &&
           run.kind === 'USER' &&

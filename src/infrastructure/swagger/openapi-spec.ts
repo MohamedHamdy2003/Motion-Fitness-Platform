@@ -103,6 +103,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/auth/resend-verification',
+    successStatus: 202,
     audience: 'customer',
     tag: '01. Authentication',
     summary: 'Resend email verification OTP',
@@ -271,6 +272,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/account-deletion',
+    successStatus: 202,
     audience: 'customer',
     tag: '01. Authentication',
     summary: 'Request permanent account deletion',
@@ -559,6 +561,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/injuries/rewrite',
+    successStatus: 201,
     audience: 'customer',
     tag: '04. Injuries & AI Rewriter',
     summary: 'Preview AI-rewritten injury description (Gemini)',
@@ -587,6 +590,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/matching/retry',
+    successStatus: 201,
     audience: 'customer',
     tag: '05. Program, Matching & Schedule',
     summary: 'Retry failed or stale AI program matching',
@@ -604,6 +608,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/program/change/accept',
+    successStatus: 201,
     audience: 'customer',
     tag: '05. Program, Matching & Schedule',
     summary: 'Accept and activate a pending replacement program recommendation',
@@ -674,6 +679,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/workouts/days/:dayId/fitting/retry',
+    successStatus: 201,
     audience: 'customer',
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Retry failed daily AI exercise fitting for a due day',
@@ -741,6 +747,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/workouts/:sessionId/complete',
+    successStatus: 201,
     audience: 'customer',
     tag: '06. Daily Workouts & Exercise Fitting',
     summary:
@@ -751,6 +758,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/workouts/:sessionId/abandon',
+    successStatus: 201,
     audience: 'customer',
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Abandon an in-progress workout session',
@@ -1204,6 +1212,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/media/:id/finalize',
+    successStatus: 201,
     audience: 'customer',
     tag: '12. Media & Avatars',
     summary:
@@ -1317,6 +1326,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/programs/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '02. Admin — Programs & Hints',
     summary: 'Publish a validated draft program version',
@@ -1412,6 +1422,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/programs/:id/hints/:hintId/approve',
+    successStatus: 201,
     audience: 'admin',
     tag: '02. Admin — Programs & Hints',
     summary: 'Approve a draft program hint version for AI matching',
@@ -1503,6 +1514,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/:kind/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '03. Admin — Exercises & Foods (Versioned Content)',
     summary: 'Publish the latest draft version of an exercise or food',
@@ -1644,6 +1656,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/food-sections/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '05. Admin — Food Sections',
     summary:
@@ -1789,6 +1802,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/meals/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '07. Admin — Meals & Meal Items',
     summary: 'Publish the latest draft version of a meal',
@@ -1937,6 +1951,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/media/:id/finalize',
+    successStatus: 201,
     audience: 'admin',
     tag: '08. Admin — Shared Media Library',
     summary:
@@ -2021,6 +2036,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/matching/rulesets/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '09. Admin — AI Matching Rulesets & Simulation',
     summary: 'Publish and activate a draft matching ruleset',
@@ -2340,6 +2356,39 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
               },
               '403': {
                 description: 'Forbidden or insufficient permissions',
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiError' },
+                  },
+                },
+              },
+            }
+          : {}),
+        ...(route.path.includes('{') || route.method !== 'get'
+          ? {
+              '404': {
+                description: 'Requested resource was not found',
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiError' },
+                  },
+                },
+              },
+            }
+          : {}),
+        ...(route.method !== 'get'
+          ? {
+              '409': {
+                description:
+                  'Conflict or lifecycle gate (e.g. duplicate slug, archive required, version in use)',
+                content: {
+                  'application/json': {
+                    schema: { $ref: '#/components/schemas/ApiError' },
+                  },
+                },
+              },
+              '422': {
+                description: 'Domain validation or reference rule failed',
                 content: {
                   'application/json': {
                     schema: { $ref: '#/components/schemas/ApiError' },

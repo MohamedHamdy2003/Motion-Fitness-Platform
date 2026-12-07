@@ -207,7 +207,15 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
       }
     }
     function onKeyDown(event) {
-      if (event.key === 'Escape') setStatusOpen(false);
+      if (event.key === 'Escape') {
+        setStatusOpen(false);
+        if (
+          document.activeElement instanceof HTMLElement &&
+          statusWrapRef.current?.contains(document.activeElement)
+        ) {
+          document.activeElement.blur();
+        }
+      }
     }
     document.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -217,10 +225,14 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
     };
   }, [statusOpen]);
 
+  const lastReloadRef = useRef(0);
   useEffect(() => {
     const controller = new AbortController();
     const silent =
-      lastLoadedDaysRef.current === days && realtimeTick > 0 && reload === 0;
+      lastLoadedDaysRef.current === days &&
+      lastReloadRef.current === reload &&
+      realtimeTick > 0;
+    lastReloadRef.current = reload;
     if (!silent) setLoading(true);
     setError(null);
     void api(`/admin/analytics/overview?days=${days}`, {
@@ -249,14 +261,13 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
   const recentCalls = data?.geminiUsage?.recentCalls || [];
   const recentChecks = uptime?.recentChecks || [];
 
-  const totalTokensForBar = Math.max(
-    1,
-    (summary?.totalInputTokens || 0) + (summary?.totalOutputTokens || 0),
-  );
-  const inputPct = Math.round(
-    ((summary?.totalInputTokens || 0) / totalTokensForBar) * 100,
-  );
-  const outputPct = Math.max(0, 100 - inputPct);
+  const rawTotalTokens =
+    (summary?.totalInputTokens || 0) + (summary?.totalOutputTokens || 0);
+  const inputPct =
+    rawTotalTokens > 0
+      ? Math.round(((summary?.totalInputTokens || 0) / rawTotalTokens) * 100)
+      : 0;
+  const outputPct = rawTotalTokens > 0 ? Math.max(0, 100 - inputPct) : 0;
 
   const renewalBadge = formatRenewalBadge(hostinger?.renewal);
   const renewalDays =
@@ -313,7 +324,10 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
       liveAlerts.push({
         key: 'ai-failures',
         tone: 'is-warning',
-        text: `فشل آخر استدعاء للذكاء الاصطناعي (${formatNumber(summary.failedLast24h || 1)} فشل خلال آخر 24 ساعة)`,
+        text:
+          Number(summary.failedLast24h || 0) > 0
+            ? `فشل آخر استدعاء للذكاء الاصطناعي (${formatNumber(summary.failedLast24h)} فشل خلال آخر 24 ساعة)`
+            : 'فشل آخر استدعاء للذكاء الاصطناعي (قبل أكثر من 24 ساعة)',
       });
     }
   }

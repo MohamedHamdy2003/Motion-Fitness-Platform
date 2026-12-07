@@ -97,19 +97,48 @@ export function VersionCell({ item }) {
   );
 }
 
+function formatBareEntity(label) {
+  const clean = String(label || 'عنصر').trim();
+  if (clean.startsWith('الـ')) return clean.slice(3).trim();
+  if (clean.startsWith('ال') && clean.length > 3) return clean.slice(2).trim();
+  return clean;
+}
+
+function formatDefiniteEntity(label) {
+  const clean = String(label || 'العنصر').trim();
+  if (clean.startsWith('الـ')) return `ال${clean.slice(3).trim()}`;
+  if (clean.startsWith('ال')) return clean;
+  return `ال${clean}`;
+}
+
+function formatRefCountAr(count) {
+  const n = Number(count);
+  if (n === 1) return 'عنصر واحد';
+  if (n === 2) return 'عنصرين';
+  if (n <= 10) return `${n} عناصر`;
+  return `${n} عنصراً`;
+}
+
 export function OutdatedReferencesBanner({ items }) {
   if (!Array.isArray(items) || items.length === 0) return null;
+  const needsSectionFirst = items.some((ref) =>
+    Boolean(ref.requiresSectionUpdate),
+  );
+  const hasDirectUpgrades = items.some((ref) => !ref.requiresSectionUpdate);
   return (
     <div className="outdated-refs-banner" role="status">
       <ArrowUpCircle size={17} aria-hidden="true" />
       <div className="outdated-refs-body">
         <strong>
-          يتوفر إصدار أحدث لـ {items.length}{' '}
-          {items.length === 1 ? 'عنصر مستخدم' : 'عناصر مستخدمة'} هنا
+          يتوفر إصدار أحدث لـ {formatRefCountAr(items.length)} هنا
         </strong>
         <p>
-          النسخ القديمة تبقى محمية للمتدربين الحاليين. يمكنك تحديث الاختيارات
-          أدناه لحفظ إصدار جديد ثم حذف الإصدارات القديمة بعد انتهاء استخدامها:
+          النسخ القديمة تبقى محمية للمتدربين الحاليين.{' '}
+          {needsSectionFirst && !hasDirectUpgrades
+            ? 'لتحديث هذه الأطعمة داخل الوجبة، حدّث وانشر «قسم التبادل الغذائي» الخاص بها أولاً ثم أعد اختيارها هنا:'
+            : needsSectionFirst
+              ? 'يمكنك تحديث الأقسام أدناه مباشرةً، أما الأطعمة المعلّمة فتتطلب تحديث قسم التبادل الغذائي الخاص بها أولاً:'
+              : 'يمكنك تحديث الاختيارات أدناه لحفظ إصدار جديد ثم حذف الإصدارات القديمة بعد انتهاء استخدامها:'}
         </p>
         <div className="outdated-refs-list">
           {items.map((ref) => (
@@ -117,8 +146,11 @@ export function OutdatedReferencesBanner({ items }) {
               key={`${ref.kind}-${ref.id}-${ref.currentVersion}`}
               className="outdated-ref-chip"
             >
-              {REF_KIND_LABEL[ref.kind] || ref.kind}: {ref.title} (v
-              {ref.currentVersion} ← v{ref.latestVersion})
+              {REF_KIND_LABEL[ref.kind] || ref.kind}: {ref.title}{' '}
+              <bdi dir="ltr">
+                (v{ref.currentVersion} → v{ref.latestVersion})
+              </bdi>
+              {ref.requiresSectionUpdate ? ' — حدّث قسم التبادل أولاً' : ''}
             </span>
           ))}
         </div>
@@ -133,11 +165,16 @@ export function VersionDeleteDialog({
   currentVersionId,
   versions = [],
   busy = false,
+  busyAction = null,
   onCancel,
   onArchive,
   onConfirmVersion,
 }) {
   const dialogRef = useRef(null);
+  const definiteLabel = formatDefiniteEntity(entityLabel);
+  const bareLabel = formatBareEntity(entityLabel);
+  const isArchiving = busy && busyAction === 'archive';
+  const isDeleting = busy && busyAction !== 'archive';
 
   const isLockedEntry = (entry) => {
     if (typeof entry.can_delete === 'boolean') return !entry.can_delete;
@@ -149,11 +186,17 @@ export function VersionDeleteDialog({
   };
 
   const deletable = versions.filter((entry) => !isLockedEntry(entry));
+  const deletableKey = deletable.map((entry) => entry.id).join(',');
   const needsArchiveCount = versions.filter((entry) =>
     Boolean(entry.requires_archive),
   ).length;
   const activeBlockedCount = versions.filter(
     (entry) => Number(entry.active_enrollment_count || 0) > 0,
+  ).length;
+  const bothBlockedCount = versions.filter(
+    (entry) =>
+      Number(entry.active_enrollment_count || 0) > 0 &&
+      Number(entry.referenced_by_count || 0) > 0,
   ).length;
   const refBlockedCount = versions.filter(
     (entry) =>
@@ -166,10 +209,11 @@ export function VersionDeleteDialog({
   const [selectedId, setSelectedId] = useState(defaultTarget);
 
   useEffect(() => {
+    const allowedIds = new Set(deletableKey ? deletableKey.split(',') : []);
     setSelectedId((current) =>
-      deletable.some((entry) => entry.id === current) ? current : defaultTarget,
+      allowedIds.has(current) ? current : defaultTarget,
     );
-  }, [archived, defaultTarget, deletable.length]);
+  }, [archived, defaultTarget, deletableKey]);
 
   useEffect(() => {
     const node = dialogRef.current;
@@ -200,14 +244,14 @@ export function VersionDeleteDialog({
         <div>
           <h2>
             {isOnlyVersion
-              ? `حذف هذا الـ ${entityLabel}؟`
-              : `إدارة وحذف إصدارات ${entityLabel}`}
+              ? `حذف ${definiteLabel}؟`
+              : `إدارة وحذف إصدارات ${definiteLabel}`}
           </h2>
           <p>
             {!archived && needsArchiveCount > 0 && isOnlyVersion
-              ? `يجب أرشفة الـ ${entityLabel} المنشور أولاً قبل حذف إصداره النشط.`
+              ? `يجب أرشفة ${definiteLabel} المنشور أولاً قبل حذف إصداره النشط.`
               : isOnlyVersion
-                ? `يحتوي هذا الـ ${entityLabel} على إصدار واحد فقط.`
+                ? `يحتوي ${definiteLabel} على إصدار واحد فقط.`
                 : 'يمكنك حذف الإصدارات القديمة غير المستخدمة مباشرةً مع الإبقاء على الإصدار النشط للمتدربين.'}
           </p>
         </div>
@@ -225,7 +269,7 @@ export function VersionDeleteDialog({
       <div
         className="version-delete-list"
         role="radiogroup"
-        aria-label={`إصدارات ${entityLabel}`}
+        aria-label={`إصدارات ${definiteLabel}`}
       >
         {versions.map((entry) => {
           const totalEnrollments = Number(entry.enrollment_count || 0);
@@ -289,11 +333,16 @@ export function VersionDeleteDialog({
                   {titleLabel && <span>{titleLabel}</span>}
                   {dateLabel && <span>{dateLabel}</span>}
                   {activeEnrollments > 0 ? (
-                    <span>{formatActiveTraineesAr(activeEnrollments)}</span>
+                    <span>
+                      {formatActiveTraineesAr(activeEnrollments)}
+                      {refCount > 0
+                        ? ` · ومرتبط بـ ${formatRefCountAr(refCount)}`
+                        : ''}
+                    </span>
                   ) : refCount > 0 ? (
                     <span>
-                      مرتبط بـ {refCount} {refCount === 1 ? 'عنصر' : 'عناصر'}{' '}
-                      (لا يوجد متدربون نشطون)
+                      مرتبط بـ {formatRefCountAr(refCount)} (لا يوجد متدربون
+                      نشطون)
                     </span>
                   ) : isSoft ? (
                     <span>
@@ -322,9 +371,9 @@ export function VersionDeleteDialog({
                       {refCount > refs.length
                         ? `، و${refCount - refs.length} أخرى`
                         : ''}
-                      {activeEnrollments === 0
-                        ? ' — حدّثها للإصدار الأحدث أو احذف إصداراتها القديمة أولاً.'
-                        : '.'}
+                      {
+                        ' — حدّثها للإصدار الأحدث أو احذف إصداراتها القديمة قبل الحذف.'
+                      }
                     </span>
                   </div>
                 )}
@@ -334,9 +383,9 @@ export function VersionDeleteDialog({
                     <AlertTriangle size={14} aria-hidden="true" />
                     <span>
                       {endDateLabel && daysRemaining !== null
-                        ? daysRemaining <= 0
-                          ? `ينتهي تسجيل أحدث متدرب اليوم (${endDateLabel})${unlockDateLabel ? ` — يُتاح الحذف بدءاً من ${unlockDateLabel}` : ''}.`
-                          : `متبقٍّ ${formatRemainingDaysAr(daysRemaining)} حتى ينتهي تسجيل أحدث متدرب (${endDateLabel})${unlockDateLabel ? ` — يُتاح الحذف في ${unlockDateLabel}` : ''}.`
+                        ? daysRemaining <= 1
+                          ? `ينتهي تسجيل أحدث متدرب اليوم (${endDateLabel})${unlockDateLabel ? ` — يُتاح فك القيد بدءاً من ${unlockDateLabel}` : ''}.`
+                          : `متبقٍّ ${formatRemainingDaysAr(daysRemaining)} حتى ينتهي تسجيل أحدث متدرب (${endDateLabel})${unlockDateLabel ? ` — يُتاح فك القيد في ${unlockDateLabel}` : ''}.`
                         : 'لا يمكن الحذف قبل انتهاء تسجيل جميع المتدربين النشطين.'}
                     </span>
                   </div>
@@ -350,18 +399,20 @@ export function VersionDeleteDialog({
       <p className="version-delete-note">
         {deletable.length === 0
           ? !archived && needsArchiveCount > 0
-            ? `أرشف الـ ${entityLabel} أولاً لإيقاف استخدامه في العناصر الجديدة، ثم يمكنك حذفه مباشرةً إذا لم يكن مرتبطاً بعناصر أو متدربين نشطين.`
-            : activeBlockedCount > 0
-              ? 'لا يمكن الحذف حالياً لوجود متدربين نشطين يستخدمون هذا الإصدار. سيتاح الحذف فور انتهاء تسجيل أحدث متدرب في التاريخ الموضح أعلاه.'
-              : refBlockedCount > 0
-                ? 'لا يوجد متدربون نشطون، لكن الإصدار ما زال مرتبطاً بعناصر غير محذوفة. حدّث تلك العناصر للإصدار الأحدث أو احذف إصداراتها القديمة ثم أعد المحاولة.'
-                : 'لا توجد إصدارات قابلة للحذف حالياً.'
+            ? `أرشف ${definiteLabel} أولاً لإيقاف استخدامه في العناصر الجديدة، ثم يمكنك حذفه مباشرةً إذا لم يكن مرتبطاً بعناصر أو متدربين نشطين.`
+            : bothBlockedCount > 0
+              ? 'لا يمكن الحذف حالياً لوجود متدربين نشطين وعناصر مرتبطة بهذا الإصدار. سيتاح الحذف بعد انتهاء تسجيل أحدث متدرب وتحديث أو حذف العناصر المرتبطة أعلاه.'
+              : activeBlockedCount > 0
+                ? 'لا يمكن الحذف حالياً لوجود متدربين نشطين يستخدمون هذا الإصدار. سيتاح الحذف فور انتهاء تسجيل أحدث متدرب في التاريخ الموضح أعلاه.'
+                : refBlockedCount > 0
+                  ? 'لا يوجد متدربون نشطون، لكن الإصدار ما زال مرتبطاً بعناصر غير محذوفة. حدّث تلك العناصر للإصدار الأحدث أو احذف إصداراتها القديمة ثم أعد المحاولة.'
+                  : 'لا توجد إصدارات قابلة للحذف حالياً.'
           : selectedIsSoft
             ? isOnlyVersion
-              ? `انتهت جميع التسجيلات المرتبطة بهذا الـ ${entityLabel}. عند التأكيد سيُزال ويختفي من لوحة التحكم تماماً مع الاحتفاظ بالسجل التاريخي للمتدربين السابقين.`
+              ? `انتهت جميع التسجيلات المرتبطة بهذا (${bareLabel}). عند التأكيد سيُزال ويختفي من لوحة التحكم تماماً مع الاحتفاظ بالسجل التاريخي للمتدربين السابقين.`
               : 'انتهت جميع التسجيلات المرتبطة بهذا الإصدار. عند التأكيد سيُزال ويختفي من اللوحة مع حفظ السجل التاريخي وبقاء باقي الإصدارات.'
             : isOnlyVersion
-              ? `تنبيه: هذا هو الإصدار الوحيد وغير مرتبط بأي عنصر أو متدرب، وحذفه سيزيل الـ ${entityLabel} نهائياً من قاعدة البيانات ولا يمكن التراجع عنه.`
+              ? `تنبيه: هذا هو الإصدار الوحيد وغير مرتبط بأي عنصر أو متدرب، وحذفه سيزيل ${definiteLabel} نهائياً من قاعدة البيانات ولا يمكن التراجع عنه.`
               : 'تنبيه: سيُحذف الإصدار المحدد نهائياً من قاعدة البيانات ولا يمكن التراجع عنه، بينما تبقى باقي الإصدارات محفوظة.'}
       </p>
 
@@ -383,7 +434,7 @@ export function VersionDeleteDialog({
             disabled={busy}
             onClick={onArchive}
           >
-            {busy ? 'جارٍ الأرشفة…' : `أرشفة ${entityLabel} أولاً`}
+            {isArchiving ? 'جارٍ الأرشفة…' : `أرشفة ${definiteLabel} أولاً`}
           </button>
         )}
         {deletable.length > 0 && (
@@ -393,7 +444,7 @@ export function VersionDeleteDialog({
             disabled={busy || !selectedVersion}
             onClick={() => onConfirmVersion(selectedVersion.id)}
           >
-            {busy
+            {isDeleting
               ? 'جارٍ الحذف…'
               : selectedVersion
                 ? selectedIsSoft

@@ -52,9 +52,12 @@ import {
 } from './VersionDeleteDialog';
 
 function mapVersionOption(item, getTitle) {
+  const baseTitle = getTitle(item);
+  const ver = item.version ? ` (v${item.version})` : '';
+  const arch = item.archived ? ' (مؤرشف)' : '';
   return {
     value: item.version_id,
-    label: getTitle(item),
+    label: `${baseTitle}${ver}${arch}`,
     status: item.status,
   };
 }
@@ -68,23 +71,28 @@ function mergeOptions(primary, extra) {
 }
 
 async function initialChoices(api, path, getTitle, selectedIds = []) {
-  const uniqueIds = [...new Set(selectedIds.filter(Boolean))].slice(0, 100);
-  const [recent, selected] = await Promise.all([
+  const uniqueIds = [...new Set(selectedIds.filter(Boolean))];
+  const idChunks = [];
+  for (let i = 0; i < uniqueIds.length; i += 100) {
+    idChunks.push(uniqueIds.slice(i, i + 100));
+  }
+  const [recent, ...selectedPages] = await Promise.all([
     fetchPage(api, path, {
       limit: 20,
       offset: 0,
-      extra: { includeArchived: 'false' },
+      extra: { includeArchived: 'false', preferPublished: 'true' },
     }),
-    uniqueIds.length
-      ? fetchPage(api, path, {
-          limit: 100,
-          offset: 0,
-          extra: { ids: uniqueIds.join(',') },
-        })
-      : Promise.resolve({ items: [] }),
+    ...idChunks.map((chunk) =>
+      fetchPage(api, path, {
+        limit: 100,
+        offset: 0,
+        extra: { ids: chunk.join(',') },
+      }),
+    ),
   ]);
+  const selectedItems = selectedPages.flatMap((page) => page.items || []);
   return mergeOptions(
-    selected.items.map((item) => mapVersionOption(item, getTitle)),
+    selectedItems.map((item) => mapVersionOption(item, getTitle)),
     recent.items
       .filter((item) => !item.archived)
       .map((item) => mapVersionOption(item, getTitle)),
@@ -101,6 +109,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
   const [location, setLocation] = useState({ month: 0, week: 0, day: 0 });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [busyAction, setBusyAction] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState('');
@@ -114,7 +123,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         limit: 20,
         offset: 0,
         search,
-        extra: { includeArchived: 'false' },
+        extra: { includeArchived: 'false', preferPublished: 'true' },
       });
       const mapped = res.items.map((item) =>
         mapVersionOption(item, (entry) => entry.content?.title || entry.slug),
@@ -135,7 +144,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         limit: 20,
         offset: 0,
         search,
-        extra: { includeArchived: 'false' },
+        extra: { includeArchived: 'false', preferPublished: 'true' },
       });
       const mapped = res.items.map((item) =>
         mapVersionOption(item, (entry) => entry.title || entry.slug),
@@ -260,6 +269,8 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         })),
       };
       const resolvedSlug = slug?.trim() || makeAutoSlug('program', form.title);
+      const wasNew = !loaded;
+      setBusyAction(action);
       const data =
         action === 'publish'
           ? await api(`/admin/programs/${loaded.id}/publish`, {
@@ -279,6 +290,16 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setLoaded(data);
       setForm(next);
       setDirtyState(false);
+      if (wasNew && data?.id && typeof window !== 'undefined') {
+        const curPath = window.location.pathname;
+        if (curPath.endsWith('/programs/new')) {
+          window.history.replaceState(
+            null,
+            '',
+            curPath.replace(/\/new$/, `/${encodeURIComponent(data.id)}`),
+          );
+        }
+      }
       setSuccess(
         action === 'publish' ? 'تم نشر البرنامج بنجاح.' : 'تم حفظ المسودة.',
       );
@@ -286,6 +307,18 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setError(reason);
     } finally {
       setSaving(false);
+      setBusyAction(null);
+    }
+  }
+
+  async function openDeleteDialog() {
+    setVerify('delete');
+    if (!loaded?.id) return;
+    try {
+      const fresh = await api(`/admin/programs/${loaded.id}`);
+      setLoaded(fresh);
+    } catch {
+      // Keep cached versions if background refresh fails
     }
   }
 
@@ -294,12 +327,17 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
     setError(null);
     setSuccess('');
     setSaving(true);
+    setBusyAction('archive');
     try {
       const archived = await api(`/admin/programs/${loaded.id}`, {
         method: 'DELETE',
         body: {},
       });
       setLoaded(archived);
+      setForm(fromProgram(archived));
+      setDirtyState(false);
+      setHintDirty(false);
+      onDirty(false);
       setSuccess(
         'تمت أرشفة البرنامج وإيقاف ترشيحه للمتدربين الجدد. يمكنك الآن حذف الإصدارات التي لا يوجد عليها متدربون نشطون.',
       );
@@ -308,20 +346,23 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setError(reason);
     } finally {
       setSaving(false);
+      setBusyAction(null);
     }
   }
 
   async function deleteSelectedVersion(versionId) {
     if (!loaded?.id || !versionId) return;
-    setVerify(null);
+    const deletingCurrent = versionId === loaded.version_id;
     setError(null);
     setSuccess('');
     setSaving(true);
+    setBusyAction('delete');
     try {
       const result = await api(
         `/admin/programs/${loaded.id}/versions/${versionId}`,
         { method: 'DELETE', body: {} },
       );
+      setVerify(null);
       if (result.deletedProgram) {
         onDirty(false);
         onBack(
@@ -332,11 +373,52 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         return;
       }
       const fresh = await api(`/admin/programs/${loaded.id}`);
-      const next = fromProgram(fresh);
       setLoaded(fresh);
-      setForm(next);
-      setDirtyState(false);
-      setLocation({ month: 0, week: 0, day: 0 });
+      if (deletingCurrent || !dirty) {
+        const next = fromProgram(fresh);
+        const usedEx = [];
+        const usedMeals = [];
+        for (const m of next.months) {
+          for (const w of m.weeks) {
+            for (const d of w.days) {
+              for (const ex of d.workout?.exercises || []) {
+                if (ex.exerciseRevisionId) usedEx.push(ex.exerciseRevisionId);
+              }
+              for (const ml of d.meals || []) {
+                if (ml.mealVersionId) usedMeals.push(ml.mealVersionId);
+              }
+            }
+          }
+        }
+        const [exercises, meals] = await Promise.all([
+          initialChoices(
+            api,
+            '/admin/exercises',
+            (item) => item.content?.title || item.slug,
+            usedEx,
+          ).catch(() => null),
+          initialChoices(
+            api,
+            '/admin/meals',
+            (item) => item.title || item.slug,
+            usedMeals,
+          ).catch(() => null),
+        ]);
+        if (exercises || meals) {
+          setOptions((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(exercises ? { exercises } : {}),
+                  ...(meals ? { meals } : {}),
+                }
+              : prev,
+          );
+        }
+        setForm(next);
+        setDirtyState(false);
+        setLocation({ month: 0, week: 0, day: 0 });
+      }
       setSuccess(
         result.deletionMode === 'SOFT'
           ? `تمت إزالة الإصدار ${result.version} وإخفاؤه مع الاحتفاظ بالسجل التاريخي للمتدربين السابقين.`
@@ -344,8 +426,15 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       );
     } catch (reason) {
       setError(reason);
+      setVerify(null);
+      if (loaded?.id) {
+        api(`/admin/programs/${loaded.id}`)
+          .then((fresh) => setLoaded(fresh))
+          .catch(() => {});
+      }
     } finally {
       setSaving(false);
+      setBusyAction(null);
     }
   }
 
@@ -446,7 +535,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               className="button ghost-danger"
               type="button"
               disabled={saving}
-              onClick={() => setVerify('delete')}
+              onClick={() => void openDeleteDialog()}
             >
               <Trash2 size={16} aria-hidden="true" />
               <span>
@@ -471,14 +560,14 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               disabled={saving || Boolean(loaded && !dirty)}
               onClick={() => perform('save')}
             >
-              {saving ? 'جارٍ الحفظ…' : 'حفظ المسودة'}
+              {saving && busyAction === 'save' ? 'جارٍ الحفظ…' : 'حفظ المسودة'}
             </button>
           )}
           {loaded?.status === 'DRAFT' && !loaded.archived && (
             <button
               className="button primary"
               type="button"
-              disabled={saving || dirty}
+              disabled={saving || dirty || hintDirty}
               onClick={() => setVerify('publish')}
             >
               نشر البرنامج
@@ -497,8 +586,12 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
             الحالي للمتدربين.
           </p>
         )}
-      {dirty && loaded?.status === 'DRAFT' && (
-        <p className="inline-help">احفظ التعديلات أولاً قبل النشر.</p>
+      {(dirty || hintDirty) && loaded?.status === 'DRAFT' && (
+        <p className="inline-help">
+          {hintDirty && !dirty
+            ? 'احفظ تلميح المطابقة الذكية أولاً قبل نشر البرنامج.'
+            : 'احفظ التعديلات أولاً قبل النشر.'}
+        </p>
       )}
       <section className="editor-panel">
         <div className="editor-tabs-bar">
@@ -538,14 +631,11 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
             )}
           </div>
         </div>
-        <fieldset
-          className="unframed"
-          disabled={saving || loaded?.archived}
-          key={tab}
-        >
-          {tab === 'details' ? (
+        <fieldset className="unframed" disabled={saving || loaded?.archived}>
+          {tab === 'details' && (
             <ProgramDetails form={form} update={update} options={options} />
-          ) : tab === 'schedule' ? (
+          )}
+          {tab === 'schedule' && (
             <Schedule
               form={form}
               update={update}
@@ -555,25 +645,29 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               location={location}
               setLocation={setLocation}
             />
-          ) : (
-            <ProgramHints
-              loaded={loaded}
-              api={api}
-              onUpdated={refreshProgram}
-              onNotice={setSuccess}
-              onError={setError}
-              onDirtyChange={setHintDirty}
-            />
+          )}
+          {loaded && (
+            <div hidden={tab !== 'hints'}>
+              <ProgramHints
+                loaded={loaded}
+                api={api}
+                onUpdated={refreshProgram}
+                onNotice={setSuccess}
+                onError={setError}
+                onDirtyChange={setHintDirty}
+              />
+            </div>
           )}
         </fieldset>
       </section>
       {verify === 'delete' && loaded ? (
         <VersionDeleteDialog
-          entityLabel="البرنامج"
+          entityLabel="برنامج"
           archived={Boolean(loaded.archived)}
           currentVersionId={loaded.version_id}
           versions={programVersions}
           busy={saving}
+          busyAction={busyAction}
           onCancel={() => setVerify(null)}
           onArchive={() => void archiveBeforeDelete()}
           onConfirmVersion={deleteSelectedVersion}
@@ -888,6 +982,18 @@ function ProgramHints({
               value={summaryText}
               onChange={(e) => setSummaryText(e.target.value)}
               placeholder="ملخص مختصر لمتى يُفضّل اختيار هذا البرنامج"
+            />
+          </Field>
+          <Field
+            label="الفئة المستهدفة المقترحة (اختياري)"
+            hint="يُعبّأ تلقائياً عند اعتماد الصياغة بالذكاء الاصطناعي ويمكن تعديله أو تفريغه."
+          >
+            <input
+              dir="auto"
+              maxLength="500"
+              value={audienceText}
+              onChange={(e) => setAudienceText(e.target.value)}
+              placeholder="مثال: المبتدئون الباحثون عن خسارة دهون بشدة متوسطة"
             />
           </Field>
           <Field
@@ -1364,6 +1470,7 @@ function Schedule({
 }) {
   const [copyDialog, setCopyDialog] = useState(false);
   const [monthDeleteDialog, setMonthDeleteDialog] = useState(false);
+  const [restConfirmDialog, setRestConfirmDialog] = useState(false);
   const [monthModal, setMonthModal] = useState(null);
   const safeMonth = Math.min(
     Math.max(0, location.month),
@@ -1407,15 +1514,47 @@ function Schedule({
         ? 'is-over'
         : 'is-short';
 
+  function applyRestDay() {
+    changeDay((copy) => {
+      copy.kind = 'REST';
+      delete copy.workout;
+    });
+    setRestConfirmDialog(false);
+  }
+
   function setDayKind(nextKind) {
     if (dayData.kind === nextKind) return;
-    changeDay((copy) => {
-      copy.kind = nextKind;
-      if (nextKind === 'TRAINING') {
-        if (!copy.workout) copy.workout = emptyWorkout();
-      } else {
-        delete copy.workout;
+    if (nextKind === 'REST') {
+      const hasWorkoutContent = Boolean(
+        dayData.workout &&
+        (dayData.workout.exercises?.length > 0 ||
+          dayData.workout.title?.trim() ||
+          dayData.workout.description?.trim()),
+      );
+      if (hasWorkoutContent) {
+        setRestConfirmDialog(true);
+        return;
       }
+      applyRestDay();
+      return;
+    }
+    if (nextKind === 'REST') {
+      const hasWorkoutContent = Boolean(
+        dayData.workout &&
+          (dayData.workout.exercises?.length > 0 ||
+            dayData.workout.title?.trim() ||
+            dayData.workout.description?.trim()),
+      );
+      if (hasWorkoutContent) {
+        setRestConfirmDialog(true);
+        return;
+      }
+      applyRestDay();
+      return;
+    }
+    changeDay((copy) => {
+      copy.kind = 'TRAINING';
+      if (!copy.workout) copy.workout = emptyWorkout();
     });
   }
 
@@ -1969,6 +2108,18 @@ function Schedule({
           onCancel={() => setMonthModal(null)}
           onSave={handleSaveMonthModal}
         />
+      )}
+      {restConfirmDialog && (
+        <ConfirmDialog
+          title="تحويل اليوم إلى راحة؟"
+          action="تحويل إلى راحة"
+          destructive
+          onConfirm={applyRestDay}
+          onCancel={() => setRestConfirmDialog(false)}
+        >
+          سيؤدي تحويل هذا اليوم إلى يوم راحة إلى إزالة بيانات الحصة التدريبية
+          وتمارينها الحالية. تبقى وجبات اليوم محفوظة.
+        </ConfirmDialog>
       )}
       {copyDialog && (
         <ConfirmDialog

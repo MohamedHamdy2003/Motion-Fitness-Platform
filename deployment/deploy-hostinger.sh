@@ -85,9 +85,21 @@ if [[ "$ai_approved" == "true" && ${#ai_token} -ge 32 ]]; then
   fi
 fi
 
-# Migrate and seed before replacing the running API. seed-programs.js runs lookups + content + programs idempotently.
+# Migrate and seed reference lookups before replacing the running API.
+# Program/library catalog seeding only runs on a fresh unseeded database or when MOTION_AUTO_SEED_PROGRAMS=true,
+# so routine deploys never resurrect deleted seeded programs or touch admin-managed content.
 "${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/migrate.js
-"${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/seeds/seed-programs.js
+"${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/seeds/seed-lookups.js
+should_seed_programs="${MOTION_AUTO_SEED_PROGRAMS:-false}"
+if [[ "$should_seed_programs" != "true" ]]; then
+  seed_count=$("${compose[@]}" run --rm --no-deps api node -e "const { Client } = require('pg'); (async () => { const c = new Client({ connectionString: process.env.DATABASE_URL }); await c.connect(); const r = await c.query('SELECT count(*)::int AS count FROM content_seed_imports'); await c.end(); process.stdout.write(String(r.rows[0]?.count ?? 0)); })().catch(() => process.exit(1));" || echo "1")
+  if [[ "$seed_count" == "0" ]]; then
+    should_seed_programs="true"
+  fi
+fi
+if [[ "$should_seed_programs" == "true" ]]; then
+  "${compose[@]}" run --rm --no-deps api node dist/infrastructure/database/seeds/seed-programs.js
+fi
 
 if ! "${compose[@]}" up --detach --wait --wait-timeout 150 api; then
   echo 'New API failed readiness; database migrations are NOT reverted.'

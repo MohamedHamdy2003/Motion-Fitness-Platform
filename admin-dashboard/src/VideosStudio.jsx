@@ -74,7 +74,11 @@ function computeVideoMatchScore(
 
 function formatLinkedExercises(list) {
   if (!Array.isArray(list) || !list.length) return '';
-  const visible = list.slice(0, 2).map((item) => item.title || item.slug);
+  const visible = list
+    .slice(0, 2)
+    .map(
+      (item) => `${item.title || item.slug}${item.archived ? ' (مؤرشف)' : ''}`,
+    );
   const rest = list.length - visible.length;
   return rest > 0 ? `${visible.join('، ')} (+${rest})` : visible.join('، ');
 }
@@ -1296,8 +1300,11 @@ export function VideoPickerModal({
     return () => clearTimeout(timer);
   }, [searchInput]);
 
+  const pickerSeqRef = useRef(0);
+  const [fetchedCount, setFetchedCount] = useState(0);
   const load = useCallback(
     async ({ offset = 0, append = false } = {}) => {
+      const seq = ++pickerSeqRef.current;
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
@@ -1314,18 +1321,23 @@ export function VideoPickerModal({
             ...(equipmentFilter ? { equipment: equipmentFilter } : {}),
           },
         });
+        if (pickerSeqRef.current !== seq) return;
         const ready = res.items.filter((item) => item.status === 'READY');
         setTotal(res.total);
+        setFetchedCount(offset + res.items.length);
         setVideos((prev) => {
           if (!append) return ready;
           const seen = new Set(prev.map((item) => item.id));
           return [...prev, ...ready.filter((item) => !seen.has(item.id))];
         });
       } catch (reason) {
+        if (pickerSeqRef.current !== seq) return;
         setError(reason);
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (pickerSeqRef.current === seq) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     },
     [api, search, muscleFilter, equipmentFilter],
@@ -1582,19 +1594,19 @@ export function VideoPickerModal({
               );
             })}
           </div>
-          {videos.length < total && (
+          {fetchedCount < total && (
             <div className="video-picker-more">
               <button
                 type="button"
                 className="button secondary compact"
                 disabled={loadingMore}
                 onClick={() =>
-                  void load({ offset: videos.length, append: true })
+                  void load({ offset: fetchedCount, append: true })
                 }
               >
                 {loadingMore
                   ? 'جارٍ تحميل المزيد…'
-                  : `عرض المزيد (${videos.length} من ${total})`}
+                  : `عرض المزيد (${videos.length} جاهز)`}
               </button>
             </div>
           )}
@@ -1659,15 +1671,19 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
+  const videosReqSeqRef = useRef(0);
+  const loadVideosRef = useRef(null);
   const loadVideos = useCallback(
-    async ({ silent = false } = {}) => {
+    async ({ silent = false, pageOverride } = {}) => {
+      const seq = ++videosReqSeqRef.current;
+      const targetPage = pageOverride ?? page;
       if (silent) setFetching(true);
       else setLoading(true);
       setError(null);
       try {
         const res = await fetchPage(api, '/admin/media', {
           limit: VIDEOS_PAGE_SIZE,
-          offset: page * VIDEOS_PAGE_SIZE,
+          offset: targetPage * VIDEOS_PAGE_SIZE,
           search,
           extra: {
             kind: 'video',
@@ -1677,30 +1693,35 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
             ...(equipmentFilter ? { equipment: equipmentFilter } : {}),
           },
         });
+        if (videosReqSeqRef.current !== seq) return;
         setVideos(res.items);
         setTotal(res.total);
       } catch (reason) {
+        if (videosReqSeqRef.current !== seq) return;
         setError(reason);
       } finally {
-        setLoading(false);
-        setFetching(false);
+        if (videosReqSeqRef.current === seq) {
+          setLoading(false);
+          setFetching(false);
+        }
       }
     },
     [api, page, search, muscleFilter, equipmentFilter],
   );
+  loadVideosRef.current = loadVideos;
 
   useEffect(() => {
     void loadVideos();
   }, [loadVideos]);
 
   useEffect(() => {
-    if (realtimeTick > 0) void loadVideos({ silent: true });
-  }, [realtimeTick, loadVideos]);
+    if (realtimeTick > 0) void loadVideosRef.current?.({ silent: true });
+  }, [realtimeTick]);
 
   const hasFilters = Boolean(search || muscleFilter || equipmentFilter);
 
   async function confirmDelete() {
-    if (!deleteTarget) return;
+    if (!deleteTarget || deleting) return;
     setDeleting(true);
     setError(null);
     setNotice('');
@@ -1829,38 +1850,52 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
         <div className="loading-list" role="status">
           <span className="spinner" /> جارٍ تحميل مكتبة الفيديوهات…
         </div>
-      ) : videos.length === 0 ? (
+      ) : !error && videos.length === 0 ? (
         <div className="empty-state video-empty">
           <Film size={36} aria-hidden="true" />
           <h3>
-            {hasFilters
-              ? 'لا توجد فيديوهات مطابقة لنتائج البحث'
-              : 'مكتبة الفيديوهات فارغة حالياً'}
+            {page > 0 && total > 0
+              ? 'لا توجد فيديوهات في هذه الصفحة'
+              : hasFilters
+                ? 'لا توجد فيديوهات مطابقة لنتائج البحث'
+                : 'مكتبة الفيديوهات فارغة حالياً'}
           </h3>
           <p>
-            {hasFilters
-              ? 'جرّب تعديل كلمات البحث أو إزالة فلاتر العضلات والأجهزة.'
-              : 'ابدأ برفع مقاطع قصيرة (10–30 ثانية) توضّح الأداء الصحيح لتمارين الجيم.'}
+            {page > 0 && total > 0
+              ? 'تغيّر عدد النتائج المعروضة. يمكنك العودة إلى الصفحة الأولى.'
+              : hasFilters
+                ? 'جرّب تعديل كلمات البحث أو إزالة فلاتر العضلات والأجهزة.'
+                : 'ابدأ برفع مقاطع قصيرة (10–30 ثانية) توضّح الأداء الصحيح لتمارين الجيم.'}
           </p>
-          {!hasFilters && (
-            <div className="actions">
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => setBatchUploadOpen(true)}
-              >
-                <FolderUp size={17} aria-hidden="true" />
-                <span>رفع مجموعة فيديوهات</span>
-              </button>
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => setUploadModalVideo(null)}
-              >
-                <Upload size={17} aria-hidden="true" />
-                <span>رفع أول فيديو للمكتبة</span>
-              </button>
-            </div>
+          {page > 0 && total > 0 ? (
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => setPage(0)}
+            >
+              العودة للصفحة الأولى
+            </button>
+          ) : (
+            !hasFilters && (
+              <div className="actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => setBatchUploadOpen(true)}
+                >
+                  <FolderUp size={17} aria-hidden="true" />
+                  <span>رفع مجموعة فيديوهات</span>
+                </button>
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => setUploadModalVideo(null)}
+                >
+                  <Upload size={17} aria-hidden="true" />
+                  <span>رفع أول فيديو للمكتبة</span>
+                </button>
+              </div>
+            )
           )}
         </div>
       ) : (
@@ -2038,8 +2073,8 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
           onClose={() => setBatchUploadOpen(false)}
           onCompleted={(count) => {
             setNotice(`تم رفع ${count} فيديو بنجاح إلى مكتبة الفيديوهات.`);
-            setPage(0);
-            void loadVideos({ silent: true });
+            if (page !== 0) setPage(0);
+            else void loadVideos({ silent: true, pageOverride: 0 });
           }}
         />
       )}
@@ -2058,7 +2093,10 @@ export function VideosStudio({ api, realtimeTick = 0 }) {
           title="حذف الفيديو من المكتبة؟"
           action={deleting ? 'جارٍ الحذف…' : 'تأكيد الحذف'}
           destructive
-          onCancel={() => setDeleteTarget(null)}
+          busy={deleting}
+          onCancel={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
           onConfirm={confirmDelete}
         >
           سيُزال الفيديو «{deleteTarget.title || deleteTarget.id.slice(0, 8)}»

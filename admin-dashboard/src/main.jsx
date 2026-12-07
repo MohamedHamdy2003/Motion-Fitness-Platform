@@ -962,10 +962,14 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
       offset: page * LIBRARY_PAGE_SIZE,
       search,
       status: filter,
-      extra:
-        section.key === 'exercises' && videoFilter
+      extra: {
+        ...(!filter && section.key !== 'programs'
+          ? { includeArchived: 'false' }
+          : {}),
+        ...(section.key === 'exercises' && videoFilter
           ? { hasVideo: videoFilter }
-          : undefined,
+          : {}),
+      },
       signal: controller.signal,
     })
       .then((res) => {

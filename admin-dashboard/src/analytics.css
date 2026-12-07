@@ -168,7 +168,7 @@
   background: var(--select-menu-bg);
   border: 1px solid var(--brand-border);
   box-shadow: var(--select-menu-shadow);
-  z-index: 40;
+  z-index: 15;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
