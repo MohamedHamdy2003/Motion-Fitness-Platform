@@ -76,7 +76,7 @@ export class ReferenceController {
           ),
       query(
         this.db,
-        `SELECT EXISTS(SELECT 1 FROM foods f JOIN food_versions v ON v.food_id=f.id WHERE NOT f.archived AND v.status='PUBLISHED') AS seeded`,
+        `SELECT EXISTS(SELECT 1 FROM foods f JOIN food_versions v ON v.food_id=f.id WHERE NOT f.archived AND f.deleted_at IS NULL AND v.deleted_at IS NULL AND v.status='PUBLISHED') AS seeded`,
       ),
     ]);
     return {
@@ -131,7 +131,7 @@ export class ReferenceController {
     return {
       items: await query(
         this.db,
-        `SELECT s.id,s.slug,s.title FROM meal_sections s WHERE NOT s.archived AND EXISTS(SELECT 1 FROM meal_versions v JOIN meals m ON m.id=v.meal_id WHERE v.section_id=s.id AND v.status='PUBLISHED' AND v.availability_status='AVAILABLE' AND NOT m.archived) ORDER BY s.slug`,
+        `SELECT s.id,s.slug,s.title FROM meal_sections s WHERE NOT s.archived AND EXISTS(SELECT 1 FROM meal_versions v JOIN meals m ON m.id=v.meal_id WHERE v.section_id=s.id AND v.deleted_at IS NULL AND v.status='PUBLISHED' AND v.availability_status='AVAILABLE' AND NOT m.archived AND m.deleted_at IS NULL) ORDER BY s.slug`,
       ),
     };
   }
@@ -139,7 +139,7 @@ export class ReferenceController {
     const q = parse(listQuery, input);
     const items = await query(
       this.db,
-      `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND status='PUBLISHED' AND availability_status='AVAILABLE' ORDER BY version DESC LIMIT 1) v ON true JOIN meal_sections s ON s.id=v.section_id WHERE NOT m.archived AND NOT s.archived ORDER BY v.title,m.slug LIMIT $1 OFFSET $2`,
+      `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED' AND availability_status='AVAILABLE' ORDER BY version DESC LIMIT 1) v ON true JOIN meal_sections s ON s.id=v.section_id WHERE NOT m.archived AND m.deleted_at IS NULL AND NOT s.archived ORDER BY v.title,m.slug LIMIT $1 OFFSET $2`,
       [q.limit, q.offset],
     );
     return { items, limit: q.limit, offset: q.offset };
@@ -148,13 +148,13 @@ export class ReferenceController {
     const id = parse(uuid, input);
     const [meal] = await query(
       this.db,
-      `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND status='PUBLISHED' AND availability_status='AVAILABLE' ORDER BY version DESC LIMIT 1) v ON true JOIN meal_sections s ON s.id=v.section_id WHERE m.id=$1 AND NOT m.archived AND NOT s.archived`,
+      `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED' AND availability_status='AVAILABLE' ORDER BY version DESC LIMIT 1) v ON true JOIN meal_sections s ON s.id=v.section_id WHERE m.id=$1 AND NOT m.archived AND m.deleted_at IS NULL AND NOT s.archived`,
       [id],
     );
     if (!meal) throw new ApiError('NOT_FOUND', 404);
     const items = await query(
       this.db,
-      `SELECT i.position,i.exchange_units,member.id AS member_id,member.group_version_id,member.food_version_id,member.portion_g_per_unit,member.display_portion,f.content->>'title' AS food_title FROM meal_items i JOIN food_exchange_members member ON member.id=i.default_exchange_member_id JOIN food_exchange_group_versions group_version ON group_version.id=member.group_version_id AND group_version.status='PUBLISHED' JOIN food_exchange_groups group_identity ON group_identity.id=group_version.group_id AND NOT group_identity.archived JOIN food_versions f ON f.id=member.food_version_id AND f.status='PUBLISHED' JOIN foods food ON food.id=f.food_id AND NOT food.archived WHERE i.meal_version_id=$1 ORDER BY i.position`,
+      `SELECT i.position,i.exchange_units,member.id AS member_id,member.group_version_id,member.food_version_id,member.portion_g_per_unit,member.display_portion,f.content->>'title' AS food_title FROM meal_items i JOIN food_exchange_members member ON member.id=i.default_exchange_member_id JOIN food_exchange_group_versions group_version ON group_version.id=member.group_version_id AND group_version.deleted_at IS NULL AND group_version.status='PUBLISHED' JOIN food_exchange_groups group_identity ON group_identity.id=group_version.group_id AND NOT group_identity.archived AND group_identity.deleted_at IS NULL JOIN food_versions f ON f.id=member.food_version_id AND f.deleted_at IS NULL AND f.status='PUBLISHED' JOIN foods food ON food.id=f.food_id AND NOT food.archived AND food.deleted_at IS NULL WHERE i.meal_version_id=$1 ORDER BY i.position`,
       [meal.version_id],
     );
     return { item: { ...meal, items } };

@@ -31,25 +31,35 @@ function formatIsoDateAr(isoDate) {
 
 function formatActiveEnrollmentError(code, rawDetails) {
   if (
-    (code !== 'PROGRAM_IN_USE' && code !== 'PROGRAM_VERSION_IN_USE') ||
+    (code !== 'PROGRAM_IN_USE' &&
+      code !== 'PROGRAM_VERSION_IN_USE' &&
+      code !== 'CONTENT_VERSION_IN_USE') ||
     !rawDetails ||
-    typeof rawDetails !== 'object' ||
-    Number(rawDetails.activeEnrollments || 0) <= 0
+    typeof rawDetails !== 'object'
   ) {
     return null;
   }
   const target = code === 'PROGRAM_IN_USE' ? 'هذا البرنامج' : 'هذا الإصدار';
-  const countLabel = formatArabicTrainees(rawDetails.activeEnrollments);
-  const endDate = formatIsoDateAr(rawDetails.latestEnrollmentEndsOn);
-  const days = Number(rawDetails.daysRemaining);
-  if (endDate && Number.isFinite(days)) {
-    const timing =
-      days <= 0
-        ? `وينتهي أحدث تسجيل اليوم (${endDate})`
-        : `وينتهي أحدث تسجيل بعد ${formatArabicDays(days)} (${endDate})`;
-    return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}، ${timing}.`;
+  if (Number(rawDetails.activeEnrollments || 0) > 0) {
+    const countLabel = formatArabicTrainees(rawDetails.activeEnrollments);
+    const endDate = formatIsoDateAr(rawDetails.latestEnrollmentEndsOn);
+    const unlockDate = formatIsoDateAr(rawDetails.earliestDeletableOn);
+    const days = Number(rawDetails.daysRemaining);
+    if (endDate && Number.isFinite(days)) {
+      const timing =
+        days <= 0
+          ? `وينتهي أحدث تسجيل اليوم (${endDate})`
+          : `وينتهي أحدث تسجيل بعد ${formatArabicDays(days)} (${endDate})`;
+      const unlockPart = unlockDate ? ` — يُتاح الحذف في ${unlockDate}` : '';
+      return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}، ${timing}${unlockPart}.`;
+    }
+    return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}.`;
   }
-  return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}.`;
+  if (Number(rawDetails.referencedByCount || 0) > 0) {
+    const count = Number(rawDetails.referencedByCount);
+    return `لا يمكن حذف ${target} لأنه ما زال مستخدماً في ${count} ${count === 1 ? 'عنصر نشط' : 'عناصر نشطة'}. حدّثها للإصدار الأحدث أو احذف إصداراتها القديمة أولاً.`;
+  }
+  return null;
 }
 
 export class ApiError extends Error {
@@ -77,6 +87,10 @@ export class ApiError extends Error {
         'لا يمكن حذف هذا الملف لأنه مرتبط حالياً بتمرين أو وجبة أو كصورة مصغّرة لفيديو.',
       PROGRAM_MUST_BE_ARCHIVED:
         'لا يمكن حذف برنامج منشور مباشرةً. يرجى أرشفته أولاً لإيقاف ترشيحه للمتدربين الجدد.',
+      CONTENT_MUST_BE_ARCHIVED:
+        'لا يمكن حذف الإصدار المنشور النشط مباشرةً. يرجى أرشفة العنصر أولاً.',
+      CONTENT_VERSION_IN_USE:
+        'لا يمكن حذف هذا الإصدار حالياً لأنه مستخدم في عناصر أخرى أو مرتبط بمتدربين نشطين.',
       PROGRAM_IN_USE:
         'لا يمكن حذف هذا البرنامج حالياً لوجود متدربين مسجّلين فيه. يمكنك حذفه بعد انتهاء أحدث تسجيل.',
       PROGRAM_VERSION_IN_USE:

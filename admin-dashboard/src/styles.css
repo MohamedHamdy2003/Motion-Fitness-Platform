@@ -1333,6 +1333,131 @@ fieldset,
   border: 1px solid var(--brand-warning-border);
 }
 
+.version-lock-pill.is-live {
+  color: var(--brand-success);
+  background: var(--brand-success-bg);
+  border: 1px solid var(--brand-success-border);
+}
+
+.version-lock-pill.is-old {
+  color: var(--brand-muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--brand-border);
+}
+
+.version-ready-text {
+  color: var(--brand-success);
+  font-weight: 600;
+}
+
+.version-delete-refs {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--brand-text);
+  background: var(--surface-subtle);
+  border: 1px solid var(--brand-border);
+}
+
+.version-delete-refs svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand-muted);
+}
+
+.version-cell {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.version-num {
+  font-weight: 600;
+  color: var(--brand-text);
+}
+
+.version-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.version-chip.is-old {
+  color: var(--brand-muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--brand-border);
+}
+
+.version-chip.is-update {
+  color: var(--brand-warning);
+  background: var(--brand-warning-bg);
+  border: 1px solid var(--brand-warning-border);
+}
+
+.outdated-refs-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 16px;
+  margin-bottom: 16px;
+  border-radius: 13px;
+  background: var(--brand-warning-bg);
+  border: 1px solid var(--brand-warning-border);
+  color: var(--brand-warning);
+}
+
+.outdated-refs-banner > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.outdated-refs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.outdated-refs-body strong {
+  color: var(--brand-text);
+}
+
+.outdated-refs-body p {
+  margin: 0;
+  color: var(--brand-muted);
+  font-size: 12.5px;
+}
+
+.outdated-refs-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.outdated-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-text);
+  background: var(--brand-surface);
+  border: 1px solid var(--brand-warning-border);
+}
+
 .version-delete-countdown {
   display: flex;
   align-items: flex-start;

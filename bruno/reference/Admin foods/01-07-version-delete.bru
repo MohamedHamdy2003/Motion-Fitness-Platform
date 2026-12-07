@@ -1,0 +1,31 @@
+meta {
+  name: 07-version-delete
+  type: http
+  seq: 1
+}
+
+delete {
+  url: {{baseUrl}}/admin/foods/{{contentId}}/versions/{{foodVersionId}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {
+  }
+}
+
+tests {
+  test("Expected HTTP status", function () { expect(res.getStatus()).to.equal(200); });
+  test("Server request ID", function () { expect(res.getHeader("x-request-id")).to.be.a("string"); });
+}
+
+docs {
+  Contract version: v1 / 0.4.0.
+  Safely deletes a single food version (requires archive first for the active published version; returns 409 CONTENT_VERSION_IN_USE with referencing food sections and active trainee countdown if in use). Hard-deletes when unused, soft-deletes when only retired history references it.
+  Never commit populated credentials or runtime tokens.
+}

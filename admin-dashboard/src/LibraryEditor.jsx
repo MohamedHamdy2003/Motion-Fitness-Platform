@@ -24,6 +24,11 @@ import {
   VideoPreviewModal,
   VideoUploadModal,
 } from './VideosStudio';
+import {
+  OutdatedReferencesBanner,
+  VersionDeleteDialog,
+  formatOldVersionsAr,
+} from './VersionDeleteDialog';
 
 const emptyMealItem = () => ({ memberId: '', exchangeUnits: 1 });
 const emptyFoodIngredient = () => ({ ingredientId: '', quantityG: 100 });
@@ -668,6 +673,70 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
     }
   }
 
+  async function archiveBeforeDelete() {
+    if (!item?.id) return;
+    setError(null);
+    setSuccess('');
+    setSaving(true);
+    try {
+      await api(`${base}/${item.id}`, { method: 'DELETE', body: {} });
+      const fresh = await api(`${base}/${item.id}`);
+      setItem(fresh);
+      setSuccess(
+        `تمت أرشفة ${singular} بنجاح. يمكنك الآن حذف الإصدارات غير المرتبطة بعناصر أو متدربين نشطين.`,
+      );
+    } catch (reason) {
+      setVerify(null);
+      setError(reason);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteSelectedVersion(versionId) {
+    if (!item?.id || !versionId) return;
+    setVerify(null);
+    setError(null);
+    setSuccess('');
+    setSaving(true);
+    try {
+      const result = await api(`${base}/${item.id}/versions/${versionId}`, {
+        method: 'DELETE',
+        body: {},
+      });
+      if (result.deletedItem) {
+        onDirty(false);
+        onBack(
+          result.deletionMode === 'SOFT'
+            ? `تمت إزالة ${singular} وإخفاؤه من اللوحة مع الاحتفاظ بالسجل التاريخي للمتدربين السابقين.`
+            : `تم حذف الإصدار الأخير و${singular} نهائياً من قاعدة البيانات.`,
+        );
+        return;
+      }
+      const fresh = await api(`${base}/${item.id}`);
+      const next = contentForm(kind, fresh);
+      setItem(fresh);
+      setForm(next);
+      setInitial(JSON.stringify(next));
+      setSuccess(
+        result.deletionMode === 'SOFT'
+          ? `تمت إزالة الإصدار ${result.version} وإخفاؤه مع الاحتفاظ بالسجل التاريخي.`
+          : `تم حذف الإصدار ${result.version} نهائياً من قاعدة البيانات.`,
+      );
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const supersededCount = (item?.versions || []).filter(
+    (entry) => entry.is_superseded,
+  ).length;
+  const cleanableOldCount = (item?.versions || []).filter(
+    (entry) => entry.is_superseded && entry.can_delete,
+  ).length;
+
   if (loading)
     return (
       <div className="loading-list" role="status">
@@ -693,25 +762,48 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       </button>
       <header className="page-heading editor-heading">
         <div>
-          <h1>{item ? form.title : `إضافة ${singular} جديد`}</h1>
-          {item && (
-            <p className="editor-meta-line">
-              <Status
-                value={
-                  item.archived
-                    ? 'ARCHIVED'
-                    : isUnversioned
-                      ? 'PUBLISHED'
-                      : version?.status
-                }
-              />
-              {!isUnversioned && version && (
-                <span className="version">الإصدار {version.version}</span>
-              )}
-            </p>
-          )}
+          <div className="editor-title-row">
+            <h1>{item ? form.title : `إضافة ${singular} جديد`}</h1>
+            {item && (
+              <div className="editor-meta-line">
+                <Status
+                  value={
+                    item.archived
+                      ? 'ARCHIVED'
+                      : isUnversioned
+                        ? 'PUBLISHED'
+                        : version?.status
+                  }
+                />
+                {!isUnversioned && version && (
+                  <span className="version">الإصدار {version.version}</span>
+                )}
+                {!isUnversioned && supersededCount > 0 && (
+                  <span
+                    className="version-chip is-old"
+                    title="افتح نافذة الحذف لمراجعة الإصدارات القديمة وتنظيف غير المستخدم منها"
+                  >
+                    {formatOldVersionsAr(supersededCount)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         <div className="actions">
+          {item && !isUnversioned && (
+            <button
+              type="button"
+              className="button ghost-danger"
+              disabled={saving}
+              onClick={() => setVerify('delete')}
+            >
+              <Trash2 size={16} aria-hidden="true" />
+              <span>
+                {cleanableOldCount > 0 ? `حذف (${cleanableOldCount})` : 'حذف'}
+              </span>
+            </button>
+          )}
           {item && !item.archived && (
             <button
               type="button"
@@ -746,6 +838,9 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       </header>
       <ErrorNotice error={error} />
       <Notice text={success} />
+      {!isUnversioned && (
+        <OutdatedReferencesBanner items={item?.outdated_references} />
+      )}
       {!isUnversioned && version?.status === 'PUBLISHED' && !item.archived && (
         <p className="inline-help">
           حفظ أي تعديل ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور
@@ -799,22 +894,37 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
           </div>
         </fieldset>
       </section>
-      {verify && (
-        <ConfirmDialog
-          title={
-            verify === 'archive'
-              ? `أرشفة هذا الـ ${singular}؟`
-              : `نشر هذا الـ ${singular}؟`
-          }
-          action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
-          destructive={verify === 'archive'}
+      {verify === 'delete' && item && !isUnversioned ? (
+        <VersionDeleteDialog
+          entityLabel={singular}
+          archived={Boolean(item.archived)}
+          currentVersionId={version?.id}
+          versions={item.versions || []}
+          busy={saving}
           onCancel={() => setVerify(null)}
-          onConfirm={() => perform(verify)}
-        >
-          {verify === 'archive'
-            ? 'سيُزال هذا العنصر من المحتوى المتاح للاستخدام الجديد مع الاحتفاظ بنسخه السابقة.'
-            : 'سيصبح هذا الإصدار متاحاً للاستخدام داخل البرامج والوجبات بعد التحقق من بياناته.'}
-        </ConfirmDialog>
+          onArchive={() => void archiveBeforeDelete()}
+          onConfirmVersion={(versionId) =>
+            void deleteSelectedVersion(versionId)
+          }
+        />
+      ) : (
+        verify && (
+          <ConfirmDialog
+            title={
+              verify === 'archive'
+                ? `أرشفة هذا الـ ${singular}؟`
+                : `نشر هذا الـ ${singular}؟`
+            }
+            action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
+            destructive={verify === 'archive'}
+            onCancel={() => setVerify(null)}
+            onConfirm={() => perform(verify)}
+          >
+            {verify === 'archive'
+              ? 'سيُزال هذا العنصر من المحتوى المتاح للاستخدام الجديد مع الاحتفاظ بنسخه السابقة.'
+              : 'سيصبح هذا الإصدار متاحاً للاستخدام داخل البرامج والوجبات بعد التحقق من بياناته.'}
+          </ConfirmDialog>
+        )
       )}
     </>
   );

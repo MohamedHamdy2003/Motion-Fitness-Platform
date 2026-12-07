@@ -84,7 +84,7 @@ const USED_BY_EXERCISES_SQL = `COALESCE(
         COALESCE(er.content->>'title', e.slug) AS title
       FROM exercise_revisions er
       JOIN exercises e ON e.id = er.exercise_id
-      WHERE er.media_id = m.id AND NOT e.archived
+      WHERE er.media_id = m.id AND NOT e.archived AND e.deleted_at IS NULL AND er.deleted_at IS NULL
       ORDER BY e.id, er.version DESC
     ) u
   ),

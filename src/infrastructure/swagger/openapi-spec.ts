@@ -1536,6 +1536,26 @@ const ROUTES: RouteDoc[] = [
       uuidParam('id', 'Exercise or Food ID'),
     ],
   },
+  {
+    method: 'delete',
+    path: '/admin/:kind/:id/versions/:versionId',
+    audience: 'admin',
+    tag: '03. Admin — Exercises & Foods (Versioned Content)',
+    summary:
+      'Safely delete an exercise revision or food version. Active published versions require archiving first (409 CONTENT_MUST_BE_ARCHIVED); referenced versions return 409 CONTENT_VERSION_IN_USE with referencing items and active trainee countdown. Hard-deletes unused versions and soft-deletes versions with retired history.',
+    auth: 'bearer',
+    params: [
+      {
+        name: 'kind',
+        in: 'path',
+        required: true,
+        description: 'Content kind',
+        schema: { type: 'string', enum: ['exercises', 'foods'] },
+      },
+      uuidParam('id', 'Exercise or Food ID'),
+      uuidParam('versionId', 'Version / Revision ID'),
+    ],
+  },
 
   // 04. Admin — Ingredients
   {
@@ -1639,6 +1659,19 @@ const ROUTES: RouteDoc[] = [
     summary: 'Archive a food exchange section',
     auth: 'bearer',
     params: [uuidParam('id', 'Food section ID')],
+  },
+  {
+    method: 'delete',
+    path: '/admin/food-sections/:id/versions/:versionId',
+    audience: 'admin',
+    tag: '05. Admin — Food Sections',
+    summary:
+      'Safely delete a food exchange section version (409 CONTENT_MUST_BE_ARCHIVED if live published, 409 CONTENT_VERSION_IN_USE with referencing meals and active trainee countdown). Hard-deletes unused versions and soft-deletes versions with retired history.',
+    auth: 'bearer',
+    params: [
+      uuidParam('id', 'Food section ID'),
+      uuidParam('versionId', 'Food section version ID'),
+    ],
   },
 
   // 06. Admin — Meal Sections
@@ -1770,6 +1803,19 @@ const ROUTES: RouteDoc[] = [
     summary: 'Archive a shared meal',
     auth: 'bearer',
     params: [uuidParam('id', 'Meal ID')],
+  },
+  {
+    method: 'delete',
+    path: '/admin/meals/:id/versions/:versionId',
+    audience: 'admin',
+    tag: '07. Admin — Meals & Meal Items',
+    summary:
+      'Safely delete a shared meal version (409 CONTENT_MUST_BE_ARCHIVED if live published, 409 CONTENT_VERSION_IN_USE with referencing programs and active trainee countdown). Hard-deletes unused versions and soft-deletes versions with retired history.',
+    auth: 'bearer',
+    params: [
+      uuidParam('id', 'Meal ID'),
+      uuidParam('versionId', 'Meal version ID'),
+    ],
   },
   {
     method: 'get',

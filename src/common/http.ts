@@ -82,6 +82,10 @@ const apiErrorMessages: Record<string, string> = {
     'Published program versions cannot be changed. Create a new draft version.',
   PROGRAM_MUST_BE_ARCHIVED:
     'Archive a published program before deleting it or its active published version.',
+  CONTENT_MUST_BE_ARCHIVED:
+    'Archive this published item before deleting its active published version.',
+  CONTENT_VERSION_IN_USE:
+    'This version is currently in use and cannot be deleted yet.',
   PROGRAM_PAIR_INVALID:
     'The program and nutrition schedule versions must both be drafts before publication.',
   PROGRAM_WEEK_TRAINING_DAYS_INVALID:

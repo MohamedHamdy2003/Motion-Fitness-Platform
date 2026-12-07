@@ -926,9 +926,13 @@ export class UserNutritionService {
        WHERE fem.group_version_id=$1
          AND fem.id <> $2
          AND fgv.status='PUBLISHED'
+         AND fgv.deleted_at IS NULL
          AND NOT fg.archived
+         AND fg.deleted_at IS NULL
          AND fv.status='PUBLISHED'
+         AND fv.deleted_at IS NULL
          AND NOT f.archived
+         AND f.deleted_at IS NULL
        ORDER BY fv.content->>'title', fem.id`,
       [groupVersionId, currentMemberId],
     );
@@ -1082,12 +1086,13 @@ export class UserNutritionService {
        FROM meals m
        JOIN LATERAL (
          SELECT * FROM meal_versions
-         WHERE meal_id=m.id AND status='PUBLISHED' AND availability_status='AVAILABLE'
+         WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED' AND availability_status='AVAILABLE'
          ORDER BY version DESC LIMIT 1
        ) mv ON true
        JOIN meal_sections ms ON ms.id=mv.section_id
        WHERE mv.section_id=$1
          AND NOT m.archived
+         AND m.deleted_at IS NULL
          AND NOT ms.archived
          AND m.id <> $2
          AND mv.id <> $3
@@ -1109,9 +1114,13 @@ export class UserNutritionService {
               fem.portion_g_per_unit AS "portionGPerUnit",
               fem.display_portion AS "displayPortion",
               fgv.status AS "groupStatus",
+              fgv.deleted_at AS "groupVersionDeleted",
               fg.archived AS "groupArchived",
+              fg.deleted_at AS "groupDeleted",
               fv.status AS "foodStatus",
-              f.archived AS "foodArchived"
+              fv.deleted_at AS "foodVersionDeleted",
+              f.archived AS "foodArchived",
+              f.deleted_at AS "foodDeleted"
        FROM meal_items mi
        JOIN food_exchange_members fem ON fem.id=mi.default_exchange_member_id
        JOIN food_exchange_group_versions fgv ON fgv.id=fem.group_version_id
@@ -1140,9 +1149,13 @@ export class UserNutritionService {
         rawItems.some(
           (i: Record<string, any>) =>
             i.groupStatus !== 'PUBLISHED' ||
+            i.groupVersionDeleted ||
             i.groupArchived ||
+            i.groupDeleted ||
             i.foodStatus !== 'PUBLISHED' ||
-            i.foodArchived,
+            i.foodVersionDeleted ||
+            i.foodArchived ||
+            i.foodDeleted,
         )
       ) {
         continue;

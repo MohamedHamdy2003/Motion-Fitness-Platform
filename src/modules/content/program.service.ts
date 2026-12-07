@@ -5,6 +5,7 @@ import { ApiError } from '../../common/http';
 import { RewriterService } from '../../infrastructure/ai/rewriter.service';
 import { query } from '../../infrastructure/database/query';
 import { ProgramAggregate } from './program.dto';
+import { getProgramOutdatedRefs } from './version-lifecycle.helper';
 
 type Actor = { userId: string };
 
@@ -120,7 +121,35 @@ export class ProgramService {
     const [rows, countRows] = await Promise.all([
       query(
         this.db,
-        `SELECT p.id,p.slug,p.archived,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.created_at,(SELECT count(*)::integer FROM monthly_plans mp WHERE mp.program_version_id=pv.id) AS month_count ${baseFrom} ORDER BY p.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        `SELECT p.id,p.slug,p.archived,pv.id AS version_id,pv.version,pv.revision,pv.status,pv.title,pv.primary_goal,(SELECT array_agg(primary_goal_code ORDER BY primary_goal_code) FROM program_version_supported_goals WHERE program_version_id=pv.id) AS supported_goals,pv.ideal_level,(SELECT array_agg(fitness_level_code ORDER BY fitness_level_code) FROM program_version_supported_levels WHERE program_version_id=pv.id) AS supported_levels,pv.training_days_per_week,pv.created_at,(SELECT count(*)::integer FROM monthly_plans mp WHERE mp.program_version_id=pv.id) AS month_count,
+                (SELECT count(*)::integer FROM program_versions vv WHERE vv.program_id=p.id AND vv.deleted_at IS NULL) AS version_count,
+                (SELECT count(*)::integer FROM program_versions vv WHERE vv.program_id=p.id AND vv.deleted_at IS NULL AND vv.version < COALESCE((SELECT max(vp.version) FROM program_versions vp WHERE vp.program_id=p.id AND vp.deleted_at IS NULL AND vp.status='PUBLISHED'), 0)) AS superseded_version_count,
+                (
+                  (SELECT count(DISTINCT cur.exercise_id)::integer
+                   FROM monthly_plans mp
+                   JOIN plan_weeks pw ON pw.monthly_plan_id = mp.id
+                   JOIN plan_days pd ON pd.week_id = pw.id
+                   JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id
+                   JOIN exercise_revisions cur ON cur.id = we.exercise_revision_id
+                   WHERE mp.program_version_id = pv.id
+                     AND EXISTS (
+                       SELECT 1 FROM exercise_revisions ne
+                       JOIN exercises e ON e.id = ne.exercise_id
+                       WHERE ne.exercise_id = cur.exercise_id AND e.deleted_at IS NULL AND ne.deleted_at IS NULL AND ne.status = 'PUBLISHED' AND ne.version > cur.version
+                     ))
+                  +
+                  (SELECT count(DISTINCT cur.meal_id)::integer
+                   FROM nutrition_template_days ntd
+                   JOIN meal_slots ms ON ms.template_day_id = ntd.id
+                   JOIN meal_versions cur ON cur.id = ms.default_meal_version_id
+                   WHERE ntd.nutrition_plan_version_id = pv.nutrition_plan_version_id
+                     AND EXISTS (
+                       SELECT 1 FROM meal_versions nm
+                       JOIN meals m ON m.id = nm.meal_id
+                       WHERE nm.meal_id = cur.meal_id AND m.deleted_at IS NULL AND nm.deleted_at IS NULL AND nm.status = 'PUBLISHED' AND nm.version > cur.version
+                     ))
+                ) AS outdated_ref_count
+         ${baseFrom} ORDER BY p.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         [...params, limit, offset],
       ),
       query(this.db, `SELECT count(*)::integer AS total ${baseFrom}`, params),
@@ -165,15 +194,29 @@ export class ProgramService {
       manager,
       versionIds,
     );
+    const latestPublishedRow = rawVersions.find(
+      (v) => v.status === 'PUBLISHED',
+    );
+    const latestPublishedVersion = latestPublishedRow
+      ? Number(latestPublishedRow.version)
+      : null;
     const livePublishedId = program.archived
       ? null
-      : (rawVersions.find((v) => v.status === 'PUBLISHED')?.id ?? null);
+      : (latestPublishedRow?.id ?? null);
     program.versions = rawVersions.map((v) => {
       const stats =
         statsByVersion.get(v.id as string) ?? EMPTY_ENROLLMENT_STATS;
       const isLivePublished = Boolean(
         livePublishedId && v.id === livePublishedId,
       );
+      const isSuperseded =
+        latestPublishedVersion !== null &&
+        Number(v.version) < latestPublishedVersion;
+      const blockReason = isLivePublished
+        ? 'REQUIRES_ARCHIVE'
+        : stats.activeEnrollments > 0
+          ? 'ACTIVE_ENROLLMENTS'
+          : null;
       return {
         ...v,
         enrollment_count: stats.totalEnrollments,
@@ -183,10 +226,20 @@ export class ProgramService {
         earliest_deletable_on: stats.earliestDeletableOn,
         days_remaining: stats.daysRemaining,
         is_live_published: isLivePublished,
+        is_superseded: isSuperseded,
         requires_archive: isLivePublished,
+        referenced_by_count: 0,
+        referenced_by: [],
+        can_delete: blockReason === null,
+        block_reason: blockReason,
         deletion_mode: stats.totalEnrollments > 0 ? 'SOFT' : 'HARD',
       };
     });
+    program.outdated_references = await getProgramOutdatedRefs(
+      manager,
+      program.version_id as string,
+      program.nutrition_plan_version_id as string,
+    );
     const programStats = summarizeEnrollmentStats([...statsByVersion.values()]);
     program.active_enrollment_count = programStats.activeEnrollments;
     program.latest_enrollment_starts_on = programStats.latestEnrollmentStartsOn;
@@ -1268,7 +1321,9 @@ export class ProgramService {
         `SELECT er.id FROM exercise_revisions er
          JOIN exercises e ON e.id=er.exercise_id
          WHERE er.id = ANY($1::uuid[])
+           AND er.deleted_at IS NULL
            AND NOT e.archived
+           AND e.deleted_at IS NULL
            AND ($2::boolean=false OR er.status='PUBLISHED')
          FOR SHARE OF er, e`,
         [uniqueExerciseIds, publication],
@@ -1295,7 +1350,9 @@ export class ProgramService {
          JOIN meals m ON m.id=mv.meal_id
          JOIN meal_sections ms ON ms.id=mv.section_id
          WHERE mv.id = ANY($1::uuid[])
+           AND mv.deleted_at IS NULL
            AND NOT m.archived
+           AND m.deleted_at IS NULL
            AND NOT ms.archived
            AND ($2::boolean=false OR (mv.status='PUBLISHED' AND mv.availability_status='AVAILABLE'))
          FOR SHARE OF mv, m, ms`,
@@ -1597,14 +1654,14 @@ export class ProgramService {
       throw new ApiError('PROGRAM_WORKOUTS_INCOMPLETE', 422);
     const [exerciseCheck] = await query(
       m,
-      `SELECT count(*)::integer AS total,count(*) FILTER(WHERE er.status<>'PUBLISHED' OR e.archived OR length(trim(er.content->>'description'))=0)::integer AS invalid FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_exercises we ON we.workout_revision_id=d.workout_revision_id JOIN exercise_revisions er ON er.id=we.exercise_revision_id JOIN exercises e ON e.id=er.exercise_id WHERE mp.program_version_id=$1`,
+      `SELECT count(*)::integer AS total,count(*) FILTER(WHERE er.status<>'PUBLISHED' OR er.deleted_at IS NOT NULL OR e.archived OR e.deleted_at IS NOT NULL OR length(trim(er.content->>'description'))=0)::integer AS invalid FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_exercises we ON we.workout_revision_id=d.workout_revision_id JOIN exercise_revisions er ON er.id=we.exercise_revision_id JOIN exercises e ON e.id=er.exercise_id WHERE mp.program_version_id=$1`,
       [version.id],
     );
     if (exerciseCheck.total === 0 || exerciseCheck.invalid > 0)
       throw new ApiError('PROGRAM_EXERCISE_UNAVAILABLE', 422);
     const [badMeals] = await query(
       m,
-      `SELECT count(*)::integer AS total FROM meal_slots ms JOIN nutrition_template_days nt ON nt.id=ms.template_day_id JOIN meal_versions mv ON mv.id=ms.default_meal_version_id JOIN meals m ON m.id=mv.meal_id JOIN meal_sections sec ON sec.id=mv.section_id WHERE nt.nutrition_plan_version_id=$1 AND (mv.status<>'PUBLISHED' OR mv.availability_status<>'AVAILABLE' OR m.archived OR sec.archived OR NOT EXISTS(SELECT 1 FROM meal_items mi WHERE mi.meal_version_id=mv.id) OR EXISTS(SELECT 1 FROM meal_items mi JOIN food_exchange_members fem ON fem.id=mi.default_exchange_member_id JOIN food_exchange_group_versions fgv ON fgv.id=fem.group_version_id JOIN food_exchange_groups fg ON fg.id=fgv.group_id JOIN food_versions fv ON fv.id=fem.food_version_id JOIN foods f ON f.id=fv.food_id WHERE mi.meal_version_id=mv.id AND (fg.archived OR fgv.status<>'PUBLISHED' OR fv.status<>'PUBLISHED' OR f.archived)))`,
+      `SELECT count(*)::integer AS total FROM meal_slots ms JOIN nutrition_template_days nt ON nt.id=ms.template_day_id JOIN meal_versions mv ON mv.id=ms.default_meal_version_id JOIN meals m ON m.id=mv.meal_id JOIN meal_sections sec ON sec.id=mv.section_id WHERE nt.nutrition_plan_version_id=$1 AND (mv.status<>'PUBLISHED' OR mv.deleted_at IS NOT NULL OR mv.availability_status<>'AVAILABLE' OR m.archived OR m.deleted_at IS NOT NULL OR sec.archived OR NOT EXISTS(SELECT 1 FROM meal_items mi WHERE mi.meal_version_id=mv.id) OR EXISTS(SELECT 1 FROM meal_items mi JOIN food_exchange_members fem ON fem.id=mi.default_exchange_member_id JOIN food_exchange_group_versions fgv ON fgv.id=fem.group_version_id JOIN food_exchange_groups fg ON fg.id=fgv.group_id JOIN food_versions fv ON fv.id=fem.food_version_id JOIN foods f ON f.id=fv.food_id WHERE mi.meal_version_id=mv.id AND (fg.archived OR fg.deleted_at IS NOT NULL OR fgv.status<>'PUBLISHED' OR fgv.deleted_at IS NOT NULL OR fv.status<>'PUBLISHED' OR fv.deleted_at IS NOT NULL OR f.archived OR f.deleted_at IS NOT NULL)))`,
       [nutrition.id],
     );
     if (badMeals.total > 0)

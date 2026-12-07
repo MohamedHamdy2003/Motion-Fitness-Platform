@@ -6,6 +6,7 @@ import { ApiError } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import { z } from 'zod';
 import * as dto from './content.dto';
+import { enrichLibraryVersions } from './version-lifecycle.helper';
 export type Kind = 'exercises' | 'foods';
 const tables = {
   exercises: ['exercises', 'exercise_revisions', 'exercise_id'],
@@ -28,7 +29,7 @@ export class ContentService {
   ) {
     const [itemsTable, versions, fk] = tables[kind];
     const params: unknown[] = [];
-    const conditions: string[] = [];
+    const conditions: string[] = ['i.deleted_at IS NULL'];
 
     if (filters.ids?.length) {
       params.push(filters.ids);
@@ -59,14 +60,17 @@ export class ContentService {
     const whereClause = conditions.length
       ? `WHERE ${conditions.join(' AND ')}`
       : '';
-    const baseFrom = `FROM ${itemsTable} i JOIN LATERAL (SELECT * FROM ${versions} WHERE ${fk}=i.id ORDER BY version DESC LIMIT 1) v ON true ${whereClause}`;
+    const baseFrom = `FROM ${itemsTable} i JOIN LATERAL (SELECT * FROM ${versions} WHERE ${fk}=i.id AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) v ON true ${whereClause}`;
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
     const [rows, countRows, summaryRows] = await Promise.all([
       query(
         this.db,
-        `SELECT i.*,v.id AS version_id,v.version,v.revision,v.status,v.content ${baseFrom} ORDER BY i.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        `SELECT i.*,v.id AS version_id,v.version,v.revision,v.status,v.content,
+                (SELECT count(*)::integer FROM ${versions} vv WHERE vv.${fk}=i.id AND vv.deleted_at IS NULL) AS version_count,
+                (SELECT count(*)::integer FROM ${versions} vv WHERE vv.${fk}=i.id AND vv.deleted_at IS NULL AND vv.version < COALESCE((SELECT max(vp.version) FROM ${versions} vp WHERE vp.${fk}=i.id AND vp.deleted_at IS NULL AND vp.status='PUBLISHED'), 0)) AS superseded_version_count
+         ${baseFrom} ORDER BY i.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         [...params, limit, offset],
       ),
       query(this.db, `SELECT count(*)::integer AS total ${baseFrom}`, params),
@@ -78,8 +82,8 @@ export class ContentService {
                count(*) FILTER (WHERE v.media_id IS NOT NULL)::integer AS with_video,
                count(*) FILTER (WHERE v.media_id IS NULL)::integer AS without_video
              FROM exercises i
-             JOIN LATERAL (SELECT media_id FROM exercise_revisions WHERE exercise_id=i.id ORDER BY version DESC LIMIT 1) v ON true
-             WHERE NOT i.archived`,
+             JOIN LATERAL (SELECT media_id FROM exercise_revisions WHERE exercise_id=i.id AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) v ON true
+             WHERE NOT i.archived AND i.deleted_at IS NULL`,
           )
         : Promise.resolve(null),
     ]);
@@ -102,17 +106,27 @@ export class ContentService {
   }
   async get(kind: Kind, id: string) {
     const [items, versions, fk] = tables[kind];
-    const [item] = await query(this.db, `SELECT * FROM ${items} WHERE id=$1`, [
-      id,
-    ]);
+    const [item] = await query(
+      this.db,
+      `SELECT * FROM ${items} WHERE id=$1 AND deleted_at IS NULL`,
+      [id],
+    );
     if (!item) throw new ApiError('NOT_FOUND', 404);
+    const rawVersions = await query(
+      this.db,
+      `SELECT * FROM ${versions} WHERE ${fk}=$1 AND deleted_at IS NULL ORDER BY version DESC`,
+      [id],
+    );
+    if (!rawVersions.length) throw new ApiError('NOT_FOUND', 404);
+    const enriched = await enrichLibraryVersions(
+      this.db,
+      kind === 'exercises' ? 'exercise' : 'food',
+      Boolean(item.archived),
+      rawVersions,
+    );
     return {
       ...item,
-      versions: await query(
-        this.db,
-        `SELECT * FROM ${versions} WHERE ${fk}=$1 ORDER BY version DESC`,
-        [id],
-      ),
+      versions: enriched,
     };
   }
   async create(kind: Kind, slug: string, content: Record<string, unknown>) {
@@ -221,16 +235,17 @@ export class ContentService {
       const [items, versions, fk] = tables[kind];
       const [item] = await query(
         m,
-        `SELECT * FROM ${items} WHERE id=$1 FOR UPDATE`,
+        `SELECT * FROM ${items} WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!item) throw new ApiError('NOT_FOUND', 404);
       if (item.archived) throw new ApiError('CONTENT_ARCHIVED', 409);
       const [v] = await query(
         m,
-        `SELECT * FROM ${versions} WHERE ${fk}=$1 ORDER BY version DESC LIMIT 1 FOR UPDATE`,
+        `SELECT * FROM ${versions} WHERE ${fk}=$1 AND deleted_at IS NULL ORDER BY version DESC LIMIT 1 FOR UPDATE`,
         [id],
       );
+      if (!v) throw new ApiError('NOT_FOUND', 404);
       if (publish) {
         if (v.status !== 'DRAFT') throw new ApiError('ALREADY_PUBLISHED', 409);
         await this.validateReferences(m, v.content, kind);
@@ -254,11 +269,16 @@ export class ContentService {
         )[0];
       }
       if (v.status === 'PUBLISHED') {
+        const [maxRow] = await query(
+          m,
+          `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM ${versions} WHERE ${fk}=$1`,
+          [id],
+        );
         const result = await this.insertVersion(
           m,
           kind,
           id,
-          v.version + 1,
+          Number(maxRow?.max_version ?? v.version) + 1,
           content!,
         );
         await query(m, `UPDATE ${versions} SET revision=$2 WHERE id=$1`, [
@@ -283,12 +303,133 @@ export class ContentService {
       const [items] = tables[kind];
       const [item] = await query(
         m,
-        `SELECT * FROM ${items} WHERE id=$1 FOR UPDATE`,
+        `SELECT * FROM ${items} WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!item) throw new ApiError('NOT_FOUND', 404);
       await query(m, `UPDATE ${items} SET archived=true WHERE id=$1`, [id]);
       return { id, archived: true };
+    });
+  }
+
+  async deleteVersion(kind: Kind, id: string, versionId: string) {
+    return this.db.transaction(async (m) => {
+      const [items, versions, fk] = tables[kind];
+      const [item] = await query(
+        m,
+        `SELECT * FROM ${items} WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
+        [id],
+      );
+      if (!item) throw new ApiError('NOT_FOUND', 404);
+      const visibleVersions = await query(
+        m,
+        `SELECT id, version, status FROM ${versions} WHERE ${fk}=$1 AND deleted_at IS NULL ORDER BY version DESC FOR UPDATE`,
+        [id],
+      );
+      const target = visibleVersions.find((row) => row.id === versionId);
+      if (!target) throw new ApiError('NOT_FOUND', 404);
+
+      const enriched = await enrichLibraryVersions(
+        m,
+        kind === 'exercises' ? 'exercise' : 'food',
+        Boolean(item.archived),
+        visibleVersions,
+      );
+      const meta = enriched.find((row) => row.id === versionId)!;
+
+      if (meta.block_reason === 'REQUIRES_ARCHIVE') {
+        throw new ApiError(
+          'CONTENT_MUST_BE_ARCHIVED',
+          409,
+          'Archive this published item before deleting its active published version.',
+        );
+      }
+      if (!meta.can_delete) {
+        const details = {
+          blockReason: meta.block_reason,
+          activeEnrollments: meta.active_enrollment_count,
+          totalEnrollments: meta.enrollment_count,
+          latestEnrollmentStartsOn: meta.latest_enrollment_starts_on,
+          latestEnrollmentEndsOn: meta.latest_enrollment_ends_on,
+          earliestDeletableOn: meta.earliest_deletable_on,
+          daysRemaining: meta.days_remaining,
+          referencedByCount: meta.referenced_by_count,
+          referencedBy: meta.referenced_by,
+        };
+        const msg =
+          meta.active_enrollment_count > 0
+            ? `This version has ${meta.active_enrollment_count} active trainee enrollment(s). Latest ends on ${meta.latest_enrollment_ends_on ?? 'unknown'} (${meta.days_remaining ?? 0} day(s) remaining).`
+            : `This version is still referenced by ${meta.referenced_by_count} active item(s).`;
+        throw new ApiError('CONTENT_VERSION_IN_USE', 409, msg, details);
+      }
+
+      await query(m, `SET LOCAL motion.allow_content_delete = 'on'`);
+      if (meta.deletion_mode === 'SOFT') {
+        await query(
+          m,
+          `UPDATE ${versions} SET deleted_at = now() WHERE id = $1`,
+          [versionId],
+        );
+      } else {
+        if (kind === 'foods') {
+          await query(
+            m,
+            `DELETE FROM food_ingredients WHERE food_version_id = $1`,
+            [versionId],
+          );
+        }
+        await query(m, `DELETE FROM ${versions} WHERE id = $1`, [versionId]);
+      }
+
+      const [remainingVisible] = await query(
+        m,
+        `SELECT count(*)::int AS count FROM ${versions} WHERE ${fk}=$1 AND deleted_at IS NULL`,
+        [id],
+      );
+      const remainingVersions = Number(remainingVisible?.count ?? 0);
+      let deletedItem = false;
+      if (remainingVersions === 0) {
+        const [remainingTotal] = await query(
+          m,
+          `SELECT count(*)::int AS count FROM ${versions} WHERE ${fk}=$1`,
+          [id],
+        );
+        const hasTotal = Number(remainingTotal?.count ?? 0) > 0;
+        let blockedByUserPref = false;
+        if (!hasTotal && kind === 'foods') {
+          const [pref] = await query(
+            m,
+            `SELECT EXISTS(SELECT 1 FROM user_food_exclusions WHERE food_id=$1) AS used`,
+            [id],
+          );
+          blockedByUserPref = Boolean(pref?.used);
+        }
+        if (!hasTotal && !blockedByUserPref) {
+          await query(m, `DELETE FROM ${items} WHERE id=$1`, [id]);
+          if (kind === 'foods') {
+            await query(m, `DELETE FROM food_reference_items WHERE id=$1`, [
+              id,
+            ]);
+          }
+        } else {
+          await query(
+            m,
+            `UPDATE ${items} SET deleted_at = now(), archived = true WHERE id=$1`,
+            [id],
+          );
+        }
+        deletedItem = true;
+      }
+
+      return {
+        id,
+        versionId,
+        version: Number(target.version),
+        deleted: true,
+        deletionMode: meta.deletion_mode,
+        deletedItem,
+        remainingVersions,
+      };
     });
   }
   async ingredientList(
