@@ -526,7 +526,7 @@ export class NutritionLibraryService {
     const [rows, countRows] = await Promise.all([
       query(
         this.db,
-        `SELECT s.*,(SELECT count(*)::integer FROM meal_versions v JOIN meals mm ON mm.id=v.meal_id WHERE v.section_id=s.id AND v.status='PUBLISHED' AND v.deleted_at IS NULL AND mm.deleted_at IS NULL) AS published_meal_count FROM meal_sections s ${whereClause} ORDER BY s.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        `SELECT s.*,(SELECT count(DISTINCT v.meal_id)::integer FROM meal_versions v JOIN meals mm ON mm.id=v.meal_id WHERE v.section_id=s.id AND v.status='PUBLISHED' AND v.deleted_at IS NULL AND mm.deleted_at IS NULL AND NOT mm.archived) AS published_meal_count FROM meal_sections s ${whereClause} ORDER BY s.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         [...params, limit, offset],
       ),
       query(
@@ -1226,7 +1226,7 @@ export class NutritionLibraryService {
         !(
           await query(
             m,
-            `SELECT id FROM meal_sections WHERE id=$1 AND NOT archived`,
+            `SELECT id FROM meal_sections WHERE id=$1 AND NOT archived FOR SHARE`,
             [version.section_id],
           )
         ).length

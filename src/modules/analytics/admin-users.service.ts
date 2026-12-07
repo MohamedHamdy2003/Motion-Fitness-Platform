@@ -183,7 +183,10 @@ export class AdminUsersService {
               UNION
               SELECT ds.user_id AS uid
               FROM daily_steps ds
-              WHERE ds.local_date >= (current_date - $1::integer) AND ds.steps > 0
+              LEFT JOIN user_profiles up ON up.user_id = ds.user_id
+              WHERE ds.local_date >= (current_date - ($1::integer + 1))
+                AND ds.local_date >= ((now() AT TIME ZONE COALESCE(up.timezone, 'UTC'))::date - GREATEST($1::integer - 1, 0))
+                AND (ds.steps > 0 OR ds.manually_completed)
             ) engaged
             WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = engaged.uid AND ur.role_code = 'ADMIN')) AS "engagedUsers"`,
         [days],
@@ -208,16 +211,29 @@ export class AdminUsersService {
       ),
       query(
         this.db,
-        `SELECT
-           pv.program_id AS "programId",
-           max(pv.title) AS title,
-           count(DISTINCT pe.user_id)::integer AS "activeSubscribers"
-         FROM program_enrollments pe
-         JOIN program_versions pv ON pv.id = pe.program_version_id
-         WHERE pe.ended_at IS NULL
-           AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = pe.user_id AND ur.role_code = 'ADMIN')
-         GROUP BY pv.program_id
-         ORDER BY "activeSubscribers" DESC, max(pv.title) ASC
+        `WITH ranked AS (
+           SELECT
+             pv.program_id,
+             count(DISTINCT pe.user_id)::integer AS active_subscribers
+           FROM program_enrollments pe
+           JOIN program_versions pv ON pv.id = pe.program_version_id
+           WHERE pe.ended_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = pe.user_id AND ur.role_code = 'ADMIN')
+           GROUP BY pv.program_id
+         )
+         SELECT
+           r.program_id AS "programId",
+           cur.title,
+           r.active_subscribers AS "activeSubscribers"
+         FROM ranked r
+         JOIN LATERAL (
+           SELECT pv2.title
+           FROM program_versions pv2
+           WHERE pv2.program_id = r.program_id
+           ORDER BY (pv2.deleted_at IS NULL) DESC, (pv2.status = 'PUBLISHED') DESC, pv2.version DESC
+           LIMIT 1
+         ) cur ON true
+         ORDER BY "activeSubscribers" DESC, cur.title ASC
          LIMIT 5`,
       ),
     ]);

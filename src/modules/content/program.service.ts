@@ -438,7 +438,7 @@ export class ProgramService {
            pe.program_version_id,
            pe.starts_on,
            pe.ended_at,
-           (now() AT TIME ZONE pe.timezone)::date AS local_today,
+           (now() AT TIME ZONE COALESCE(up.timezone, pe.timezone))::date AS local_today,
            GREATEST(
              (pe.starts_on + GREATEST(npv.duration_days - 1, 0)),
              (
@@ -458,6 +458,7 @@ export class ProgramService {
              )
            ) AS expected_end_date
          FROM program_enrollments pe
+         LEFT JOIN user_profiles up ON up.user_id = pe.user_id
          JOIN program_versions pv ON pv.id = pe.program_version_id
          JOIN nutrition_plan_versions npv ON npv.id = pv.nutrition_plan_version_id
          LEFT JOIN version_months vm ON vm.program_version_id = pv.id
@@ -1222,6 +1223,24 @@ export class ProgramService {
     programVersionId: string,
     nutritionVersionId: string,
   ) {
+    const linkedWorkouts = await query(
+      m,
+      `SELECT DISTINCT wr.id AS revision_id, wr.workout_id
+       FROM plan_days pd
+       JOIN plan_weeks w ON w.id = pd.week_id
+       JOIN monthly_plans mp ON mp.id = w.monthly_plan_id
+       JOIN workout_revisions wr ON wr.id = pd.workout_revision_id
+       WHERE mp.program_version_id = $1`,
+      [programVersionId],
+    );
+    const revisionIds = linkedWorkouts.map(
+      (r: { revision_id: string }) => r.revision_id,
+    );
+    const workoutIds = [
+      ...new Set(
+        linkedWorkouts.map((r: { workout_id: string }) => r.workout_id),
+      ),
+    ];
     await query(
       m,
       `DELETE FROM plan_days WHERE week_id IN (SELECT w.id FROM plan_weeks w JOIN monthly_plans mp ON mp.id=w.monthly_plan_id WHERE mp.program_version_id=$1)`,
@@ -1245,19 +1264,29 @@ export class ProgramService {
       `DELETE FROM nutrition_template_days WHERE nutrition_plan_version_id=$1`,
       [nutritionVersionId],
     );
-    await query(
-      m,
-      `DELETE FROM workout_exercises WHERE workout_revision_id IN (SELECT wr.id FROM workout_revisions wr JOIN workouts w ON w.id=wr.workout_id WHERE w.slug LIKE $1)`,
-      [`program-${programVersionId}-%`],
-    );
-    await query(
-      m,
-      `DELETE FROM workout_revisions WHERE workout_id IN (SELECT id FROM workouts WHERE slug LIKE $1)`,
-      [`program-${programVersionId}-%`],
-    );
-    await query(m, `DELETE FROM workouts WHERE slug LIKE $1`, [
-      `program-${programVersionId}-%`,
-    ]);
+    if (revisionIds.length) {
+      await query(
+        m,
+        `DELETE FROM workout_exercises WHERE workout_revision_id = ANY($1::uuid[])`,
+        [revisionIds],
+      );
+      await query(
+        m,
+        `DELETE FROM workout_revisions
+         WHERE id = ANY($1::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM plan_days pd WHERE pd.workout_revision_id = workout_revisions.id)`,
+        [revisionIds],
+      );
+    }
+    if (workoutIds.length) {
+      await query(
+        m,
+        `DELETE FROM workouts
+         WHERE id = ANY($1::uuid[])
+           AND NOT EXISTS (SELECT 1 FROM workout_revisions wr WHERE wr.workout_id = workouts.id)`,
+        [workoutIds],
+      );
+    }
   }
 
   private async validateReferences(

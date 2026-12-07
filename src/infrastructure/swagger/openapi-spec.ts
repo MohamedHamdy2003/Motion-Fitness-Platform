@@ -622,6 +622,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Get current assigned program and any pending replacement proposal',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
   },
   {
     method: 'post',
@@ -697,7 +698,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Get or trigger daily AI injury exercise fitting for a scheduled day',
     auth: 'bearer',
-    params: [uuidParam('dayId', 'Scheduled day ID')],
+    params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
     method: 'post',
@@ -707,7 +708,7 @@ const ROUTES: RouteDoc[] = [
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Retry failed daily AI exercise fitting for a due day',
     auth: 'bearer',
-    params: [uuidParam('dayId', 'Scheduled day ID')],
+    params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
     method: 'post',
@@ -717,7 +718,7 @@ const ROUTES: RouteDoc[] = [
     summary: 'Start a workout session for a due scheduled training day',
     auth: 'bearer',
     successStatus: 201,
-    params: [uuidParam('dayId', 'Scheduled day ID')],
+    params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
     method: 'get',
@@ -1097,6 +1098,7 @@ const ROUTES: RouteDoc[] = [
     tag: '10. Notifications & Water Reminders',
     summary: 'Get smart water reminder settings and next local reminder time',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
   },
   {
     method: 'put',
@@ -1105,6 +1107,7 @@ const ROUTES: RouteDoc[] = [
     tag: '10. Notifications & Water Reminders',
     summary: 'Update smart water reminder schedule',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
     bodyExample: {
       enabled: true,
       intervalMinutes: 60,

@@ -47,10 +47,11 @@ export class ExerciseFittingService {
     userId: string,
     dayId: string,
     retry = false,
+    overrideTimezone?: string,
   ): Promise<ExerciseFittingResult> {
     return this.db.transaction(async (m) => {
       await query(m, 'SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
-      return this.read(userId, dayId, m, true, retry);
+      return this.read(userId, dayId, m, true, retry, overrideTimezone);
     });
   }
 
@@ -59,19 +60,21 @@ export class ExerciseFittingService {
     userId: string,
     dayId: string,
     m: EntityManager,
+    overrideTimezone?: string,
   ): Promise<ExerciseFittingResult> {
-    return this.read(userId, dayId, m, false, false);
+    return this.read(userId, dayId, m, false, false, overrideTimezone);
   }
 
   private async snapshot(
     m: EntityManager,
     userId: string,
     dayId: string,
+    overrideTimezone?: string,
   ): Promise<DaySnapshot | undefined> {
     const [day] = await query(
       m,
       `
-      SELECT sd.local_date <= (now() AT TIME ZONE COALESCE(up.timezone, en.timezone))::date AS due,
+      SELECT sd.local_date <= (now() AT TIME ZONE COALESCE($3::text, up.timezone, en.timezone))::date AS due,
         sd.status AS state,
         sd.exemption_fitting_run_id AS "exemptionRunId",
         sd.completion_fitting_run_id AS "completionRunId",
@@ -95,7 +98,7 @@ export class ExerciseFittingService {
       JOIN user_restriction_states rs ON rs.user_id=u.id
       JOIN plan_days pd ON pd.id=sd.plan_day_id
       WHERE sd.id=$2`,
-      [userId, dayId],
+      [userId, dayId, overrideTimezone ?? null],
     );
     return day;
   }
@@ -137,8 +140,9 @@ export class ExerciseFittingService {
     m: EntityManager,
     enqueue: boolean,
     retry = false,
+    overrideTimezone?: string,
   ): Promise<ExerciseFittingResult> {
-    const day = await this.snapshot(m, userId, dayId);
+    const day = await this.snapshot(m, userId, dayId, overrideTimezone);
     if (!day) throw new ApiError('NOT_FOUND', 404);
     if (!day.due) throw new ApiError('WORKOUT_DAY_NOT_DUE', 409);
 
@@ -219,12 +223,7 @@ export class ExerciseFittingService {
   }
 
   private matches(run: Run, day: DaySnapshot | undefined) {
-    if (
-      !day ||
-      !day.due ||
-      day.state === 'COMPLETED' ||
-      day.kind !== 'TRAINING'
-    )
+    if (!day || day.state === 'COMPLETED' || day.kind !== 'TRAINING')
       return null;
     const parsed = this.input(day);
     if (

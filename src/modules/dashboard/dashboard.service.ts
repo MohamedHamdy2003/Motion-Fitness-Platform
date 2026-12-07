@@ -62,7 +62,7 @@ export class DashboardService {
     const date = requestedDate ?? profileRow.today;
     const [program, months, activity, checkInStatus, unreadRow] =
       await Promise.all([
-        this.enrollment.current(userId),
+        this.enrollment.current(userId, overrideTimezone),
         this.enrollment.months(userId),
         this.activity.daily(userId, date, overrideTimezone).catch((error) => {
           if (
@@ -225,10 +225,8 @@ export class DashboardService {
                 coalesce(sum(l.actual_reps) FILTER (WHERE l.status='COMPLETED'),0)::integer AS "recordedReps"
          FROM workout_sessions s
          JOIN scheduled_days sd ON sd.id=s.scheduled_day_id
-         JOIN program_enrollments e ON e.id=sd.enrollment_id
          LEFT JOIN workout_set_logs l ON l.session_id=s.id
          WHERE s.user_id=$1
-           AND e.ended_at IS NULL
            AND s.status <> 'ABANDONED'
            AND sd.local_date BETWEEN $2::date AND $3::date`,
         [userId, from, to],
@@ -532,7 +530,7 @@ export class DashboardService {
              FROM scheduled_days sd
              JOIN program_enrollments e ON e.id = sd.enrollment_id
              JOIN plan_days pd ON pd.id = sd.plan_day_id
-             WHERE e.user_id = $1 AND e.ended_at IS NULL
+             WHERE e.user_id = $1
                AND pd.kind = 'TRAINING' AND sd.status = 'COMPLETED'
                AND sd.local_date BETWEEN $2::date AND $3::date
            ), 0) AS "completedWorkouts",
@@ -541,7 +539,7 @@ export class DashboardService {
              FROM nutrition_days nd
              JOIN program_enrollments e ON e.id = nd.enrollment_id
              JOIN scheduled_meals sm ON sm.nutrition_day_id = nd.id
-             WHERE e.user_id = $1 AND e.ended_at IS NULL
+             WHERE e.user_id = $1
                AND nd.local_date BETWEEN $2::date AND $3::date
            ), 0) AS "completedMeals"`,
         [userId, profileRow.windowStart, profileRow.today],

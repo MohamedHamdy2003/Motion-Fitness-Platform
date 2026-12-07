@@ -371,8 +371,8 @@ export class ContentMediaController {
         [id, req.principal.userId],
       );
       if (!existing) throw new ApiError('NOT_FOUND', 404);
+      await this.media.updateMetadata(id, meta, m);
     });
-    await this.media.updateMetadata(id, meta);
     return this.getAssetMetadataRow(id);
   }
 

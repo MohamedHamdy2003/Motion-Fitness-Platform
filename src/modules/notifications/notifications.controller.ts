@@ -15,6 +15,7 @@ import {
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse } from '../../common/http';
+import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
 import {
   notificationsQuery,
   registerPushTokenInput,
@@ -55,7 +56,11 @@ export class NotificationsController {
 
   @Get('water-reminders')
   getWaterReminders(@Req() req: ApiRequest) {
-    return this.notifications.getWaterReminders(req.principal.userId);
+    return this.notifications.getWaterReminders(
+      req.principal.userId,
+      undefined,
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Put('water-reminders')
@@ -63,6 +68,7 @@ export class NotificationsController {
     return this.notifications.updateWaterReminders(
       req.principal.userId,
       parse(waterReminderInput, body),
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 

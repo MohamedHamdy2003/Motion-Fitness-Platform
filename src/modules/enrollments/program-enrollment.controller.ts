@@ -30,7 +30,10 @@ export class ProgramEnrollmentController {
 
   @Get('program')
   current(@Req() req: ApiRequest) {
-    return this.enrollment.current(req.principal.userId);
+    return this.enrollment.current(
+      req.principal.userId,
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Post('program/change/accept')

@@ -152,21 +152,23 @@ export class UserNutritionService {
     manager: EntityManager,
     userId: string,
   ): Promise<UserPreferenceSnapshot> {
-    const [pref] = await query(
-      manager,
-      'SELECT revision FROM user_food_preferences WHERE user_id=$1',
-      [userId],
-    );
-    const allergies = await query(
-      manager,
-      'SELECT allergen_code FROM user_allergies WHERE user_id=$1 ORDER BY allergen_code',
-      [userId],
-    );
-    const dislikes = await query(
-      manager,
-      'SELECT food_id FROM user_disliked_foods WHERE user_id=$1',
-      [userId],
-    );
+    const [[pref], allergies, dislikes] = await Promise.all([
+      query(
+        manager,
+        'SELECT revision FROM user_food_preferences WHERE user_id=$1',
+        [userId],
+      ),
+      query(
+        manager,
+        'SELECT allergen_code FROM user_allergies WHERE user_id=$1 ORDER BY allergen_code',
+        [userId],
+      ),
+      query(
+        manager,
+        'SELECT food_id FROM user_disliked_foods WHERE user_id=$1',
+        [userId],
+      ),
+    ]);
     return {
       revision: pref?.revision ?? 0,
       allergens: new Set(

@@ -92,7 +92,7 @@ export class ProgramMatchingService {
   private async userProfile(m: EntityManager, userId: string) {
     const [r] = await query(
       m,
-      `SELECT p.*,u.status AS account_status FROM user_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1`,
+      `SELECT p.*, p.date_of_birth::text AS date_of_birth, u.status AS account_status FROM user_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1`,
       [userId],
     );
     if (!r || r.account_status !== 'ACTIVE')

@@ -121,6 +121,7 @@ export class AuthService {
         [candidate.id],
       );
       if (
+        !user ||
         user.status !== 'ACTIVE' ||
         user.password_hash !== candidate.password_hash
       )
@@ -155,12 +156,12 @@ export class AuthService {
       if (t.consumed_at) {
         await query(
           m,
-          `UPDATE auth_sessions SET revoked_at=now() WHERE family_id=$1`,
+          `UPDATE auth_sessions SET revoked_at=now() WHERE family_id=$1 AND revoked_at IS NULL`,
           [s.family_id],
         );
         await query(
           m,
-          `UPDATE auth_refresh_tokens SET revoked_at=now() WHERE session_id IN (SELECT id FROM auth_sessions WHERE family_id=$1)`,
+          `UPDATE auth_refresh_tokens SET revoked_at=now() WHERE revoked_at IS NULL AND session_id IN (SELECT id FROM auth_sessions WHERE family_id=$1)`,
           [s.family_id],
         );
         return null;
@@ -188,12 +189,12 @@ export class AuthService {
     await query(m, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, [userId]);
     await query(
       m,
-      `UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 ${sessionId ? 'AND id=$2' : ''}`,
+      `UPDATE auth_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL ${sessionId ? 'AND id=$2' : ''}`,
       [userId, ...(sessionId ? [sessionId] : [])],
     );
     await query(
       m,
-      `UPDATE auth_refresh_tokens SET revoked_at=now() WHERE session_id IN (SELECT id FROM auth_sessions WHERE user_id=$1 ${sessionId ? 'AND id=$2' : ''})`,
+      `UPDATE auth_refresh_tokens SET revoked_at=now() WHERE revoked_at IS NULL AND session_id IN (SELECT id FROM auth_sessions WHERE user_id=$1 ${sessionId ? 'AND id=$2' : ''})`,
       [userId, ...(sessionId ? [sessionId] : [])],
     );
   }

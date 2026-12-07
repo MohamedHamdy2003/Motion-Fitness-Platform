@@ -323,6 +323,11 @@ export class ProfileService {
     }
     const all = [...new Set(input.disliked_food_ids)];
     if (all.length) {
+      await query(
+        m,
+        `SELECT id FROM food_reference_items WHERE id = ANY($1::uuid[]) FOR SHARE`,
+        [all],
+      );
       const [rows, existingDisliked] = await Promise.all([
         query(
           m,

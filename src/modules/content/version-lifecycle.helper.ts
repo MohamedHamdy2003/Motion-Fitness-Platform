@@ -194,92 +194,70 @@ function enrollmentLinksCte(kind: LibraryEntityKind): string {
         ) links
       `;
     case 'food-section':
+    case 'food': {
+      const targetMembersSql =
+        kind === 'food-section'
+          ? `SELECT fem.id AS member_id, fem.group_version_id AS target_id
+             FROM food_exchange_members fem
+             WHERE fem.group_version_id = ANY($1::uuid[])`
+          : `SELECT fem.id AS member_id, alt.food_version_id AS target_id
+             FROM food_exchange_members alt
+             JOIN food_exchange_members fem ON fem.group_version_id = alt.group_version_id
+             WHERE alt.food_version_id = ANY($1::uuid[])`;
       return `
-        SELECT DISTINCT fem.group_version_id AS target_id, links.enrollment_id
-        FROM food_exchange_members fem
-        JOIN (
-          SELECT mi.default_exchange_member_id AS member_id, pe.id AS enrollment_id
-          FROM meal_items mi
+        SELECT DISTINCT links.target_id, links.enrollment_id
+        FROM (
+          WITH target_members AS (
+            ${targetMembersSql}
+          )
+          SELECT tm.target_id, pe.id AS enrollment_id
+          FROM target_members tm
+          JOIN meal_items mi ON mi.default_exchange_member_id = tm.member_id
           JOIN meal_slots ms ON ms.default_meal_version_id = mi.meal_version_id
           JOIN nutrition_template_days ntd ON ntd.id = ms.template_day_id
           JOIN program_versions pv ON pv.nutrition_plan_version_id = ntd.nutrition_plan_version_id
           JOIN program_enrollments pe ON pe.program_version_id = pv.id
           UNION
-          SELECT mi.default_exchange_member_id AS member_id, nd.enrollment_id
-          FROM meal_items mi
-          JOIN scheduled_meals sm
-            ON sm.selected_meal_version_id = mi.meal_version_id
-            OR sm.original_meal_version_id = mi.meal_version_id
+          SELECT tm.target_id, nd.enrollment_id
+          FROM target_members tm
+          JOIN meal_items mi ON mi.default_exchange_member_id = tm.member_id
+          JOIN scheduled_meals sm ON sm.selected_meal_version_id = mi.meal_version_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
           UNION
-          SELECT smi.original_exchange_member_id AS member_id, nd.enrollment_id
-          FROM scheduled_meal_items smi
+          SELECT tm.target_id, nd.enrollment_id
+          FROM target_members tm
+          JOIN meal_items mi ON mi.default_exchange_member_id = tm.member_id
+          JOIN scheduled_meals sm ON sm.original_meal_version_id = mi.meal_version_id
+          JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
+          UNION
+          SELECT tm.target_id, nd.enrollment_id
+          FROM target_members tm
+          JOIN scheduled_meal_items smi ON smi.original_exchange_member_id = tm.member_id
           JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
           UNION
-          SELECT smi.selected_exchange_member_id AS member_id, nd.enrollment_id
-          FROM scheduled_meal_items smi
+          SELECT tm.target_id, nd.enrollment_id
+          FROM target_members tm
+          JOIN scheduled_meal_items smi ON smi.selected_exchange_member_id = tm.member_id
           JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
           UNION
-          SELECT sub.from_member_id AS member_id, nd.enrollment_id
-          FROM meal_item_substitutions sub
+          SELECT tm.target_id, nd.enrollment_id
+          FROM target_members tm
+          JOIN meal_item_substitutions sub ON sub.from_member_id = tm.member_id
           JOIN scheduled_meal_items smi ON smi.id = sub.scheduled_meal_item_id
           JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
           UNION
-          SELECT sub.to_member_id AS member_id, nd.enrollment_id
-          FROM meal_item_substitutions sub
+          SELECT tm.target_id, nd.enrollment_id
+          FROM target_members tm
+          JOIN meal_item_substitutions sub ON sub.to_member_id = tm.member_id
           JOIN scheduled_meal_items smi ON smi.id = sub.scheduled_meal_item_id
           JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
-        ) links ON links.member_id = fem.id
-        WHERE fem.group_version_id = ANY($1::uuid[])
+        ) links
       `;
-    case 'food':
-      return `
-        SELECT DISTINCT alt.food_version_id AS target_id, links.enrollment_id
-        FROM food_exchange_members fem
-        JOIN food_exchange_members alt ON alt.group_version_id = fem.group_version_id
-        JOIN (
-          SELECT mi.default_exchange_member_id AS member_id, pe.id AS enrollment_id
-          FROM meal_items mi
-          JOIN meal_slots ms ON ms.default_meal_version_id = mi.meal_version_id
-          JOIN nutrition_template_days ntd ON ntd.id = ms.template_day_id
-          JOIN program_versions pv ON pv.nutrition_plan_version_id = ntd.nutrition_plan_version_id
-          JOIN program_enrollments pe ON pe.program_version_id = pv.id
-          UNION
-          SELECT mi.default_exchange_member_id AS member_id, nd.enrollment_id
-          FROM meal_items mi
-          JOIN scheduled_meals sm
-            ON sm.selected_meal_version_id = mi.meal_version_id
-            OR sm.original_meal_version_id = mi.meal_version_id
-          JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
-          UNION
-          SELECT smi.original_exchange_member_id AS member_id, nd.enrollment_id
-          FROM scheduled_meal_items smi
-          JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
-          JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
-          UNION
-          SELECT smi.selected_exchange_member_id AS member_id, nd.enrollment_id
-          FROM scheduled_meal_items smi
-          JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
-          JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
-          UNION
-          SELECT sub.from_member_id AS member_id, nd.enrollment_id
-          FROM meal_item_substitutions sub
-          JOIN scheduled_meal_items smi ON smi.id = sub.scheduled_meal_item_id
-          JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
-          JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
-          UNION
-          SELECT sub.to_member_id AS member_id, nd.enrollment_id
-          FROM meal_item_substitutions sub
-          JOIN scheduled_meal_items smi ON smi.id = sub.scheduled_meal_item_id
-          JOIN scheduled_meals sm ON sm.id = smi.scheduled_meal_id
-          JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
-        ) links ON links.member_id = fem.id
-        WHERE alt.food_version_id = ANY($1::uuid[])
-      `;
+    }
   }
 }
 
@@ -295,13 +273,15 @@ export async function getLibraryEnrollmentStats(
     `WITH linked AS (
        ${enrollmentLinksCte(kind)}
      ),
-     enrollment_bounds AS (
+     distinct_enrollments AS (
+       SELECT DISTINCT enrollment_id FROM linked
+     ),
+     per_enrollment_bounds AS (
        SELECT
-         l.target_id,
          pe.id AS enrollment_id,
          pe.starts_on,
          pe.ended_at,
-         (now() AT TIME ZONE pe.timezone)::date AS local_today,
+         (now() AT TIME ZONE COALESCE(up.timezone, pe.timezone))::date AS local_today,
          GREATEST(
            (pe.starts_on + GREATEST(npv.duration_days - 1, 0)),
            (
@@ -320,10 +300,16 @@ export async function getLibraryEnrollmentStats(
              ) * 28
            )
          ) AS expected_end_date
-       FROM linked l
-       JOIN program_enrollments pe ON pe.id = l.enrollment_id
+       FROM distinct_enrollments de
+       JOIN program_enrollments pe ON pe.id = de.enrollment_id
+       LEFT JOIN user_profiles up ON up.user_id = pe.user_id
        JOIN program_versions pv ON pv.id = pe.program_version_id
        JOIN nutrition_plan_versions npv ON npv.id = pv.nutrition_plan_version_id
+     ),
+     enrollment_bounds AS (
+       SELECT l.target_id, peb.*
+       FROM linked l
+       JOIN per_enrollment_bounds peb ON peb.enrollment_id = l.enrollment_id
      ),
      active_bounds AS (
        SELECT *

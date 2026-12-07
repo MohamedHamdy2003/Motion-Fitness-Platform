@@ -113,15 +113,18 @@ export class ActivityService {
     milliliters: number,
     overrideTimezone?: string,
   ) {
-    const { today } = await this.settings(userId, this.db, overrideTimezone);
     const [log] = await query(
       this.db,
       `
-      INSERT INTO water_logs(id,user_id,local_date,milliliters) VALUES($1,$2,$3,$4)
+      INSERT INTO water_logs(id,user_id,local_date,milliliters)
+      SELECT $1, p.user_id, (now() AT TIME ZONE COALESCE($3::text, p.timezone))::date, $4
+      FROM user_profiles p
+      WHERE p.user_id=$2
       RETURNING id,local_date::text AS date,milliliters,created_at AS "createdAt"
     `,
-      [randomUUID(), userId, today, milliliters],
+      [randomUUID(), userId, overrideTimezone ?? null, milliliters],
     );
+    if (!log) throw new ApiError('NOT_FOUND', 404);
     return log;
   }
 

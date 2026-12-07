@@ -1,6 +1,6 @@
 import { query } from '../../infrastructure/database/query';
 import { Inject, Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import {
   S3Client,
   PutObjectCommand,
@@ -170,7 +170,11 @@ export class MediaService {
     };
   }
 
-  async updateMetadata(id: string, metadata: MediaMetadataInput) {
+  async updateMetadata(
+    id: string,
+    metadata: MediaMetadataInput,
+    db: DataSource | EntityManager = this.db,
+  ) {
     const sets: string[] = [];
     const params: unknown[] = [id];
     const push = (col: string, val: unknown) => {
@@ -191,7 +195,7 @@ export class MediaService {
       push('thumbnail_media_id', metadata.thumbnailMediaId);
     if (!sets.length) return;
     await query(
-      this.db,
+      db,
       `UPDATE media_assets SET ${sets.join(',')} WHERE id=$1 AND NOT library_archived`,
       params,
     );
@@ -348,13 +352,16 @@ export class MediaService {
       ],
     );
     if (!updated) {
-      await this.erase(finalKey);
+      await this.erase(finalKey).catch(() => undefined);
       const [current] = await query(
         this.db,
-        `SELECT a.id,a.mime,a.size FROM media_assets a WHERE a.id=$1 AND (a.owner_user_id=$2 OR (a.library_asset AND a.owner_user_id IS NULL)) AND a.status='READY' AND NOT a.library_archived`,
+        `SELECT a.id,a.mime,a.size,a.status,a.library_archived FROM media_assets a WHERE a.id=$1 AND (a.owner_user_id=$2 OR (a.library_asset AND a.owner_user_id IS NULL))`,
         [id, userId],
       );
-      if (!current) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
+      if (!current || current.library_archived)
+        throw new ApiError('NOT_FOUND', 404);
+      if (current.status !== 'READY')
+        throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
       return {
         id,
         status: 'READY',
@@ -373,7 +380,7 @@ export class MediaService {
               th.storage_key AS thumbnail_storage_key
        FROM media_assets m
        LEFT JOIN media_assets th
-         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND th.library_asset AND NOT th.library_archived
        WHERE m.id=$1`,
       [id],
     );
@@ -413,7 +420,7 @@ export class MediaService {
               th.storage_key AS thumbnail_storage_key
        FROM media_assets m
        LEFT JOIN media_assets th
-         ON th.id=m.thumbnail_media_id AND th.status='READY' AND NOT th.library_archived
+         ON th.id=m.thumbnail_media_id AND th.status='READY' AND th.library_asset AND NOT th.library_archived
        WHERE m.id=$1 AND m.owner_user_id IS NOT DISTINCT FROM $2::uuid
          AND NOT m.library_archived AND m.library_asset=($2::uuid IS NULL)`,
       [id, userId],

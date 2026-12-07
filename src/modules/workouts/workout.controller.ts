@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
+import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
 import {
   exerciseCompletionInput,
   workoutSetInput,
@@ -32,7 +33,11 @@ export class WorkoutController {
 
   @Post('days/:dayId/start')
   start(@Req() req: ApiRequest, @Param('dayId') dayId: string) {
-    return this.workouts.start(req.principal.userId, parse(uuid, dayId));
+    return this.workouts.start(
+      req.principal.userId,
+      parse(uuid, dayId),
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Get(':sessionId')

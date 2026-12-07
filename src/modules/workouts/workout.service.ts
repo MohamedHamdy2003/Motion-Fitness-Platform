@@ -51,8 +51,18 @@ export class WorkoutService {
     return session;
   }
 
-  private async ready(manager: EntityManager, userId: string, dayId: string) {
-    const assessment = await this.fitting.current(userId, dayId, manager);
+  private async ready(
+    manager: EntityManager,
+    userId: string,
+    dayId: string,
+    overrideTimezone?: string,
+  ) {
+    const assessment = await this.fitting.current(
+      userId,
+      dayId,
+      manager,
+      overrideTimezone,
+    );
     if (
       !['NOT_REQUIRED', 'READY', 'NEEDS_REVIEW'].includes(assessment.status)
     ) {
@@ -78,17 +88,17 @@ export class WorkoutService {
     };
   }
 
-  async start(userId: string, dayId: string) {
-    await this.fitting.evaluate(userId, dayId);
+  async start(userId: string, dayId: string, overrideTimezone?: string) {
+    await this.fitting.evaluate(userId, dayId, false, overrideTimezone);
     return this.withUser(userId, async (manager) => {
       const [day] = await query(
         manager,
         `SELECT sd.status,sd.exemption_fitting_run_id AS "assessmentRunId",
-           sd.local_date<=(now() AT TIME ZONE COALESCE(up.timezone,e.timezone))::date AS due,pd.kind
+           sd.local_date<=(now() AT TIME ZONE COALESCE($3::text,up.timezone,e.timezone))::date AS due,pd.kind
          FROM scheduled_days sd JOIN program_enrollments e ON e.id=sd.enrollment_id
          LEFT JOIN user_profiles up ON up.user_id=e.user_id
          JOIN plan_days pd ON pd.id=sd.plan_day_id WHERE sd.id=$1 AND e.user_id=$2 AND e.ended_at IS NULL`,
-        [dayId, userId],
+        [dayId, userId, overrideTimezone ?? null],
       );
       if (!day) throw new ApiError('NOT_FOUND', 404);
       if (day.status === 'EXEMPT') {
@@ -110,6 +120,7 @@ export class WorkoutService {
         manager,
         userId,
         dayId,
+        overrideTimezone,
       );
       if (
         assessment.runId &&
@@ -200,11 +211,14 @@ export class WorkoutService {
     manager: EntityManager,
     userId: string,
     sessionId: string,
+    existingSession?: Awaited<ReturnType<WorkoutService['session']>>,
   ) {
-    const session = await this.session(manager, userId, sessionId);
+    const session =
+      existingSession ?? (await this.session(manager, userId, sessionId));
     const exerciseRows = await query(
       manager,
       `SELECT we.id,er.content->>'title' AS title,we.set_count AS "setCount",we.position,
+          we.duration_seconds AS "durationSeconds",
           (mc.workout_exercise_id IS NOT NULL) AS manual
        FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
        LEFT JOIN workout_manual_completions mc ON mc.workout_exercise_id=we.id AND mc.session_id=$2
@@ -224,19 +238,23 @@ export class WorkoutService {
       sets.push(log);
       setsByExercise.set(workoutExerciseId, sets);
     }
-    const exercises = exerciseRows.map(({ manual, ...exercise }) => {
-      const sets = setsByExercise.get(exercise.id) ?? [];
-      return {
-        ...exercise,
-        completion: manual
-          ? 'MANUAL'
-          : sets.filter((set) => set.status === 'COMPLETED').length ===
-              exercise.setCount
-            ? 'SETS'
-            : null,
-        sets,
-      };
-    });
+    const durationByExercise = new Map<string, number | null>();
+    const exercises = exerciseRows.map(
+      ({ manual, durationSeconds, ...exercise }) => {
+        durationByExercise.set(exercise.id, durationSeconds ?? null);
+        const sets = setsByExercise.get(exercise.id) ?? [];
+        return {
+          ...exercise,
+          completion: manual
+            ? 'MANUAL'
+            : sets.filter((set) => set.status === 'COMPLETED').length ===
+                exercise.setCount
+              ? 'SETS'
+              : null,
+          sets,
+        };
+      },
+    );
     const completedSets = logs.filter((set) => set.status === 'COMPLETED');
     return {
       id: session.id,
@@ -256,8 +274,11 @@ export class WorkoutService {
           (exercise) => exercise.completion !== null,
         ).length,
         isPartial:
-          completedSets.some((set) => set.actualReps === null) ||
-          exercises.some((exercise) => exercise.completion === 'MANUAL'),
+          completedSets.some((set) =>
+            durationByExercise.get(set.workoutExerciseId) !== null
+              ? set.durationSeconds === null
+              : set.actualReps === null,
+          ) || exercises.some((exercise) => exercise.completion === 'MANUAL'),
       },
     };
   }
@@ -362,7 +383,7 @@ export class WorkoutService {
   finish(userId: string, sessionId: string) {
     return this.withUser(userId, async (manager) => {
       const session = await this.session(manager, userId, sessionId);
-      const result = await this.read(manager, userId, sessionId);
+      const result = await this.read(manager, userId, sessionId, session);
       if (session.status === 'COMPLETED') return result;
       this.assertEditable(session);
       const { assessment, decisions } = await this.ready(

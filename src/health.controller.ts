@@ -26,7 +26,7 @@ export class HealthController {
       databaseLatencyMs = Date.now() - dbStart;
       const [lookup] = await query(
         this.db,
-        `SELECT code FROM roles WHERE code='USER'`,
+        `SELECT code FROM roles WHERE code='USER' AND active`,
       );
       if (!lookup) throw Error();
       if (!this.migrationsVerified) {

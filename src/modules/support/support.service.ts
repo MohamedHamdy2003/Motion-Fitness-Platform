@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { z } from 'zod';
-import { ApiError } from '../../common/http';
+import { ApiError, escapeLike } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import {
   adminFaqCreateInput,
@@ -35,7 +35,7 @@ export class SupportService {
   constructor(@Inject(DataSource) private readonly db: DataSource) {}
 
   async listPublicFaq(filters: z.infer<typeof faqPublicQuery>) {
-    const search = filters.q ? `%${filters.q}%` : null;
+    const search = filters.q ? `%${escapeLike(filters.q)}%` : null;
     const rows = await query(
       this.db,
       `SELECT id, category,
@@ -46,8 +46,8 @@ export class SupportService {
        WHERE active
          AND ($1::text IS NULL OR lower(category) = lower($1))
          AND ($2::text IS NULL
-              OR question_ar ILIKE $2 OR answer_ar ILIKE $2
-              OR question_en ILIKE $2 OR answer_en ILIKE $2)
+              OR question_ar ILIKE $2 ESCAPE '\\' OR answer_ar ILIKE $2 ESCAPE '\\'
+              OR question_en ILIKE $2 ESCAPE '\\' OR answer_en ILIKE $2 ESCAPE '\\')
        ORDER BY display_order ASC, created_at ASC`,
       [filters.category ?? null, search],
     );
@@ -126,7 +126,7 @@ export class SupportService {
       const [doc] = await query(
         manager,
         `SELECT id, type, version, locale, title
-         FROM legal_documents WHERE id=$1`,
+         FROM legal_documents WHERE id=$1 AND active FOR SHARE`,
         [documentId],
       );
       if (!doc) throw new ApiError('NOT_FOUND', 404);
@@ -167,9 +167,9 @@ export class SupportService {
       conditions.push('NOT active');
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(question_ar ILIKE $${params.length} OR answer_ar ILIKE $${params.length} OR question_en ILIKE $${params.length} OR answer_en ILIKE $${params.length})`,
+        `(question_ar ILIKE $${params.length} ESCAPE '\\' OR answer_ar ILIKE $${params.length} ESCAPE '\\' OR question_en ILIKE $${params.length} ESCAPE '\\' OR answer_en ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
@@ -289,9 +289,9 @@ export class SupportService {
       conditions.push(`locale = $${params.length}`);
     }
     if (filters.search) {
-      params.push(`%${filters.search}%`);
+      params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
-        `(title ILIKE $${params.length} OR version ILIKE $${params.length})`,
+        `(title ILIKE $${params.length} ESCAPE '\\' OR version ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
 
@@ -327,6 +327,11 @@ export class SupportService {
 
   async createAdminLegal(input: z.infer<typeof adminLegalCreateInput>) {
     return this.db.transaction(async (manager) => {
+      await query(
+        manager,
+        `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+        [`legal:${input.type}:${input.locale}`],
+      );
       let version = input.version?.trim();
       if (!version) {
         const existing = await query(

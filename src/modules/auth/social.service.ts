@@ -207,7 +207,16 @@ export class SocialService {
           );
       } else {
         const email =
-          typeof claims.email === 'string' ? claims.email.toLowerCase() : null;
+          typeof claims.email === 'string'
+            ? claims.email.trim().toLowerCase() || null
+            : null;
+        if (email) {
+          await query(
+            m,
+            `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`,
+            ['email:' + email],
+          );
+        }
         const [collision] = email
           ? await query(m, `SELECT id FROM users WHERE email_normalized=$1`, [
               email,
