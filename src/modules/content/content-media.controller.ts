@@ -12,9 +12,16 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { AuthGuard } from '../../common/auth.guard';
-import { ApiError, ApiRequest, empty, parse, uuid } from '../../common/http';
+import {
+  ApiError,
+  ApiRequest,
+  empty,
+  escapeLike,
+  parse,
+  uuid,
+} from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import {
   MAX_LIBRARY_IMAGE_BYTES,
@@ -81,15 +88,21 @@ const USED_BY_EXERCISES_SQL = `COALESCE(
       SELECT DISTINCT ON (e.id)
         e.id,
         e.slug,
+        e.archived,
         COALESCE(er.content->>'title', e.slug) AS title
       FROM exercise_revisions er
       JOIN exercises e ON e.id = er.exercise_id
-      WHERE er.media_id = m.id AND NOT e.archived
+      WHERE er.media_id = m.id AND e.deleted_at IS NULL AND er.deleted_at IS NULL
       ORDER BY e.id, er.version DESC
     ) u
   ),
   '[]'::json
 ) AS used_by_exercises`;
+
+const ACTIVE_USAGE_COUNT_SQL = `(
+  (SELECT count(*)::int FROM exercise_revisions er JOIN exercises e ON e.id = er.exercise_id WHERE er.media_id = m.id AND er.deleted_at IS NULL AND e.deleted_at IS NULL) +
+  (SELECT count(*)::int FROM food_versions fv JOIN foods f ON f.id = fv.food_id WHERE fv.media_id = m.id AND fv.deleted_at IS NULL AND f.deleted_at IS NULL)
+) AS usage_count`;
 
 function normalizeMetadata(input: MediaMetadataInput): MediaMetadataInput {
   const out: MediaMetadataInput = {};
@@ -137,16 +150,18 @@ export class ContentMediaController {
   private async ensureValidThumbnail(
     thumbnailId: string | null | undefined,
     selfId?: string,
+    manager?: EntityManager,
   ) {
     if (!thumbnailId) return;
     if (selfId && thumbnailId === selfId) {
       throw new ApiError('INVALID_THUMBNAIL', 422);
     }
+    const lockSql = manager ? ' FOR SHARE' : '';
     const [thumb] = await query(
-      this.db,
+      manager ?? this.db,
       `SELECT id FROM media_assets
        WHERE id=$1 AND library_asset AND NOT library_archived
-         AND status='READY' AND owner_user_id IS NULL AND mime LIKE 'image/%'`,
+         AND status='READY' AND owner_user_id IS NULL AND mime LIKE 'image/%'${lockSql}`,
       [thumbnailId],
     );
     if (!thumb) throw new ApiError('CONTENT_MEDIA_NOT_READY', 422);
@@ -177,10 +192,7 @@ export class ContentMediaController {
               m.title,m.description,m.muscle_groups,m.equipment,
               m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
               th.storage_key AS thumbnail_storage_key,
-              (
-                (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
-                (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
-              ) AS usage_count,
+              ${ACTIVE_USAGE_COUNT_SQL},
               ${USED_BY_EXERCISES_SQL}
        FROM media_assets m
        LEFT JOIN media_assets th
@@ -248,9 +260,9 @@ export class ContentMediaController {
       where.push(`m.mime LIKE 'image/%'`);
     }
     if (q.search) {
-      params.push(`%${q.search}%`);
+      params.push(`%${escapeLike(q.search)}%`);
       where.push(
-        `(COALESCE(m.title,'') ILIKE $${params.length} OR COALESCE(m.description,'') ILIKE $${params.length})`,
+        `(COALESCE(m.title,'') ILIKE $${params.length} ESCAPE '\\' OR COALESCE(m.description,'') ILIKE $${params.length} ESCAPE '\\')`,
       );
     }
     if (q.muscleGroup) {
@@ -269,10 +281,7 @@ export class ContentMediaController {
               m.title,m.description,m.muscle_groups,m.equipment,
               m.duration_seconds,m.width,m.height,m.thumbnail_media_id,
               th.storage_key AS thumbnail_storage_key,
-              (
-                (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=m.id) +
-                (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=m.id)
-              ) AS usage_count,
+              ${ACTIVE_USAGE_COUNT_SQL},
               ${USED_BY_EXERCISES_SQL}
        FROM media_assets m
        LEFT JOIN media_assets th
@@ -328,10 +337,7 @@ export class ContentMediaController {
     const asset = await this.media.get(null, id);
     const [usage] = await query(
       this.db,
-      `SELECT (
-         (SELECT count(*)::int FROM exercise_revisions er WHERE er.media_id=$1) +
-         (SELECT count(*)::int FROM food_versions fv WHERE fv.media_id=$1)
-       ) AS usage_count,
+      `SELECT ${ACTIVE_USAGE_COUNT_SQL},
        ${USED_BY_EXERCISES_SQL}
        FROM media_assets m WHERE m.id=$1`,
       [id],
@@ -354,48 +360,86 @@ export class ContentMediaController {
     id = parse(uuid, id);
     const rawMeta = parse(patchMetadataSchema, body);
     const meta = normalizeMetadata(rawMeta);
-    await this.ensureValidThumbnail(meta.thumbnailMediaId, id);
-    const [existing] = await query(
-      this.db,
-      `SELECT id FROM media_assets
-       WHERE id=$1 AND library_asset AND NOT library_archived
-         AND (owner_user_id IS NULL OR owner_user_id=$2)`,
-      [id, req.principal.userId],
-    );
-    if (!existing) throw new ApiError('NOT_FOUND', 404);
-    await this.media.updateMetadata(id, meta);
+    await this.db.transaction(async (m) => {
+      await this.ensureValidThumbnail(meta.thumbnailMediaId, id, m);
+      const [existing] = await query(
+        m,
+        `SELECT id FROM media_assets
+         WHERE id=$1 AND library_asset AND NOT library_archived
+           AND (owner_user_id IS NULL OR owner_user_id=$2)
+         FOR UPDATE`,
+        [id, req.principal.userId],
+      );
+      if (!existing) throw new ApiError('NOT_FOUND', 404);
+      await this.media.updateMetadata(id, meta, m);
+    });
     return this.getAssetMetadataRow(id);
   }
 
   @Delete(':id')
-  async archive(@Param('id') id: string, @Body() body: unknown) {
+  async archive(
+    @Req() req: ApiRequest,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
     parse(empty, body);
     id = parse(uuid, id);
-    return this.db.transaction(async (m) => {
+    const outcome = await this.db.transaction(async (m) => {
       const [asset] = await query(
         m,
-        `SELECT id, thumbnail_media_id
+        `SELECT id, status, owner_user_id, upload_key, storage_key, thumbnail_media_id
          FROM media_assets
-         WHERE id=$1 AND library_asset AND owner_user_id IS NULL
+         WHERE id=$1 AND library_asset
+           AND (owner_user_id IS NULL OR (owner_user_id=$2 AND status='PENDING'))
          FOR UPDATE`,
-        [id],
+        [id, req.principal.userId],
       );
       if (!asset) throw new ApiError('NOT_FOUND', 404);
       const refs = await query(
         m,
-        `SELECT id FROM exercise_revisions WHERE media_id=$1
+        `SELECT er.id
+         FROM exercise_revisions er
+         JOIN exercises e ON e.id = er.exercise_id
+         WHERE er.media_id=$1 AND er.deleted_at IS NULL AND e.deleted_at IS NULL
          UNION ALL
-         SELECT id FROM food_versions WHERE media_id=$1
+         SELECT fv.id
+         FROM food_versions fv
+         JOIN foods f ON f.id = fv.food_id
+         WHERE fv.media_id=$1 AND fv.deleted_at IS NULL AND f.deleted_at IS NULL
          UNION ALL
          SELECT id FROM media_assets WHERE thumbnail_media_id=$1 AND NOT library_archived`,
         [id],
       );
       if (refs.length) throw new ApiError('MEDIA_IN_USE', 409);
-      await query(
-        m,
-        `UPDATE media_assets SET library_archived=true WHERE id=$1`,
-        [id],
-      );
+
+      const isPending = asset.status === 'PENDING' && asset.owner_user_id;
+      const eraseKeys: string[] = [];
+      if (isPending) {
+        await query(m, `DELETE FROM media_assets WHERE id=$1`, [id]);
+        if (asset.upload_key) eraseKeys.push(String(asset.upload_key));
+      } else {
+        await query(
+          m,
+          `UPDATE media_assets SET library_archived=true WHERE id=$1`,
+          [id],
+        );
+        const [physicalRef] = await query(
+          m,
+          `SELECT EXISTS(
+             SELECT 1 FROM exercise_revisions WHERE media_id=$1
+             UNION ALL
+             SELECT 1 FROM food_versions WHERE media_id=$1
+           ) AS has_ref`,
+          [id],
+        );
+        if (!physicalRef?.has_ref) {
+          if (asset.storage_key) eraseKeys.push(String(asset.storage_key));
+          if (asset.upload_key && asset.upload_key !== asset.storage_key) {
+            eraseKeys.push(String(asset.upload_key));
+          }
+        }
+      }
+
       let archivedThumbnailId: string | undefined;
       if (asset.thumbnail_media_id) {
         const thumbRefs = await query(
@@ -403,9 +447,15 @@ export class ContentMediaController {
           `SELECT id FROM media_assets
            WHERE thumbnail_media_id=$1 AND id<>$2 AND NOT library_archived
            UNION ALL
-           SELECT id FROM exercise_revisions WHERE media_id=$1
+           SELECT er.id
+           FROM exercise_revisions er
+           JOIN exercises e ON e.id = er.exercise_id
+           WHERE er.media_id=$1 AND er.deleted_at IS NULL AND e.deleted_at IS NULL
            UNION ALL
-           SELECT id FROM food_versions WHERE media_id=$1`,
+           SELECT fv.id
+           FROM food_versions fv
+           JOIN foods f ON f.id = fv.food_id
+           WHERE fv.media_id=$1 AND fv.deleted_at IS NULL AND f.deleted_at IS NULL`,
           [asset.thumbnail_media_id, id],
         );
         if (!thumbRefs.length) {
@@ -414,17 +464,46 @@ export class ContentMediaController {
             `UPDATE media_assets
              SET library_archived=true
              WHERE id=$1 AND library_asset AND owner_user_id IS NULL AND NOT library_archived
-             RETURNING id`,
+             RETURNING id, storage_key, upload_key`,
             [asset.thumbnail_media_id],
           );
-          if (archivedThumb) archivedThumbnailId = archivedThumb.id;
+          if (archivedThumb) {
+            archivedThumbnailId = archivedThumb.id;
+            const [thumbPhys] = await query(
+              m,
+              `SELECT EXISTS(
+                 SELECT 1 FROM exercise_revisions WHERE media_id=$1
+                 UNION ALL
+                 SELECT 1 FROM food_versions WHERE media_id=$1
+               ) AS has_ref`,
+              [archivedThumb.id],
+            );
+            if (!thumbPhys?.has_ref) {
+              if (archivedThumb.storage_key)
+                eraseKeys.push(String(archivedThumb.storage_key));
+              if (
+                archivedThumb.upload_key &&
+                archivedThumb.upload_key !== archivedThumb.storage_key
+              ) {
+                eraseKeys.push(String(archivedThumb.upload_key));
+              }
+            }
+          }
         }
       }
       return {
-        id,
-        archived: true,
-        ...(archivedThumbnailId ? { archivedThumbnailId } : {}),
+        response: {
+          id,
+          archived: true,
+          ...(archivedThumbnailId ? { archivedThumbnailId } : {}),
+        },
+        eraseKeys,
       };
     });
+
+    for (const key of outcome.eraseKeys) {
+      await this.media.erase(key).catch(() => undefined);
+    }
+    return outcome.response;
   }
 }

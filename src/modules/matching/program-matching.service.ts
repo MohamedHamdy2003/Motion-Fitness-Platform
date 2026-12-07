@@ -92,7 +92,7 @@ export class ProgramMatchingService {
   private async userProfile(m: EntityManager, userId: string) {
     const [r] = await query(
       m,
-      `SELECT p.*,u.status AS account_status FROM user_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1`,
+      `SELECT p.*, p.date_of_birth::text AS date_of_birth, u.status AS account_status FROM user_profiles p JOIN users u ON u.id=p.user_id WHERE p.user_id=$1`,
       [userId],
     );
     if (!r || r.account_status !== 'ACTIVE')
@@ -365,12 +365,28 @@ export class ProgramMatchingService {
           fingerprint(p) === run.input_hash &&
           fingerprint(c) === fingerprint(run.candidates) &&
           (run.kind === 'SIMULATION' || active?.id === run.ruleset_id);
-        if (!valid)
+        if (!valid) {
           await query(
             m,
             `UPDATE recommendation_runs SET status='STALE',failure_code='MATCHING_INPUT_CHANGED',completed_at=now(),lease_token=NULL,lease_expires_at=NULL WHERE id=$1 AND lease_token=$2`,
             [run.id, token],
           );
+          const catalogOnlyChanged =
+            !!p &&
+            fingerprint(p) === run.input_hash &&
+            active?.id === run.ruleset_id &&
+            c.length > 0;
+          if (run.kind === 'USER' && run.user_id && catalogOnlyChanged) {
+            const [hasEnrollment] = await query(
+              m,
+              `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,
+              [run.user_id],
+            );
+            if (!hasEnrollment) {
+              await this.triggerUser(run.user_id, false, m);
+            }
+          }
+        }
         return !!valid;
       });
       if (!validBeforeCall) return true;
@@ -424,6 +440,22 @@ export class ProgramMatchingService {
             Date.now() - started,
           ],
         );
+        const catalogOnlyChanged =
+          stale &&
+          !!p &&
+          fingerprint(p) === run.input_hash &&
+          active?.id === run.ruleset_id &&
+          c.length > 0;
+        if (run.kind === 'USER' && run.user_id && catalogOnlyChanged) {
+          const [hasEnrollment] = await query(
+            m,
+            `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,
+            [run.user_id],
+          );
+          if (!hasEnrollment) {
+            await this.triggerUser(run.user_id, false, m);
+          }
+        }
         if (
           !stale &&
           run.kind === 'USER' &&

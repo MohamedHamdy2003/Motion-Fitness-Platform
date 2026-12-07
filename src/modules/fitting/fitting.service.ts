@@ -47,10 +47,11 @@ export class ExerciseFittingService {
     userId: string,
     dayId: string,
     retry = false,
+    overrideTimezone?: string,
   ): Promise<ExerciseFittingResult> {
     return this.db.transaction(async (m) => {
       await query(m, 'SELECT id FROM users WHERE id=$1 FOR UPDATE', [userId]);
-      return this.read(userId, dayId, m, true, retry);
+      return this.read(userId, dayId, m, true, retry, overrideTimezone);
     });
   }
 
@@ -59,19 +60,21 @@ export class ExerciseFittingService {
     userId: string,
     dayId: string,
     m: EntityManager,
+    overrideTimezone?: string,
   ): Promise<ExerciseFittingResult> {
-    return this.read(userId, dayId, m, false, false);
+    return this.read(userId, dayId, m, false, false, overrideTimezone);
   }
 
   private async snapshot(
     m: EntityManager,
     userId: string,
     dayId: string,
+    overrideTimezone?: string,
   ): Promise<DaySnapshot | undefined> {
     const [day] = await query(
       m,
       `
-      SELECT sd.local_date <= (now() AT TIME ZONE en.timezone)::date AS due,
+      SELECT sd.local_date <= (now() AT TIME ZONE COALESCE($3::text, up.timezone, en.timezone))::date AS due,
         sd.status AS state,
         sd.exemption_fitting_run_id AS "exemptionRunId",
         sd.completion_fitting_run_id AS "completionRunId",
@@ -90,11 +93,12 @@ export class ExerciseFittingService {
         WHERE we.workout_revision_id=pd.workout_revision_id AND er.status='PUBLISHED'), '[]'::jsonb) AS exercises
       FROM scheduled_days sd
       JOIN program_enrollments en ON en.id=sd.enrollment_id AND en.user_id=$1 AND en.ended_at IS NULL
+      LEFT JOIN user_profiles up ON up.user_id=en.user_id
       JOIN users u ON u.id=en.user_id AND u.status='ACTIVE' AND u.verified_at IS NOT NULL
       JOIN user_restriction_states rs ON rs.user_id=u.id
       JOIN plan_days pd ON pd.id=sd.plan_day_id
       WHERE sd.id=$2`,
-      [userId, dayId],
+      [userId, dayId, overrideTimezone ?? null],
     );
     return day;
   }
@@ -136,24 +140,21 @@ export class ExerciseFittingService {
     m: EntityManager,
     enqueue: boolean,
     retry = false,
+    overrideTimezone?: string,
   ): Promise<ExerciseFittingResult> {
-    const day = await this.snapshot(m, userId, dayId);
+    const day = await this.snapshot(m, userId, dayId, overrideTimezone);
     if (!day) throw new ApiError('NOT_FOUND', 404);
     if (!day.due) throw new ApiError('WORKOUT_DAY_NOT_DUE', 409);
 
     if (day.state === 'COMPLETED') {
-      const [retained] = day.completionRunId
-        ? await query(
-            m,
-            `SELECT * FROM daily_fitting_runs WHERE id=$1 AND scheduled_day_id=$2`,
-            [day.completionRunId, dayId],
-          )
-        : await query(
-            m,
-            `SELECT * FROM daily_fitting_runs WHERE scheduled_day_id=$1 AND status IN ('READY','NEEDS_REVIEW') ORDER BY completed_at DESC,id DESC LIMIT 1`,
-            [dayId],
-          );
-      if (retained) return this.result(retained);
+      if (day.completionRunId) {
+        const [retained] = await query(
+          m,
+          `SELECT * FROM daily_fitting_runs WHERE id=$1 AND scheduled_day_id=$2`,
+          [day.completionRunId, dayId],
+        );
+        if (retained) return this.result(retained);
+      }
       return this.unrestrictedResult(day.exercises);
     }
 
@@ -222,12 +223,7 @@ export class ExerciseFittingService {
   }
 
   private matches(run: Run, day: DaySnapshot | undefined) {
-    if (
-      !day ||
-      !day.due ||
-      day.state === 'COMPLETED' ||
-      day.kind !== 'TRAINING'
-    )
+    if (!day || day.state === 'COMPLETED' || day.kind !== 'TRAINING')
       return null;
     const parsed = this.input(day);
     if (

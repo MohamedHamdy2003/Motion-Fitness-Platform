@@ -395,12 +395,12 @@ export class AnalyticsService
         `SELECT
            (SELECT count(*)::integer FROM users u WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_code='ADMIN')) AS "totalUsers",
            (SELECT count(*)::integer FROM users u WHERE u.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=u.id AND ur.role_code='ADMIN')) AS "activeUsers",
-           (SELECT count(*)::integer FROM user_profiles WHERE onboarded_at IS NOT NULL) AS "onboardedUsers",
-           (SELECT count(*)::integer FROM program_enrollments WHERE ended_at IS NULL) AS "activeEnrollments",
-           (SELECT count(DISTINCT program_id)::integer FROM program_versions WHERE status='PUBLISHED' AND deleted_at IS NULL) AS "publishedPrograms",
-           (SELECT count(*)::integer FROM workout_sessions WHERE status='COMPLETED' AND completed_at >= now() - ($1 * interval '1 day')) AS "completedWorkouts",
-           (SELECT count(*)::integer FROM scheduled_meals WHERE status='COMPLETED' AND completed_at >= now() - ($1 * interval '1 day')) AS "completedMeals",
-           (SELECT count(*)::integer FROM user_check_ins WHERE created_at >= now() - ($1 * interval '1 day')) AS "checkIns"`,
+           (SELECT count(*)::integer FROM user_profiles up WHERE up.onboarded_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=up.user_id AND ur.role_code='ADMIN')) AS "onboardedUsers",
+           (SELECT count(*)::integer FROM program_enrollments pe WHERE pe.ended_at IS NULL AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=pe.user_id AND ur.role_code='ADMIN')) AS "activeEnrollments",
+           (SELECT count(DISTINCT pv.program_id)::integer FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE pv.status='PUBLISHED' AND pv.deleted_at IS NULL AND p.deleted_at IS NULL AND NOT p.archived) AS "publishedPrograms",
+           (SELECT count(*)::integer FROM workout_sessions ws WHERE ws.status='COMPLETED' AND ws.completed_at >= now() - ($1 * interval '1 day') AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=ws.user_id AND ur.role_code='ADMIN')) AS "completedWorkouts",
+           (SELECT count(*)::integer FROM scheduled_meals sm JOIN nutrition_days nd ON nd.id=sm.nutrition_day_id JOIN program_enrollments pe ON pe.id=nd.enrollment_id WHERE sm.status='COMPLETED' AND sm.completed_at >= now() - ($1 * interval '1 day') AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=pe.user_id AND ur.role_code='ADMIN')) AS "completedMeals",
+           (SELECT count(*)::integer FROM user_check_ins uc WHERE uc.created_at >= now() - ($1 * interval '1 day') AND NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id=uc.user_id AND ur.role_code='ADMIN')) AS "checkIns"`,
         [days],
       ),
       query(

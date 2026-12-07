@@ -311,19 +311,60 @@ export function validateProgram(form) {
         };
       }
       for (const [dayIndex, day] of week.days.entries()) {
-        if (
-          day.kind === 'TRAINING' &&
-          (!day.workout.title.trim() ||
+        if (day.kind === 'TRAINING') {
+          if (
+            !day.workout.title.trim() ||
             !day.workout.description.trim() ||
             !day.workout.exercises.length ||
-            day.workout.exercises.some((entry) => !entry.exerciseRevisionId))
-        ) {
-          return {
-            ...where,
-            day: dayIndex,
-            section: 'workout',
-            message: `أضف عنوان التمرين والتعليمات وتمريناً واحداً على الأقل في اليوم ${dayIndex + 1}.`,
-          };
+            day.workout.exercises.some((entry) => !entry.exerciseRevisionId)
+          ) {
+            return {
+              ...where,
+              day: dayIndex,
+              section: 'workout',
+              message: `أضف عنوان التمرين والتعليمات وتمريناً واحداً على الأقل في اليوم ${dayIndex + 1}.`,
+            };
+          }
+          const badPrescription = day.workout.exercises.find((entry) => {
+            const sets = Number(entry.setCount);
+            const rest = Number(entry.restSeconds);
+            const repsMin =
+              entry.repsMin === '' || entry.repsMin == null
+                ? null
+                : Number(entry.repsMin);
+            const repsMax =
+              entry.repsMax === '' || entry.repsMax == null
+                ? null
+                : Number(entry.repsMax);
+            const dur =
+              entry.durationSeconds === '' || entry.durationSeconds == null
+                ? null
+                : Number(entry.durationSeconds);
+            if (!Number.isInteger(sets) || sets < 1) return true;
+            if (!Number.isInteger(rest) || rest < 0) return true;
+            if (dur !== null) {
+              return !Number.isInteger(dur) || dur < 1;
+            }
+            if (
+              repsMin === null ||
+              repsMax === null ||
+              !Number.isInteger(repsMin) ||
+              !Number.isInteger(repsMax) ||
+              repsMin < 1 ||
+              repsMax < repsMin
+            ) {
+              return true;
+            }
+            return false;
+          });
+          if (badPrescription) {
+            return {
+              ...where,
+              day: dayIndex,
+              section: 'workout',
+              message: `راجع قيم المجموعات والتكرارات/المدة (يجب أن تكون أعداداً صحيحة موجبة، والحد الأقصى للتكرارات أكبر أو يساوي الأدنى) في اليوم ${dayIndex + 1}.`,
+            };
+          }
         }
         if (
           day.meals.some(

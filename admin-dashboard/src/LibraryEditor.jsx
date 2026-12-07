@@ -24,6 +24,11 @@ import {
   VideoPreviewModal,
   VideoUploadModal,
 } from './VideosStudio';
+import {
+  OutdatedReferencesBanner,
+  VersionDeleteDialog,
+  formatOldVersionsAr,
+} from './VersionDeleteDialog';
 
 const emptyMealItem = () => ({ memberId: '', exchangeUnits: 1 });
 const emptyFoodIngredient = () => ({ ingredientId: '', quantityG: 100 });
@@ -240,9 +245,13 @@ function payload(kind, form, creating) {
         fatG100g: numOrNull(form.fatG100g),
         fiberG100g: numOrNull(form.fiberG100g),
         nutrientSource: {
-          title: form.sourceTitle,
-          reference: form.sourceReference,
-          licenseNotes: form.sourceLicense,
+          title: form.sourceTitle?.trim() || 'Motion Nutrition Library',
+          reference:
+            form.sourceReference?.trim() ||
+            'https://motionkw.tech/library/foods',
+          licenseNotes:
+            form.sourceLicense?.trim() ||
+            'Motion-authored food nutrition reference.',
         },
         mediaId: form.mediaId || null,
         ingredients: form.ingredients.map((i) => ({
@@ -286,11 +295,16 @@ const mapIngredientOption = (i) => ({
   label: `${i.title} (${i.verification_status === 'VERIFIED' ? 'موثّق' : 'غير موثّق'})`,
 });
 
-const mapExchangeMemberOption = (m) => ({
-  value: m.id,
-  label: `${m.food_title} · ${m.group_title}`,
-  status: m.status,
-});
+const mapExchangeMemberOption = (m) => {
+  const foodVer = m.food_version ? ` v${m.food_version}` : '';
+  const groupVer = m.group_version ? ` v${m.group_version}` : '';
+  const archivedTag = m.group_archived || m.food_archived ? ' (مؤرشف)' : '';
+  return {
+    value: m.id,
+    label: `${m.food_title}${foodVer} · ${m.group_title}${groupVer}${archivedTag}`,
+    status: m.status,
+  };
+};
 
 function mapMediaOption(file) {
   const kindLabel =
@@ -332,7 +346,7 @@ async function getOptions(api, kind, loadedItem) {
       fetchPage(api, '/admin/foods', {
         limit: 20,
         offset: 0,
-        extra: { includeArchived: 'false' },
+        extra: { includeArchived: 'false', preferPublished: 'true' },
       }),
       usedFoodIds.length
         ? fetchPage(api, '/admin/foods', {
@@ -451,6 +465,7 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState('');
   const [verify, setVerify] = useState(null);
+  const [busyAction, setBusyAction] = useState(null);
   const [reload, setReload] = useState(0);
   const dirty = Boolean(options && JSON.stringify(form) !== initial);
   const version = item?.versions?.[0];
@@ -461,7 +476,7 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
         limit: 20,
         offset: 0,
         search,
-        extra: { includeArchived: 'false' },
+        extra: { includeArchived: 'false', preferPublished: 'true' },
       });
       const mapped = res.items.map(mapFoodOption);
       setOptions((prev) =>
@@ -634,6 +649,8 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
         return;
       }
       let itemId = item?.id;
+      const wasNew = !itemId;
+      setBusyAction(action);
       if (action === 'publish')
         await api(`${base}/${itemId}/publish`, { method: 'POST', body: {} });
       else {
@@ -654,6 +671,16 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       setItem(result);
       setForm(next);
       setInitial(JSON.stringify(next));
+      if (wasNew && itemId && typeof window !== 'undefined') {
+        const curPath = window.location.pathname;
+        if (curPath.endsWith(`/${kind}/new`)) {
+          window.history.replaceState(
+            null,
+            '',
+            curPath.replace(/\/new$/, `/${encodeURIComponent(itemId)}`),
+          );
+        }
+      }
       setSuccess(
         action === 'publish'
           ? `تم نشر ${singular} بنجاح.`
@@ -665,8 +692,103 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       setError(reason);
     } finally {
       setSaving(false);
+      setBusyAction(null);
     }
   }
+
+  async function openDeleteDialog() {
+    setVerify('delete');
+    if (!item?.id) return;
+    try {
+      const fresh = await api(`${base}/${item.id}`);
+      setItem(fresh);
+    } catch {
+      // Keep cached versions if background refresh fails
+    }
+  }
+
+  async function archiveBeforeDelete() {
+    if (!item?.id) return;
+    setError(null);
+    setSuccess('');
+    setSaving(true);
+    setBusyAction('archive');
+    try {
+      await api(`${base}/${item.id}`, { method: 'DELETE', body: {} });
+      const fresh = await api(`${base}/${item.id}`);
+      const next = contentForm(kind, fresh);
+      setItem(fresh);
+      setForm(next);
+      setInitial(JSON.stringify(next));
+      onDirty(false);
+      setSuccess(
+        `تمت أرشفة ${singular} بنجاح. يمكنك الآن حذف الإصدارات غير المرتبطة بعناصر أو متدربين نشطين.`,
+      );
+    } catch (reason) {
+      setVerify(null);
+      setError(reason);
+    } finally {
+      setSaving(false);
+      setBusyAction(null);
+    }
+  }
+
+  async function deleteSelectedVersion(versionId) {
+    if (!item?.id || !versionId) return;
+    const deletingCurrent = versionId === version?.id;
+    setError(null);
+    setSuccess('');
+    setSaving(true);
+    setBusyAction('delete');
+    try {
+      const result = await api(`${base}/${item.id}/versions/${versionId}`, {
+        method: 'DELETE',
+        body: {},
+      });
+      setVerify(null);
+      if (result.deletedItem) {
+        onDirty(false);
+        onBack(
+          result.deletionMode === 'SOFT'
+            ? `تمت إزالة ${singular} وإخفاؤه من اللوحة مع الاحتفاظ بالسجل التاريخي للمتدربين السابقين.`
+            : `تم حذف الإصدار الأخير و${singular} نهائياً من قاعدة البيانات.`,
+        );
+        return;
+      }
+      const fresh = await api(`${base}/${item.id}`);
+      setItem(fresh);
+      if (deletingCurrent || !dirty) {
+        const next = contentForm(kind, fresh);
+        const freshOpts = await getOptions(api, kind, fresh).catch(() => null);
+        if (freshOpts) setOptions(freshOpts);
+        setForm(next);
+        setInitial(JSON.stringify(next));
+      }
+      setSuccess(
+        result.deletionMode === 'SOFT'
+          ? `تمت إزالة الإصدار ${result.version} وإخفاؤه مع الاحتفاظ بالسجل التاريخي.`
+          : `تم حذف الإصدار ${result.version} نهائياً من قاعدة البيانات.`,
+      );
+    } catch (reason) {
+      setError(reason);
+      setVerify(null);
+      if (item?.id) {
+        api(`${base}/${item.id}`)
+          .then((fresh) => setItem(fresh))
+          .catch(() => {});
+      }
+    } finally {
+      setSaving(false);
+      setBusyAction(null);
+    }
+  }
+
+  const supersededCount = (item?.versions || []).filter(
+    (entry) => entry.is_superseded,
+  ).length;
+  const cleanableOldCount = (item?.versions || []).filter(
+    (entry) => entry.is_superseded && entry.can_delete,
+  ).length;
 
   if (loading)
     return (
@@ -693,25 +815,48 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       </button>
       <header className="page-heading editor-heading">
         <div>
-          <h1>{item ? form.title : `إضافة ${singular} جديد`}</h1>
-          {item && (
-            <p className="editor-meta-line">
-              <Status
-                value={
-                  item.archived
-                    ? 'ARCHIVED'
-                    : isUnversioned
-                      ? 'PUBLISHED'
-                      : version?.status
-                }
-              />
-              {!isUnversioned && version && (
-                <span className="version">الإصدار {version.version}</span>
-              )}
-            </p>
-          )}
+          <div className="editor-title-row">
+            <h1>{item ? form.title : `إضافة ${singular} جديد`}</h1>
+            {item && (
+              <div className="editor-meta-line">
+                <Status
+                  value={
+                    item.archived
+                      ? 'ARCHIVED'
+                      : isUnversioned
+                        ? 'PUBLISHED'
+                        : version?.status
+                  }
+                />
+                {!isUnversioned && version && (
+                  <span className="version">الإصدار {version.version}</span>
+                )}
+                {!isUnversioned && supersededCount > 0 && (
+                  <span
+                    className="version-chip is-old"
+                    title="افتح نافذة الحذف لمراجعة الإصدارات القديمة وتنظيف غير المستخدم منها"
+                  >
+                    {formatOldVersionsAr(supersededCount)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
         </div>
         <div className="actions">
+          {item && !isUnversioned && (
+            <button
+              type="button"
+              className="button ghost-danger"
+              disabled={saving}
+              onClick={() => void openDeleteDialog()}
+            >
+              <Trash2 size={16} aria-hidden="true" />
+              <span>
+                {cleanableOldCount > 0 ? `حذف (${cleanableOldCount})` : 'حذف'}
+              </span>
+            </button>
+          )}
           {item && !item.archived && (
             <button
               type="button"
@@ -729,7 +874,11 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
               disabled={saving || Boolean(item && !dirty)}
               onClick={() => perform('save')}
             >
-              {saving ? 'جارٍ الحفظ…' : isUnversioned ? 'حفظ' : 'حفظ المسودة'}
+              {saving && busyAction === 'save'
+                ? 'جارٍ الحفظ…'
+                : isUnversioned
+                  ? 'حفظ'
+                  : 'حفظ المسودة'}
             </button>
           )}
           {!isUnversioned && version?.status === 'DRAFT' && !item.archived && (
@@ -746,6 +895,9 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       </header>
       <ErrorNotice error={error} />
       <Notice text={success} />
+      {!isUnversioned && (
+        <OutdatedReferencesBanner items={item?.outdated_references} />
+      )}
       {!isUnversioned && version?.status === 'PUBLISHED' && !item.archived && (
         <p className="inline-help">
           حفظ أي تعديل ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور
@@ -799,22 +951,38 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
           </div>
         </fieldset>
       </section>
-      {verify && (
-        <ConfirmDialog
-          title={
-            verify === 'archive'
-              ? `أرشفة هذا الـ ${singular}؟`
-              : `نشر هذا الـ ${singular}؟`
-          }
-          action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
-          destructive={verify === 'archive'}
+      {verify === 'delete' && item && !isUnversioned ? (
+        <VersionDeleteDialog
+          entityLabel={singular}
+          archived={Boolean(item.archived)}
+          currentVersionId={version?.id}
+          versions={item.versions || []}
+          busy={saving}
+          busyAction={busyAction}
           onCancel={() => setVerify(null)}
-          onConfirm={() => perform(verify)}
-        >
-          {verify === 'archive'
-            ? 'سيُزال هذا العنصر من المحتوى المتاح للاستخدام الجديد مع الاحتفاظ بنسخه السابقة.'
-            : 'سيصبح هذا الإصدار متاحاً للاستخدام داخل البرامج والوجبات بعد التحقق من بياناته.'}
-        </ConfirmDialog>
+          onArchive={() => void archiveBeforeDelete()}
+          onConfirmVersion={(versionId) =>
+            void deleteSelectedVersion(versionId)
+          }
+        />
+      ) : (
+        verify && (
+          <ConfirmDialog
+            title={
+              verify === 'archive'
+                ? `أرشفة هذا الـ ${singular}؟`
+                : `نشر هذا الـ ${singular}؟`
+            }
+            action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
+            destructive={verify === 'archive'}
+            onCancel={() => setVerify(null)}
+            onConfirm={() => perform(verify)}
+          >
+            {verify === 'archive'
+              ? 'سيُزال هذا العنصر من المحتوى المتاح للاستخدام الجديد مع الاحتفاظ بنسخه السابقة.'
+              : 'سيصبح هذا الإصدار متاحاً للاستخدام داخل البرامج والوجبات بعد التحقق من بياناته.'}
+          </ConfirmDialog>
+        )
       )}
     </>
   );
@@ -998,7 +1166,13 @@ function MediaPickerField({ value, items, onChange, onUploadImage }) {
       full
     >
       <div className="media-picker">
-        <VersionSelect value={value} items={items} onChange={onChange} />
+        <VersionSelect
+          value={value}
+          items={items}
+          onChange={onChange}
+          allowClear
+          clearLabel="بدون صورة"
+        />
         <input
           ref={inputRef}
           type="file"
@@ -1018,8 +1192,10 @@ function MediaPickerField({ value, items, onChange, onUploadImage }) {
       </div>
       {stats && (
         <small className="media-upload-stats" role="status">
-          تم الضغط والرفع بنجاح: {formatBytes(stats.originalSize)} ←{' '}
-          {formatBytes(stats.finalSize)}
+          تم الضغط والرفع بنجاح:{' '}
+          <bdi dir="ltr">
+            {formatBytes(stats.originalSize)} → {formatBytes(stats.finalSize)}
+          </bdi>
           {savedPercent > 0 ? ` (توفير ${savedPercent}%)` : ''}
         </small>
       )}

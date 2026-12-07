@@ -1,16 +1,24 @@
-function formatArabicDays(days) {
+function formatArabicDays(days, genitive = false) {
   const n = Number(days);
   if (!Number.isFinite(n) || n <= 0) return 'اليوم';
   if (n === 1) return 'يوم واحد';
-  if (n === 2) return 'يومان';
+  if (n === 2) return genitive ? 'يومين' : 'يومان';
   if (n <= 10) return `${n} أيام`;
   return `${n} يوماً`;
+}
+
+function formatArabicActiveItems(count) {
+  const n = Number(count);
+  if (n === 1) return 'عنصر واحد نشط';
+  if (n === 2) return 'عنصرين نشطين';
+  if (n <= 10) return `${n} عناصر نشطة`;
+  return `${n} عنصراً نشطاً`;
 }
 
 function formatArabicTrainees(count) {
   const n = Number(count);
   if (n === 1) return 'متدرب واحد نشط';
-  if (n === 2) return 'متدربان نشطان';
+  if (n === 2) return 'متدربين نشطين';
   if (n <= 10) return `${n} متدربين نشطين`;
   return `${n} متدرباً نشطاً`;
 }
@@ -31,25 +39,45 @@ function formatIsoDateAr(isoDate) {
 
 function formatActiveEnrollmentError(code, rawDetails) {
   if (
-    (code !== 'PROGRAM_IN_USE' && code !== 'PROGRAM_VERSION_IN_USE') ||
+    (code !== 'PROGRAM_IN_USE' &&
+      code !== 'PROGRAM_VERSION_IN_USE' &&
+      code !== 'CONTENT_VERSION_IN_USE') ||
     !rawDetails ||
-    typeof rawDetails !== 'object' ||
-    Number(rawDetails.activeEnrollments || 0) <= 0
+    typeof rawDetails !== 'object'
   ) {
     return null;
   }
   const target = code === 'PROGRAM_IN_USE' ? 'هذا البرنامج' : 'هذا الإصدار';
-  const countLabel = formatArabicTrainees(rawDetails.activeEnrollments);
-  const endDate = formatIsoDateAr(rawDetails.latestEnrollmentEndsOn);
-  const days = Number(rawDetails.daysRemaining);
-  if (endDate && Number.isFinite(days)) {
-    const timing =
-      days <= 0
-        ? `وينتهي أحدث تسجيل اليوم (${endDate})`
-        : `وينتهي أحدث تسجيل بعد ${formatArabicDays(days)} (${endDate})`;
-    return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}، ${timing}.`;
+  const refCount = Number(rawDetails.referencedByCount || 0);
+  const refSuffix =
+    refCount > 0
+      ? ` كما أنه ما زال مستخدماً في ${formatArabicActiveItems(refCount)} يجب تحديثها أو حذف إصداراتها القديمة قبل الحذف.`
+      : '';
+  if (Number(rawDetails.activeEnrollments || 0) > 0) {
+    const countLabel = formatArabicTrainees(rawDetails.activeEnrollments);
+    const endDate = formatIsoDateAr(rawDetails.latestEnrollmentEndsOn);
+    const unlockDate = formatIsoDateAr(rawDetails.earliestDeletableOn);
+    const hasDays =
+      rawDetails.daysRemaining !== null &&
+      rawDetails.daysRemaining !== undefined &&
+      Number.isFinite(Number(rawDetails.daysRemaining));
+    const days = hasDays ? Number(rawDetails.daysRemaining) : null;
+    if (endDate && days !== null) {
+      const timing =
+        days <= 0
+          ? `وينتهي أحدث تسجيل اليوم (${endDate})`
+          : days === 1
+            ? `وينتهي أحدث تسجيل اليوم (${endDate})`
+            : `وينتهي أحدث تسجيل بعد ${formatArabicDays(days, true)} (${endDate})`;
+      const unlockPart = unlockDate ? ` — يُتاح الحذف في ${unlockDate}` : '';
+      return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}، ${timing}${unlockPart}.${refSuffix}`;
+    }
+    return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}.${refSuffix}`;
   }
-  return `لا يمكن حذف ${target} حالياً لوجود ${countLabel}.`;
+  if (refCount > 0) {
+    return `لا يمكن حذف ${target} لأنه ما زال مستخدماً في ${formatArabicActiveItems(refCount)}. حدّثها للإصدار الأحدث أو احذف إصداراتها القديمة أولاً.`;
+  }
+  return null;
 }
 
 export class ApiError extends Error {
@@ -77,6 +105,10 @@ export class ApiError extends Error {
         'لا يمكن حذف هذا الملف لأنه مرتبط حالياً بتمرين أو وجبة أو كصورة مصغّرة لفيديو.',
       PROGRAM_MUST_BE_ARCHIVED:
         'لا يمكن حذف برنامج منشور مباشرةً. يرجى أرشفته أولاً لإيقاف ترشيحه للمتدربين الجدد.',
+      CONTENT_MUST_BE_ARCHIVED:
+        'لا يمكن حذف الإصدار المنشور النشط مباشرةً. يرجى أرشفة العنصر أولاً.',
+      CONTENT_VERSION_IN_USE:
+        'لا يمكن حذف هذا الإصدار حالياً لأنه مستخدم في عناصر أخرى أو مرتبط بمتدربين نشطين.',
       PROGRAM_IN_USE:
         'لا يمكن حذف هذا البرنامج حالياً لوجود متدربين مسجّلين فيه. يمكنك حذفه بعد انتهاء أحدث تسجيل.',
       PROGRAM_VERSION_IN_USE:
@@ -87,7 +119,71 @@ export class ApiError extends Error {
         'يوجد تعارض مع سجل حالي. تأكد من عدم تكرار المعرّف النصي (Slug).',
       NOT_FOUND: 'العنصر المطلوب غير موجود.',
       UNAUTHENTICATED: 'بيانات الدخول غير صحيحة أو انتهت الجلسة.',
+      SESSION_REVOKED: 'انتهت صلاحية هذه الجلسة. يرجى تسجيل الدخول مجدداً.',
+      INVALID_REFRESH_TOKEN: 'رمز تحديث الجلسة غير صالح أو منتهي الصلاحية.',
+      ACCOUNT_UNAVAILABLE: 'هذا الحساب غير متاح حالياً.',
       RATE_LIMITED: 'تم تجاوز الحد المسموح من المحاولات. حاول مجدداً بعد قليل.',
+      VALIDATION_ERROR:
+        'بعض البيانات المدخلة غير صالحة. راجع الحقول وأعد المحاولة.',
+      INTERNAL_ERROR: 'حدث خطأ غير متوقع على الخادم. حاول مجدداً بعد قليل.',
+      ALREADY_PUBLISHED: 'هذا الإصدار منشور بالفعل.',
+      CONTENT_ARCHIVED: 'هذا العنصر مؤرشف ولا يمكن تعديله.',
+      INGREDIENT_UNAVAILABLE:
+        'أحد المكوّنات المختارة غير موجود أو مؤرشف. اختر مكوّناً متاحاً.',
+      ALLERGEN_CODE_NOT_FOUND: 'أحد رموز الحساسية المختارة غير متاح أو معطّل.',
+      FOOD_VERSION_NOT_FOUND: 'إصدار الطعام المحدد غير موجود أو تم حذفه.',
+      FOOD_SECTION_NEEDS_ALTERNATIVES:
+        'لا يمكن نشر قسم التبادل قبل إضافة بديلين غذائيين على الأقل.',
+      FOOD_SECTION_FOOD_NOT_PUBLISHED:
+        'يجب نشر جميع الأطعمة داخل القسم قبل نشره.',
+      FOOD_SECTION_MEMBER_NOT_FOUND: 'العنصر الغذائي المحدد غير متاح.',
+      MEAL_SECTION_UNAVAILABLE: 'قسم الوجبة المحدد غير موجود أو مؤرشف.',
+      MEAL_NEEDS_ITEMS: 'أضف عنصراً غذائياً واحداً على الأقل قبل نشر الوجبة.',
+      MEAL_ITEM_NOT_PUBLISHED:
+        'يجب أن تكون جميع أقسام التبادل والأطعمة المستخدمة في الوجبة منشورة وغير مؤرشفة.',
+      PROGRAM_VERSION_IMMUTABLE:
+        'لا يمكن تعديل إصدار برنامج منشور مباشرةً. احفظ لإنتاج إصدار مسودة جديد.',
+      PROGRAM_HINT_APPROVAL_REQUIRED:
+        'يرجى حفظ وتفعيل تلميح البرنامج قبل نشره.',
+      PROGRAM_SCHEDULE_INCOMPLETE:
+        'يجب أن يحتوي كل يوم في البرنامج على وجبة واحدة على الأقل وجدول غذائي مطابق.',
+      PROGRAM_MEALS_UNPUBLISHED:
+        'يجب نشر جميع الوجبات المستخدمة في الجدول قبل نشر البرنامج.',
+      PROGRAM_EXERCISE_UNAVAILABLE:
+        'أحد التمارين المستخدمة في الجدول غير موجود أو مؤرشف أو غير منشور.',
+      PROGRAM_MEAL_UNAVAILABLE:
+        'إحدى الوجبات المستخدمة في الجدول غير موجودة أو مؤرشفة.',
+      PROGRAM_WORKOUTS_INCOMPLETE:
+        'يجب أن يحتوي كل يوم تدريبي على عنوان وتمرين واحد على الأقل.',
+      PROGRAM_WEEK_INVALID:
+        'يجب أن يحتوي كل أسبوع على 7 أيام وبعدد أيام التدريب المحدد.',
+      PROGRAM_WEEK_TRAINING_DAYS_INVALID:
+        'عدد أيام التدريب في أحد الأسابيع لا يطابق العدد المحدد للبرنامج.',
+      PROGRAM_PAIR_INVALID:
+        'يجب أن يكون إصدار البرنامج والجدول الغذائي في حالة مسودة قبل النشر.',
+      PROGRAM_NUTRITION_PAIR_INVALID:
+        'تعارض في ربط أيام البرنامج بالجدول الغذائي.',
+      AI_MATCHING_NOT_CONFIGURED:
+        'خدمة المطابقة بالذكاء الاصطناعي غير مُعدّة حالياً على الخادم.',
+      AI_MATCHING_UNAVAILABLE:
+        'خدمة المطابقة بالذكاء الاصطناعي غير متاحة مؤقتاً. حاول لاحقاً.',
+      AI_REWRITE_NOT_CONFIGURED:
+        'خدمة إعادة الصياغة بالذكاء الاصطناعي غير مُعدّة حالياً على الخادم.',
+      AI_REWRITE_UNAVAILABLE:
+        'خدمة إعادة الصياغة بالذكاء الاصطناعي غير متاحة مؤقتاً. حاول لاحقاً.',
+      AI_REWRITE_INVALID_OUTPUT:
+        'أرجعت خدمة الذكاء الاصطناعي استجابة غير صالحة. يرجى إعادة المحاولة.',
+      UPLOAD_NOT_FOUND: 'لم يتم العثور على الملف المرفوع في وحدة التخزين.',
+      STORAGE_INVALID_RESPONSE:
+        'تعذر التحقق من الملف لدى وحدة التخزين. حاول مجدداً.',
+      LEGAL_VERSION_EXISTS: 'يوجد إصدار مسجّل بالفعل بنفس الرقم لهذه الوثيقة.',
+      USER_DELETION_PENDING: 'هذا الحساب قيد الحذف بالفعل.',
+      CANNOT_MODIFY_ADMIN: 'لا يمكن تعديل حالة حساب مدير النظام.',
+      CANNOT_DELETE_ADMIN: 'لا يمكن حذف حساب مدير النظام.',
+      CHECK_IN_ALREADY_SUBMITTED:
+        'تم تسجيل المتابعة الدورية لهذا اليوم بالفعل.',
+      PROGRAM_CHANGE_STALE:
+        'التوصية المقترحة لم تعد محدّثة. يرجى إعادة تشغيل المطابقة.',
     };
     super(
       formatActiveEnrollmentError(body?.code, body?.details) ||
@@ -288,6 +384,9 @@ function createSession({
     } catch (error) {
       if (error.status !== 401) throw error;
       await refreshTokens(token);
+      if (closed || !tokens.accessToken) {
+        throw new Error('انتهت هذه الجلسة.');
+      }
       return request(path, { ...options, token: tokens.accessToken });
     }
   }
@@ -302,7 +401,7 @@ function createSession({
 
   async function signOut() {
     try {
-      await api('/auth/logout', { method: 'POST' });
+      await api('/auth/logout', { method: 'POST', body: {} });
       cleanup();
       clearStoredSession();
     } catch (error) {

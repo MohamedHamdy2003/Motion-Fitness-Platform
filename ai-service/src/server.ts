@@ -23,10 +23,9 @@ const configuredModel = rawModel
 
 const FALLBACK_MODELS = [
   'google/gemini-3.5-flash-lite',
-  'google/gemini-3.8-flash',
-  'google/gemini-3.6-flash',
-  'google/gemini-flash-latest',
+  'google/gemini-2.5-flash',
   'google/gemini-2.5-flash-lite',
+  'google/gemini-flash-latest',
 ];
 let activeModel = configuredModel;
 
@@ -48,11 +47,15 @@ const expectedAuthDigest = createHash('sha256')
 async function runWithModelFallback<T>(
   runner: (model: string) => Promise<T>,
   signal?: AbortSignal,
+  preferredModel?: string,
 ): Promise<{ result: T; modelUsed: string }> {
-  const candidates = [
+  const ordered = [
+    ...(preferredModel ? [preferredModel] : []),
+    activeModel,
     configuredModel,
-    ...FALLBACK_MODELS.filter((m) => m !== configuredModel),
-  ];
+    ...FALLBACK_MODELS,
+  ].filter(Boolean);
+  const candidates = [...new Set(ordered)];
   let lastError: unknown;
   for (let i = 0; i < candidates.length; i += 1) {
     if (signal?.aborted) {
@@ -202,7 +205,7 @@ const server = createServer(async (req, res) => {
         ? 1000000
         : req.url === '/internal/v1/fit'
           ? 256000
-          : 24000;
+          : 64000;
     const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req) {
@@ -248,6 +251,7 @@ const server = createServer(async (req, res) => {
             abortController.signal,
           ),
         abortController.signal,
+        parsed.data.model,
       );
       recordUsageHeaders(res, modelUsed, usage, Date.now() - started);
       res.end(JSON.stringify(result));

@@ -7,6 +7,10 @@ import {
 } from '../../src/modules/matching/matching.contract';
 import { programHintsRewriteOutput } from '../../src/infrastructure/ai/rewriter.service';
 import { summarizeEnrollmentStats } from '../../src/modules/content/program.service';
+import {
+  EMPTY_ENROLLMENT_STATS,
+  buildVersionDeletionMetadata,
+} from '../../src/modules/content/version-lifecycle.helper';
 const v = new MatchingResponseValidator();
 describe('matching constraints', () => {
   it('hashes JSONB snapshots without depending on object key order', () => {
@@ -135,6 +139,107 @@ describe('matching constraints', () => {
       latestEnrollmentEndsOn: '2027-01-01',
       earliestDeletableOn: '2027-01-02',
       daysRemaining: 26,
+    });
+  });
+  it('classifies library version deletion eligibility, lock reasons, and HARD/SOFT modes', () => {
+    const live = buildVersionDeletionMetadata({
+      version: 2,
+      isLivePublished: true,
+      latestPublishedVersion: 2,
+      stats: EMPTY_ENROLLMENT_STATS,
+      referencedBy: [],
+      referencedByCount: 0,
+      hasPhysicalRefs: false,
+    });
+    expect(live).toMatchObject({
+      is_live_published: true,
+      is_superseded: false,
+      requires_archive: true,
+      can_delete: false,
+      block_reason: 'REQUIRES_ARCHIVE',
+      deletion_mode: 'HARD',
+    });
+
+    const activeUser = buildVersionDeletionMetadata({
+      version: 1,
+      isLivePublished: false,
+      latestPublishedVersion: 2,
+      stats: {
+        totalEnrollments: 2,
+        activeEnrollments: 1,
+        latestEnrollmentStartsOn: '2026-12-01',
+        latestEnrollmentEndsOn: '2026-12-28',
+        earliestDeletableOn: '2026-12-29',
+        daysRemaining: 21,
+      },
+      referencedBy: [],
+      referencedByCount: 0,
+      hasPhysicalRefs: true,
+    });
+    expect(activeUser).toMatchObject({
+      is_superseded: true,
+      can_delete: false,
+      block_reason: 'ACTIVE_ENROLLMENTS',
+      days_remaining: 21,
+      earliest_deletable_on: '2026-12-29',
+      deletion_mode: 'SOFT',
+    });
+
+    const refBlocked = buildVersionDeletionMetadata({
+      version: 1,
+      isLivePublished: false,
+      latestPublishedVersion: 2,
+      stats: EMPTY_ENROLLMENT_STATS,
+      referencedBy: [
+        {
+          kind: 'meal',
+          id: '00000000-0000-4000-8000-000000000002',
+          versionId: '00000000-0000-4000-8000-000000000003',
+          version: 1,
+          title: 'Oats bowl',
+          status: 'PUBLISHED',
+          archived: false,
+        },
+      ],
+      referencedByCount: 1,
+      hasPhysicalRefs: true,
+    });
+    expect(refBlocked).toMatchObject({
+      is_superseded: true,
+      can_delete: false,
+      block_reason: 'REFERENCED_BY_CONTENT',
+      referenced_by_count: 1,
+    });
+
+    const hardDeletable = buildVersionDeletionMetadata({
+      version: 1,
+      isLivePublished: false,
+      latestPublishedVersion: 2,
+      stats: EMPTY_ENROLLMENT_STATS,
+      referencedBy: [],
+      referencedByCount: 0,
+      hasPhysicalRefs: false,
+    });
+    expect(hardDeletable).toMatchObject({
+      is_superseded: true,
+      can_delete: true,
+      block_reason: null,
+      deletion_mode: 'HARD',
+    });
+
+    const softDeletable = buildVersionDeletionMetadata({
+      version: 1,
+      isLivePublished: false,
+      latestPublishedVersion: 2,
+      stats: { ...EMPTY_ENROLLMENT_STATS, totalEnrollments: 1 },
+      referencedBy: [],
+      referencedByCount: 0,
+      hasPhysicalRefs: true,
+    });
+    expect(softDeletable).toMatchObject({
+      can_delete: true,
+      block_reason: null,
+      deletion_mode: 'SOFT',
     });
   });
 });

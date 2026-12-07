@@ -45,11 +45,19 @@ import {
   Status,
   VersionSelect,
 } from './ui';
+import {
+  OutdatedReferencesBanner,
+  VersionDeleteDialog,
+  formatOldVersionsAr,
+} from './VersionDeleteDialog';
 
 function mapVersionOption(item, getTitle) {
+  const baseTitle = getTitle(item);
+  const ver = item.version ? ` (v${item.version})` : '';
+  const arch = item.archived ? ' (مؤرشف)' : '';
   return {
     value: item.version_id,
-    label: getTitle(item),
+    label: `${baseTitle}${ver}${arch}`,
     status: item.status,
   };
 }
@@ -63,23 +71,28 @@ function mergeOptions(primary, extra) {
 }
 
 async function initialChoices(api, path, getTitle, selectedIds = []) {
-  const uniqueIds = [...new Set(selectedIds.filter(Boolean))].slice(0, 100);
-  const [recent, selected] = await Promise.all([
+  const uniqueIds = [...new Set(selectedIds.filter(Boolean))];
+  const idChunks = [];
+  for (let i = 0; i < uniqueIds.length; i += 100) {
+    idChunks.push(uniqueIds.slice(i, i + 100));
+  }
+  const [recent, ...selectedPages] = await Promise.all([
     fetchPage(api, path, {
       limit: 20,
       offset: 0,
-      extra: { includeArchived: 'false' },
+      extra: { includeArchived: 'false', preferPublished: 'true' },
     }),
-    uniqueIds.length
-      ? fetchPage(api, path, {
-          limit: 100,
-          offset: 0,
-          extra: { ids: uniqueIds.join(',') },
-        })
-      : Promise.resolve({ items: [] }),
+    ...idChunks.map((chunk) =>
+      fetchPage(api, path, {
+        limit: 100,
+        offset: 0,
+        extra: { ids: chunk.join(',') },
+      }),
+    ),
   ]);
+  const selectedItems = selectedPages.flatMap((page) => page.items || []);
   return mergeOptions(
-    selected.items.map((item) => mapVersionOption(item, getTitle)),
+    selectedItems.map((item) => mapVersionOption(item, getTitle)),
     recent.items
       .filter((item) => !item.archived)
       .map((item) => mapVersionOption(item, getTitle)),
@@ -96,6 +109,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
   const [location, setLocation] = useState({ month: 0, week: 0, day: 0 });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [busyAction, setBusyAction] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState('');
@@ -109,7 +123,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         limit: 20,
         offset: 0,
         search,
-        extra: { includeArchived: 'false' },
+        extra: { includeArchived: 'false', preferPublished: 'true' },
       });
       const mapped = res.items.map((item) =>
         mapVersionOption(item, (entry) => entry.content?.title || entry.slug),
@@ -130,7 +144,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         limit: 20,
         offset: 0,
         search,
-        extra: { includeArchived: 'false' },
+        extra: { includeArchived: 'false', preferPublished: 'true' },
       });
       const mapped = res.items.map((item) =>
         mapVersionOption(item, (entry) => entry.title || entry.slug),
@@ -255,6 +269,8 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         })),
       };
       const resolvedSlug = slug?.trim() || makeAutoSlug('program', form.title);
+      const wasNew = !loaded;
+      setBusyAction(action);
       const data =
         action === 'publish'
           ? await api(`/admin/programs/${loaded.id}/publish`, {
@@ -274,6 +290,16 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setLoaded(data);
       setForm(next);
       setDirtyState(false);
+      if (wasNew && data?.id && typeof window !== 'undefined') {
+        const curPath = window.location.pathname;
+        if (curPath.endsWith('/programs/new')) {
+          window.history.replaceState(
+            null,
+            '',
+            curPath.replace(/\/new$/, `/${encodeURIComponent(data.id)}`),
+          );
+        }
+      }
       setSuccess(
         action === 'publish' ? 'تم نشر البرنامج بنجاح.' : 'تم حفظ المسودة.',
       );
@@ -281,6 +307,18 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setError(reason);
     } finally {
       setSaving(false);
+      setBusyAction(null);
+    }
+  }
+
+  async function openDeleteDialog() {
+    setVerify('delete');
+    if (!loaded?.id) return;
+    try {
+      const fresh = await api(`/admin/programs/${loaded.id}`);
+      setLoaded(fresh);
+    } catch {
+      // Keep cached versions if background refresh fails
     }
   }
 
@@ -289,12 +327,17 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
     setError(null);
     setSuccess('');
     setSaving(true);
+    setBusyAction('archive');
     try {
       const archived = await api(`/admin/programs/${loaded.id}`, {
         method: 'DELETE',
         body: {},
       });
       setLoaded(archived);
+      setForm(fromProgram(archived));
+      setDirtyState(false);
+      setHintDirty(false);
+      onDirty(false);
       setSuccess(
         'تمت أرشفة البرنامج وإيقاف ترشيحه للمتدربين الجدد. يمكنك الآن حذف الإصدارات التي لا يوجد عليها متدربون نشطون.',
       );
@@ -303,20 +346,23 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setError(reason);
     } finally {
       setSaving(false);
+      setBusyAction(null);
     }
   }
 
   async function deleteSelectedVersion(versionId) {
     if (!loaded?.id || !versionId) return;
-    setVerify(null);
+    const deletingCurrent = versionId === loaded.version_id;
     setError(null);
     setSuccess('');
     setSaving(true);
+    setBusyAction('delete');
     try {
       const result = await api(
         `/admin/programs/${loaded.id}/versions/${versionId}`,
         { method: 'DELETE', body: {} },
       );
+      setVerify(null);
       if (result.deletedProgram) {
         onDirty(false);
         onBack(
@@ -327,11 +373,52 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         return;
       }
       const fresh = await api(`/admin/programs/${loaded.id}`);
-      const next = fromProgram(fresh);
       setLoaded(fresh);
-      setForm(next);
-      setDirtyState(false);
-      setLocation({ month: 0, week: 0, day: 0 });
+      if (deletingCurrent || !dirty) {
+        const next = fromProgram(fresh);
+        const usedEx = [];
+        const usedMeals = [];
+        for (const m of next.months) {
+          for (const w of m.weeks) {
+            for (const d of w.days) {
+              for (const ex of d.workout?.exercises || []) {
+                if (ex.exerciseRevisionId) usedEx.push(ex.exerciseRevisionId);
+              }
+              for (const ml of d.meals || []) {
+                if (ml.mealVersionId) usedMeals.push(ml.mealVersionId);
+              }
+            }
+          }
+        }
+        const [exercises, meals] = await Promise.all([
+          initialChoices(
+            api,
+            '/admin/exercises',
+            (item) => item.content?.title || item.slug,
+            usedEx,
+          ).catch(() => null),
+          initialChoices(
+            api,
+            '/admin/meals',
+            (item) => item.title || item.slug,
+            usedMeals,
+          ).catch(() => null),
+        ]);
+        if (exercises || meals) {
+          setOptions((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...(exercises ? { exercises } : {}),
+                  ...(meals ? { meals } : {}),
+                }
+              : prev,
+          );
+        }
+        setForm(next);
+        setDirtyState(false);
+        setLocation({ month: 0, week: 0, day: 0 });
+      }
       setSuccess(
         result.deletionMode === 'SOFT'
           ? `تمت إزالة الإصدار ${result.version} وإخفاؤه مع الاحتفاظ بالسجل التاريخي للمتدربين السابقين.`
@@ -339,8 +426,15 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       );
     } catch (reason) {
       setError(reason);
+      setVerify(null);
+      if (loaded?.id) {
+        api(`/admin/programs/${loaded.id}`)
+          .then((fresh) => setLoaded(fresh))
+          .catch(() => {});
+      }
     } finally {
       setSaving(false);
+      setBusyAction(null);
     }
   }
 
@@ -369,6 +463,44 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       />
     );
 
+  const programVersions = loaded
+    ? Array.isArray(loaded.versions) && loaded.versions.length > 0
+      ? loaded.versions
+      : [
+          {
+            id: loaded.version_id,
+            version: loaded.version,
+            status: loaded.status,
+            title: loaded.title,
+            created_at: loaded.created_at,
+            enrollment_count: Number(loaded.enrollment_count || 0),
+            active_enrollment_count: Number(
+              loaded.active_enrollment_count || 0,
+            ),
+            latest_enrollment_ends_on: loaded.latest_enrollment_ends_on || null,
+            earliest_deletable_on: loaded.earliest_deletable_on || null,
+            days_remaining: loaded.days_remaining ?? null,
+            is_live_published:
+              !loaded.archived && loaded.status === 'PUBLISHED',
+            is_superseded: false,
+            requires_archive: !loaded.archived && loaded.status === 'PUBLISHED',
+            referenced_by_count: 0,
+            referenced_by: [],
+            can_delete:
+              !(!loaded.archived && loaded.status === 'PUBLISHED') &&
+              Number(loaded.active_enrollment_count || 0) === 0,
+            deletion_mode:
+              Number(loaded.enrollment_count || 0) > 0 ? 'SOFT' : 'HARD',
+          },
+        ]
+    : [];
+  const supersededVersionCount = programVersions.filter(
+    (entry) => entry.is_superseded,
+  ).length;
+  const cleanableOldCount = programVersions.filter(
+    (entry) => entry.is_superseded && entry.can_delete,
+  ).length;
+
   return (
     <>
       <button type="button" className="back-link" onClick={() => onBack()}>
@@ -382,6 +514,14 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               <div className="editor-meta-line">
                 <Status value={loaded.archived ? 'ARCHIVED' : loaded.status} />
                 <span className="version">الإصدار {loaded.version}</span>
+                {supersededVersionCount > 0 && (
+                  <span
+                    className="version-chip is-old"
+                    title="افتح نافذة الحذف لمراجعة الإصدارات القديمة وتنظيف غير المستخدم منها"
+                  >
+                    {formatOldVersionsAr(supersededVersionCount)}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -395,10 +535,12 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               className="button ghost-danger"
               type="button"
               disabled={saving}
-              onClick={() => setVerify('delete')}
+              onClick={() => void openDeleteDialog()}
             >
               <Trash2 size={16} aria-hidden="true" />
-              <span>حذف</span>
+              <span>
+                {cleanableOldCount > 0 ? `حذف (${cleanableOldCount})` : 'حذف'}
+              </span>
             </button>
           )}
           {loaded && !loaded.archived && (
@@ -418,14 +560,14 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               disabled={saving || Boolean(loaded && !dirty)}
               onClick={() => perform('save')}
             >
-              {saving ? 'جارٍ الحفظ…' : 'حفظ المسودة'}
+              {saving && busyAction === 'save' ? 'جارٍ الحفظ…' : 'حفظ المسودة'}
             </button>
           )}
           {loaded?.status === 'DRAFT' && !loaded.archived && (
             <button
               className="button primary"
               type="button"
-              disabled={saving || dirty}
+              disabled={saving || dirty || hintDirty}
               onClick={() => setVerify('publish')}
             >
               نشر البرنامج
@@ -435,6 +577,7 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       </header>
       <ErrorNotice error={error} />
       <Notice text={success} />
+      <OutdatedReferencesBanner items={loaded?.outdated_references} />
       {loaded?.status === 'PUBLISHED' &&
         !loaded.archived &&
         tab !== 'hints' && (
@@ -443,8 +586,12 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
             الحالي للمتدربين.
           </p>
         )}
-      {dirty && loaded?.status === 'DRAFT' && (
-        <p className="inline-help">احفظ التعديلات أولاً قبل النشر.</p>
+      {(dirty || hintDirty) && loaded?.status === 'DRAFT' && (
+        <p className="inline-help">
+          {hintDirty && !dirty
+            ? 'احفظ تلميح المطابقة الذكية أولاً قبل نشر البرنامج.'
+            : 'احفظ التعديلات أولاً قبل النشر.'}
+        </p>
       )}
       <section className="editor-panel">
         <div className="editor-tabs-bar">
@@ -484,14 +631,11 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
             )}
           </div>
         </div>
-        <fieldset
-          className="unframed"
-          disabled={saving || loaded?.archived}
-          key={tab}
-        >
-          {tab === 'details' ? (
+        <fieldset className="unframed" disabled={saving || loaded?.archived}>
+          {tab === 'details' && (
             <ProgramDetails form={form} update={update} options={options} />
-          ) : tab === 'schedule' ? (
+          )}
+          {tab === 'schedule' && (
             <Schedule
               form={form}
               update={update}
@@ -501,22 +645,29 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
               location={location}
               setLocation={setLocation}
             />
-          ) : (
-            <ProgramHints
-              loaded={loaded}
-              api={api}
-              onUpdated={refreshProgram}
-              onNotice={setSuccess}
-              onError={setError}
-              onDirtyChange={setHintDirty}
-            />
+          )}
+          {loaded && (
+            <div hidden={tab !== 'hints'}>
+              <ProgramHints
+                loaded={loaded}
+                api={api}
+                onUpdated={refreshProgram}
+                onNotice={setSuccess}
+                onError={setError}
+                onDirtyChange={setHintDirty}
+              />
+            </div>
           )}
         </fieldset>
       </section>
       {verify === 'delete' && loaded ? (
-        <ProgramVersionDeleteDialog
-          loaded={loaded}
+        <VersionDeleteDialog
+          entityLabel="برنامج"
+          archived={Boolean(loaded.archived)}
+          currentVersionId={loaded.version_id}
+          versions={programVersions}
           busy={saving}
+          busyAction={busyAction}
           onCancel={() => setVerify(null)}
           onArchive={() => void archiveBeforeDelete()}
           onConfirmVersion={deleteSelectedVersion}
@@ -539,304 +690,6 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
         )
       )}
     </>
-  );
-}
-
-function formatVersionDate(value) {
-  if (!value) return '';
-  try {
-    return new Intl.DateTimeFormat('ar-EG', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }).format(new Date(value));
-  } catch {
-    return '';
-  }
-}
-
-function formatIsoDayAr(isoDate) {
-  if (!isoDate) return '';
-  try {
-    return new Intl.DateTimeFormat('ar-EG', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      timeZone: 'UTC',
-    }).format(new Date(`${isoDate}T12:00:00Z`));
-  } catch {
-    return isoDate;
-  }
-}
-
-function formatRemainingDaysAr(days) {
-  const n = Number(days);
-  if (!Number.isFinite(n) || n <= 0) return 'اليوم';
-  if (n === 1) return 'يوم واحد';
-  if (n === 2) return 'يومان';
-  if (n <= 10) return `${n} أيام`;
-  return `${n} يوماً`;
-}
-
-function formatActiveTraineesAr(count) {
-  const n = Number(count);
-  if (n === 1) return 'متدرب واحد نشط';
-  if (n === 2) return 'متدربان نشطان';
-  if (n <= 10) return `${n} متدربين نشطين`;
-  return `${n} متدرباً نشطاً`;
-}
-
-function formatTotalTraineesAr(count) {
-  const n = Number(count);
-  if (n === 1) return 'متدرب واحد سابق';
-  if (n === 2) return 'متدربان سابقان';
-  if (n <= 10) return `${n} متدربين سابقين`;
-  return `${n} متدرباً سابقاً`;
-}
-
-function ProgramVersionDeleteDialog({
-  loaded,
-  busy,
-  onCancel,
-  onArchive,
-  onConfirmVersion,
-}) {
-  const dialogRef = useRef(null);
-  const versions =
-    Array.isArray(loaded.versions) && loaded.versions.length > 0
-      ? loaded.versions
-      : [
-          {
-            id: loaded.version_id,
-            version: loaded.version,
-            status: loaded.status,
-            title: loaded.title,
-            created_at: loaded.created_at,
-            enrollment_count: Number(loaded.enrollment_count || 0),
-            active_enrollment_count: Number(
-              loaded.active_enrollment_count || 0,
-            ),
-            latest_enrollment_ends_on: loaded.latest_enrollment_ends_on || null,
-            earliest_deletable_on: loaded.earliest_deletable_on || null,
-            days_remaining: loaded.days_remaining ?? null,
-            requires_archive: !loaded.archived && loaded.status === 'PUBLISHED',
-            deletion_mode:
-              Number(loaded.enrollment_count || 0) > 0 ? 'SOFT' : 'HARD',
-          },
-        ];
-
-  const isLockedEntry = (entry) =>
-    Boolean(entry.requires_archive) ||
-    Number(entry.active_enrollment_count || 0) > 0;
-
-  const deletable = versions.filter((entry) => !isLockedEntry(entry));
-  const needsArchiveCount = versions.filter((entry) =>
-    Boolean(entry.requires_archive),
-  ).length;
-  const activeBlockedCount = versions.filter(
-    (entry) => Number(entry.active_enrollment_count || 0) > 0,
-  ).length;
-
-  const defaultTarget =
-    deletable.length > 0 ? deletable[deletable.length - 1].id : '';
-  const [selectedId, setSelectedId] = useState(defaultTarget);
-
-  useEffect(() => {
-    setSelectedId((current) =>
-      deletable.some((entry) => entry.id === current) ? current : defaultTarget,
-    );
-  }, [loaded.archived, defaultTarget, deletable.length]);
-
-  useEffect(() => {
-    const node = dialogRef.current;
-    if (!node) return;
-    if (!node.open) node.showModal();
-    return () => {
-      if (node.open) node.close();
-    };
-  }, []);
-
-  const selectedVersion = deletable.find((entry) => entry.id === selectedId);
-  const selectedIsSoft = selectedVersion?.deletion_mode === 'SOFT';
-  const isOnlyVersion = versions.length === 1;
-
-  return createPortal(
-    <dialog
-      ref={dialogRef}
-      className="confirm modal-wide"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onCancel();
-      }}
-      onClick={(event) => {
-        if (event.target === dialogRef.current && !busy) onCancel();
-      }}
-    >
-      <div className="modal-head">
-        <div>
-          <h2>
-            {isOnlyVersion
-              ? loaded.archived
-                ? 'حذف هذا البرنامج؟'
-                : 'حذف هذا الإصدار؟'
-              : 'اختر الإصدار المراد حذفه'}
-          </h2>
-          <p>
-            {!loaded.archived && needsArchiveCount > 0
-              ? 'يجب أرشفة البرنامج المنشور أولاً قبل حذف إصداره النشط لإيقاف ترشيحه للمتدربين الجدد.'
-              : isOnlyVersion
-                ? 'يحتوي هذا البرنامج على إصدار واحد فقط.'
-                : 'سيُحذف الإصدار الذي تختاره فقط دون المساس بباقي إصدارات البرنامج.'}
-          </p>
-        </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="إغلاق النافذة"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          <X size={18} />
-        </button>
-      </div>
-
-      <div
-        className="version-delete-list"
-        role="radiogroup"
-        aria-label="إصدارات البرنامج"
-      >
-        {versions.map((entry) => {
-          const totalEnrollments = Number(entry.enrollment_count || 0);
-          const activeEnrollments = Number(entry.active_enrollment_count || 0);
-          const requiresArchive = Boolean(entry.requires_archive);
-          const locked = requiresArchive || activeEnrollments > 0;
-          const checked = !locked && selectedId === entry.id;
-          const dateLabel = formatVersionDate(entry.created_at);
-          const endDateLabel = formatIsoDayAr(entry.latest_enrollment_ends_on);
-          const unlockDateLabel = formatIsoDayAr(entry.earliest_deletable_on);
-          const daysRemaining =
-            entry.days_remaining === null || entry.days_remaining === undefined
-              ? null
-              : Number(entry.days_remaining);
-          return (
-            <label
-              key={entry.id}
-              className={
-                'version-delete-item' +
-                (checked ? ' is-selected' : '') +
-                (locked ? ' is-locked' : '')
-              }
-            >
-              <input
-                type="radio"
-                name="delete-program-version"
-                value={entry.id}
-                disabled={locked || busy}
-                checked={checked}
-                onChange={() => setSelectedId(entry.id)}
-              />
-              <div className="version-delete-body">
-                <div className="version-delete-head">
-                  <strong>الإصدار {entry.version}</strong>
-                  <Status value={entry.status} />
-                  {entry.id === loaded.version_id && (
-                    <span className="version">المعروض حالياً</span>
-                  )}
-                  {requiresArchive && (
-                    <span className="version-lock-pill is-archive">
-                      يتطلب الأرشفة أولاً
-                    </span>
-                  )}
-                </div>
-                <div className="version-delete-meta">
-                  {entry.title && <span>{entry.title}</span>}
-                  {dateLabel && <span>{dateLabel}</span>}
-                  {activeEnrollments > 0 ? (
-                    <span>{formatActiveTraineesAr(activeEnrollments)}</span>
-                  ) : totalEnrollments > 0 ? (
-                    <span>
-                      انتهت جميع التسجيلات (
-                      {formatTotalTraineesAr(totalEnrollments)}) — إزالة آمنة مع
-                      حفظ السجل
-                    </span>
-                  ) : (
-                    <span>غير مرتبط بمتدربين — حذف نهائي</span>
-                  )}
-                </div>
-                {activeEnrollments > 0 && (
-                  <div className="version-delete-countdown" role="note">
-                    <AlertTriangle size={14} aria-hidden="true" />
-                    <span>
-                      {endDateLabel && daysRemaining !== null
-                        ? daysRemaining <= 0
-                          ? `ينتهي تسجيل أحدث متدرب اليوم (${endDateLabel})${unlockDateLabel ? ` — يُتاح الحذف بدءاً من ${unlockDateLabel}` : ''}.`
-                          : `متبقٍّ ${formatRemainingDaysAr(daysRemaining)} حتى ينتهي تسجيل أحدث متدرب (${endDateLabel})${unlockDateLabel ? ` — يُتاح الحذف في ${unlockDateLabel}` : ''}.`
-                        : 'لا يمكن الحذف قبل انتهاء تسجيل جميع المتدربين النشطين.'}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </label>
-          );
-        })}
-      </div>
-
-      <p className="version-delete-note">
-        {deletable.length === 0
-          ? !loaded.archived && needsArchiveCount > 0
-            ? 'أرشف البرنامج أولاً لإيقاف ترشيحه للمتدربين الجدد، ثم يمكنك حذفه مباشرةً إذا لم يكن عليه متدربون نشطون (أو الانتظار حتى انتهاء أحدث تسجيل).'
-            : activeBlockedCount > 0
-              ? 'لا يمكن الحذف حالياً لوجود متدربين نشطين على هذا البرنامج. سيتاح الحذف تلقائياً فور انتهاء تسجيل أحدث متدرب.'
-              : 'لا توجد إصدارات قابلة للحذف حالياً.'
-          : selectedIsSoft
-            ? isOnlyVersion
-              ? 'جميع المتدربين السابقين أنهوا هذا البرنامج. عند التأكيد سيُزال البرنامج ويختفي من لوحة التحكم تماماً مع الاحتفاظ بسجلات إنجازاتهم وإحصائيات المنصة.'
-              : 'جميع المتدربين السابقين أنهوا هذا الإصدار. عند التأكيد سيُزال ويختفي من اللوحة مع الاحتفاظ بسجلاتهم التاريخية وبقاء باقي الإصدارات.'
-            : isOnlyVersion
-              ? 'تنبيه: هذا هو الإصدار الوحيد في البرنامج وغير مرتبط بمتدربين، وحذفه سيزيل البرنامج نهائياً من قاعدة البيانات ولا يمكن التراجع عنه.'
-              : 'تنبيه: سيُحذف الإصدار المحدد مع أشهره وتدريباته وتلميحاته نهائياً ولا يمكن التراجع عنه، بينما تبقى باقي الإصدارات محفوظة.'}
-      </p>
-
-      <div className="actions">
-        <button
-          type="button"
-          className="button secondary"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          إغلاق
-        </button>
-        {!loaded.archived && needsArchiveCount > 0 && (
-          <button
-            type="button"
-            className={
-              deletable.length === 0 ? 'button primary' : 'button secondary'
-            }
-            disabled={busy}
-            onClick={onArchive}
-          >
-            {busy ? 'جارٍ الأرشفة…' : 'أرشفة البرنامج أولاً'}
-          </button>
-        )}
-        {deletable.length > 0 && (
-          <button
-            type="button"
-            className="button danger"
-            disabled={busy || !selectedVersion}
-            onClick={() => onConfirmVersion(selectedVersion.id)}
-          >
-            {busy
-              ? 'جارٍ الحذف…'
-              : selectedVersion
-                ? selectedIsSoft
-                  ? `تأكيد إزالة الإصدار ${selectedVersion.version}`
-                  : `تأكيد حذف الإصدار ${selectedVersion.version}`
-                : 'تأكيد الحذف'}
-          </button>
-        )}
-      </div>
-    </dialog>,
-    document.body,
   );
 }
 
@@ -1129,6 +982,18 @@ function ProgramHints({
               value={summaryText}
               onChange={(e) => setSummaryText(e.target.value)}
               placeholder="ملخص مختصر لمتى يُفضّل اختيار هذا البرنامج"
+            />
+          </Field>
+          <Field
+            label="الفئة المستهدفة المقترحة (اختياري)"
+            hint="يُعبّأ تلقائياً عند اعتماد الصياغة بالذكاء الاصطناعي ويمكن تعديله أو تفريغه."
+          >
+            <input
+              dir="auto"
+              maxLength="500"
+              value={audienceText}
+              onChange={(e) => setAudienceText(e.target.value)}
+              placeholder="مثال: المبتدئون الباحثون عن خسارة دهون بشدة متوسطة"
             />
           </Field>
           <Field
@@ -1605,6 +1470,7 @@ function Schedule({
 }) {
   const [copyDialog, setCopyDialog] = useState(false);
   const [monthDeleteDialog, setMonthDeleteDialog] = useState(false);
+  const [restConfirmDialog, setRestConfirmDialog] = useState(false);
   const [monthModal, setMonthModal] = useState(null);
   const safeMonth = Math.min(
     Math.max(0, location.month),
@@ -1648,15 +1514,47 @@ function Schedule({
         ? 'is-over'
         : 'is-short';
 
+  function applyRestDay() {
+    changeDay((copy) => {
+      copy.kind = 'REST';
+      delete copy.workout;
+    });
+    setRestConfirmDialog(false);
+  }
+
   function setDayKind(nextKind) {
     if (dayData.kind === nextKind) return;
-    changeDay((copy) => {
-      copy.kind = nextKind;
-      if (nextKind === 'TRAINING') {
-        if (!copy.workout) copy.workout = emptyWorkout();
-      } else {
-        delete copy.workout;
+    if (nextKind === 'REST') {
+      const hasWorkoutContent = Boolean(
+        dayData.workout &&
+        (dayData.workout.exercises?.length > 0 ||
+          dayData.workout.title?.trim() ||
+          dayData.workout.description?.trim()),
+      );
+      if (hasWorkoutContent) {
+        setRestConfirmDialog(true);
+        return;
       }
+      applyRestDay();
+      return;
+    }
+    if (nextKind === 'REST') {
+      const hasWorkoutContent = Boolean(
+        dayData.workout &&
+        (dayData.workout.exercises?.length > 0 ||
+          dayData.workout.title?.trim() ||
+          dayData.workout.description?.trim()),
+      );
+      if (hasWorkoutContent) {
+        setRestConfirmDialog(true);
+        return;
+      }
+      applyRestDay();
+      return;
+    }
+    changeDay((copy) => {
+      copy.kind = 'TRAINING';
+      if (!copy.workout) copy.workout = emptyWorkout();
     });
   }
 
@@ -2210,6 +2108,18 @@ function Schedule({
           onCancel={() => setMonthModal(null)}
           onSave={handleSaveMonthModal}
         />
+      )}
+      {restConfirmDialog && (
+        <ConfirmDialog
+          title="تحويل اليوم إلى راحة؟"
+          action="تحويل إلى راحة"
+          destructive
+          onConfirm={applyRestDay}
+          onCancel={() => setRestConfirmDialog(false)}
+        >
+          سيؤدي تحويل هذا اليوم إلى يوم راحة إلى إزالة بيانات الحصة التدريبية
+          وتمارينها الحالية. تبقى وجبات اليوم محفوظة.
+        </ConfirmDialog>
       )}
       {copyDialog && (
         <ConfirmDialog

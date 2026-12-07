@@ -136,6 +136,7 @@ export async function createApp() {
         'Content-Type',
         'If-None-Match',
         'X-Deletion-Token',
+        'X-Timezone',
       ],
       exposedHeaders: [
         'ETag',

@@ -171,6 +171,7 @@ export const page = z
     search: z.string().trim().max(120).optional(),
     status: z.enum(['DRAFT', 'PUBLISHED', 'ARCHIVED']).optional(),
     includeArchived: z.enum(['true', 'false']).optional(),
+    preferPublished: z.enum(['true', 'false']).optional(),
     hasVideo: z.enum(['true', 'false']).optional(),
     ids: csvIds,
   })

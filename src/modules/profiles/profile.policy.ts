@@ -1,8 +1,9 @@
 import { ApiError } from '../../common/http';
 
 export const minimumAge = 18;
+export const maximumAge = 120;
 
-/** Date-of-birth precision: eligible from the day after the 18th birthday. */
+/** Date-of-birth precision: eligible from the day after the 18th birthday up to age 120. */
 export function assertAgeEligible(
   birth: string,
   timezone: string,
@@ -24,4 +25,10 @@ export function assertAgeEligible(
     .toISOString()
     .slice(0, 10);
   if (anniversary >= today) throw new ApiError('AGE_NOT_ELIGIBLE', 422);
+  const [todayYear, todayMonth, todayDay] = today.split('-').map(Number);
+  let age = todayYear - year;
+  if (todayMonth < month || (todayMonth === month && todayDay < day)) {
+    age -= 1;
+  }
+  if (age > maximumAge) throw new ApiError('AGE_NOT_ELIGIBLE', 422);
 }

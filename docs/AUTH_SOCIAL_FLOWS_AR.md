@@ -54,4 +54,4 @@
 
 `purpose: "REAUTHENTICATE"` يطلب إثباتًا جديدًا بهوية اجتماعية **مربوطة مسبقًا** بالحساب الحالي. بعده يرسل التطبيق التوكن إلى `POST /auth/reauthenticate`، فيصدر السيرفر تصريحًا قصيرًا لغرض مثل الربط أو حذف الحساب. لا ينشئ جلسة دخول جديدة ولا يربط الهوية وحده.
 
-طلبات Bruno توضح الأمثلة في `bruno/reference/Auth/11-google-challenge.bru` و`18-link-challenge.bru` و`19-link-google-identity.bru`.
+طلبات Bruno توضح الأمثلة في `bruno/reference/Customer/Auth/11-google-challenge.bru` و`18-link-challenge.bru` و`19-link-google-identity.bru`.

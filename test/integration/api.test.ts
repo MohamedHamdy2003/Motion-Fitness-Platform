@@ -77,6 +77,7 @@ beforeAll(async () => {
     AI_REWRITE_URL: '',
     AI_RETENTION_APPROVED: 'false',
     DELETION_RETENTION_APPROVED: 'false',
+    API_RATE_LIMIT_PER_MINUTE: '10000',
   });
   const { databaseOptions } =
     await import('../../src/infrastructure/database/database.options.js');
@@ -108,6 +109,7 @@ beforeEach(async () => {
     AI_REWRITE_URL: '',
     AI_RETENTION_APPROVED: 'false',
     DELETION_RETENTION_APPROVED: 'false',
+    API_RATE_LIMIT_PER_MINUTE: '10000',
   });
 });
 afterAll(async () => {
@@ -581,6 +583,16 @@ describe('social adapter orchestration with verified-provider fixtures', () => {
     };
     const first = await api.post(prefix + '/auth/google').send(input);
     expect(first.status, first.text).toBe(200);
+    // Verified non-Gmail Google account receives an active session (not dead 403 EMAIL_NOT_VERIFIED)
+    await api
+      .get(prefix + '/me')
+      .set(bearer(first.body.accessToken))
+      .expect(200);
+    // Express 5 empty body logout succeeds without explicit {} JSON payload
+    await api
+      .post(prefix + '/auth/logout')
+      .set(bearer(first.body.accessToken))
+      .expect(200);
     expect(
       (await api.post(prefix + '/auth/google').send(input)).body.code,
     ).toBe('INVALID_OR_REUSED_CHALLENGE');
@@ -1652,6 +1664,227 @@ it('creates and publishes an admin food section and a meal from published foods'
     (await api.get(prefix + `/admin/meals/${meal.body.id}`).set(headers)).body
       .versions[0].items,
   ).toHaveLength(1);
+
+  // Publish foodA v2 and verify outdated_references + safe cascade HARD delete across meal -> food-section -> food
+  const foodAV2 = await api
+    .patch(prefix + `/admin/foods/${foodA.body.food_id}`)
+    .set(headers)
+    .send({ content: foodContent('F08 food one updated') })
+    .expect(200);
+  await api
+    .post(prefix + `/admin/foods/${foodA.body.food_id}/publish`)
+    .set(headers)
+    .send({})
+    .expect(201);
+
+  const foodsList = await api
+    .get(prefix + '/admin/foods?search=f08-food-one')
+    .set(headers)
+    .expect(200);
+  expect(foodsList.body.items[0]).toMatchObject({
+    version: 2,
+    version_count: 2,
+    superseded_version_count: 1,
+  });
+
+  const sectionDetail = await api
+    .get(prefix + `/admin/food-sections/${section.body.id}`)
+    .set(headers)
+    .expect(200);
+  expect(sectionDetail.body.outdated_references).toEqual([
+    expect.objectContaining({
+      kind: 'food',
+      id: foodA.body.food_id,
+      currentVersion: 1,
+      latestVersion: 2,
+    }),
+  ]);
+
+  // Live published foodA v2 requires archive first
+  const blockedLiveFood = await api
+    .delete(
+      prefix + `/admin/foods/${foodA.body.food_id}/versions/${foodAV2.body.id}`,
+    )
+    .set(headers)
+    .send({})
+    .expect(409);
+  expect(blockedLiveFood.body.code).toBe('CONTENT_MUST_BE_ARCHIVED');
+
+  // Superseded foodA v1 is blocked while food-section v1 still references it
+  const blockedOldFood = await api
+    .delete(
+      prefix + `/admin/foods/${foodA.body.food_id}/versions/${foodA.body.id}`,
+    )
+    .set(headers)
+    .send({})
+    .expect(409);
+  expect(blockedOldFood.body.code).toBe('CONTENT_VERSION_IN_USE');
+  expect(blockedOldFood.body.details).toMatchObject({
+    blockReason: 'REFERENCED_BY_CONTENT',
+    referencedByCount: 1,
+  });
+
+  // Update food-section to v2 using foodA v2, then update meal to v2 using food-section v2
+  const sectionV1Id = sectionDetail.body.versions[0].id;
+  await api
+    .patch(prefix + `/admin/food-sections/${section.body.id}`)
+    .set(headers)
+    .send({
+      title: 'F08 alternatives v2',
+      members: [
+        {
+          foodVersionId: foodAV2.body.id,
+          portionGPerUnit: 100,
+          displayPortion: '100 g',
+        },
+        {
+          foodVersionId: foodB.body.id,
+          portionGPerUnit: 100,
+          displayPortion: '100 g',
+        },
+      ],
+    })
+    .expect(200);
+  await api
+    .post(prefix + `/admin/food-sections/${section.body.id}/publish`)
+    .set(headers)
+    .send({})
+    .expect(201);
+  const sectionV2Detail = await api
+    .get(prefix + `/admin/food-sections/${section.body.id}`)
+    .set(headers)
+    .expect(200);
+  expect(sectionV2Detail.body.outdated_references).toEqual([]);
+  const mealBeforeUpdate = await api
+    .get(prefix + `/admin/meals/${meal.body.id}`)
+    .set(headers)
+    .expect(200);
+  const mealV1Id = mealBeforeUpdate.body.versions[0].id;
+  expect(
+    mealBeforeUpdate.body.outdated_references.length,
+  ).toBeGreaterThanOrEqual(1);
+
+  await api
+    .patch(prefix + `/admin/meals/${meal.body.id}`)
+    .set(headers)
+    .send({
+      sectionId: mealSection.body.id,
+      title: 'Fixture meal v2',
+      items: [
+        {
+          memberId: sectionV2Detail.body.versions[0].members[0].id,
+          exchangeUnits: 1,
+          position: 0,
+        },
+      ],
+    })
+    .expect(200);
+  await api
+    .post(prefix + `/admin/meals/${meal.body.id}/publish`)
+    .set(headers)
+    .send({})
+    .expect(201);
+
+  // Clean up old v1 rows from top to bottom — each is physically HARD-deleted while v2 stays intact
+  const delMealV1 = await api
+    .delete(prefix + `/admin/meals/${meal.body.id}/versions/${mealV1Id}`)
+    .set(headers)
+    .send({})
+    .expect(200);
+  expect(delMealV1.body).toMatchObject({
+    version: 1,
+    deleted: true,
+    deletionMode: 'HARD',
+    deletedItem: false,
+    remainingVersions: 1,
+  });
+
+  const delSectionV1 = await api
+    .delete(
+      prefix +
+        `/admin/food-sections/${section.body.id}/versions/${sectionV1Id}`,
+    )
+    .set(headers)
+    .send({})
+    .expect(200);
+  expect(delSectionV1.body).toMatchObject({
+    version: 1,
+    deleted: true,
+    deletionMode: 'HARD',
+    deletedItem: false,
+    remainingVersions: 1,
+  });
+
+  const delFoodV1 = await api
+    .delete(
+      prefix + `/admin/foods/${foodA.body.food_id}/versions/${foodA.body.id}`,
+    )
+    .set(headers)
+    .send({})
+    .expect(200);
+  expect(delFoodV1.body).toMatchObject({
+    version: 1,
+    deleted: true,
+    deletionMode: 'HARD',
+    deletedItem: false,
+    remainingVersions: 1,
+  });
+  const [goneFoodV1] = await db.query(
+    `SELECT count(*)::int AS count FROM food_versions WHERE id = $1`,
+    [foodA.body.id],
+  );
+  expect(goneFoodV1.count).toBe(0);
+
+  // Last-version food deletion checks user_disliked_foods (SOFT delete) and allows slug reuse via partial unique index
+  const singleFood = await api
+    .post(prefix + '/admin/foods')
+    .set(headers)
+    .send({
+      slug: 'f08-single-food',
+      content: foodContent('Single version food'),
+    })
+    .expect(201);
+  const [anyUser] = await db.query(`SELECT id FROM users LIMIT 1`);
+  await db.query(
+    `INSERT INTO user_disliked_foods(user_id, food_id) VALUES($1, $2)`,
+    [anyUser.id, singleFood.body.food_id],
+  );
+  const softSingle = await api
+    .delete(
+      prefix +
+        `/admin/foods/${singleFood.body.food_id}/versions/${singleFood.body.id}`,
+    )
+    .set(headers)
+    .expect(200);
+  expect(softSingle.body).toMatchObject({
+    deleted: true,
+    deletedItem: true,
+    deletionMode: 'SOFT',
+    remainingVersions: 0,
+  });
+
+  // Same slug is reusable after soft deletion, and deleting unreferenced last version performs HARD delete
+  const reusedFood = await api
+    .post(prefix + '/admin/foods')
+    .set(headers)
+    .send({
+      slug: 'f08-single-food',
+      content: foodContent('Reused slug food'),
+    })
+    .expect(201);
+  const hardSingle = await api
+    .delete(
+      prefix +
+        `/admin/foods/${reusedFood.body.food_id}/versions/${reusedFood.body.id}`,
+    )
+    .set(headers)
+    .expect(200);
+  expect(hardSingle.body).toMatchObject({
+    deleted: true,
+    deletedItem: true,
+    deletionMode: 'HARD',
+    remainingVersions: 0,
+  });
 });
 
 it('saves an atomic paired program draft, publishes it, and versions later edits', async () => {
@@ -1958,11 +2191,14 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
   const admin2Headers = bearer(admin2.accessToken);
   await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [admin2.user.id]);
 
-  // Verify GET returns both versions and flags v1 (live published) as requiring archive first
+  // Verify GET returns both versions, hydrates day meals, and flags v1 (live published) as requiring archive first
   const beforeDelete = await api
     .get(prefix + `/admin/programs/${created.body.id}`)
     .set(admin2Headers);
   expect(beforeDelete.status).toBe(200);
+  expect(
+    beforeDelete.body.months[0].weeks[0].days[0].meals.length,
+  ).toBeGreaterThan(0);
   expect(beforeDelete.body.versions).toHaveLength(2);
   expect(
     beforeDelete.body.versions.find(
@@ -3174,10 +3410,27 @@ describe('Figma daily activity', () => {
       .expect(200);
     const after = await api.get(prefix + '/me/activity/daily').set(headers);
     expect(after.body.water.totalMl).toBe(500);
+    expect(after.body.timezone).toBe('Pacific/Kiritimati');
+    expect(after.body.serverToday).toBe(today.date);
+    expect(typeof after.body.nextResetAt).toBe('string');
+    const overrideTz = await api
+      .get(prefix + '/me/activity/daily')
+      .set({ ...headers, 'X-Timezone': 'Africa/Cairo' })
+      .expect(200);
+    expect(overrideTz.body.timezone).toBe('Africa/Cairo');
     await api
+      .get(prefix + '/me/activity/daily')
+      .set({ ...headers, 'X-Timezone': '+02:00' })
+      .expect(400);
+    const futureRes = await api
       .get(prefix + '/me/activity/daily?date=2100-01-01')
       .set(headers)
       .expect(422);
+    expect(futureRes.body.details).toMatchObject({
+      requestedDate: '2100-01-01',
+      serverToday: today.date,
+      timezone: 'Pacific/Kiritimati',
+    });
     await api
       .get(prefix + '/me/activity/daily?date=2026-02-30')
       .set(headers)
@@ -3356,6 +3609,46 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       unlockProgress: 0,
     });
     expect(monthsBefore.body.items[1].status).toBe('LOCKED');
+
+    const month1Weeks = await api
+      .get(
+        prefix +
+          '/me/program/months/' +
+          monthsBefore.body.items[0].id +
+          '/weeks',
+      )
+      .set(headers)
+      .expect(200);
+    expect(month1Weeks.body.items.length).toBeGreaterThanOrEqual(1);
+    const week1Days = await api
+      .get(
+        prefix + '/me/program/weeks/' + month1Weeks.body.items[0].id + '/days',
+      )
+      .set(headers)
+      .expect(200);
+    expect(week1Days.body.localToday).toBe(currentProg.body.localToday);
+    expect(week1Days.body.items).toHaveLength(7);
+    const todayInWeek = week1Days.body.items.find(
+      (d: { date: string }) => d.date === currentProg.body.localToday,
+    );
+    expect(todayInWeek).toMatchObject({
+      kind: 'TRAINING',
+      status: 'SCHEDULED',
+      displayStatus: 'DUE_TODAY',
+      isDue: true,
+      isToday: true,
+      isFuture: false,
+      canStartWorkout: true,
+      sessionId: null,
+      sessionStatus: null,
+    });
+    const futureInWeek = week1Days.body.items.find(
+      (d: { isFuture: boolean }) => d.isFuture,
+    );
+    expect(futureInWeek).toMatchObject({
+      isDue: false,
+      canStartWorkout: false,
+    });
 
     // Without active injuries, GET /me/days/:date returns NOT_REQUIRED fitting without calling AI
     const dayViewNoInjury = await api
@@ -3877,6 +4170,9 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .set(headers)
       .send({})
       .expect(404);
+    await db.query(`UPDATE programs SET archived = false WHERE id = $1`, [
+      prog.id,
+    ]);
   });
 
   it('tracks weight history, periodic 3-day check-ins, notifications inbox, and water reminder schedules', async () => {
@@ -3962,6 +4258,18 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(submittedCheckIn.body.daysUntilDue).toBe(3);
     expect(submittedCheckIn.body.weightKg).toBe(86.5);
     expect(submittedCheckIn.body.automatedSummary).toContain('86.5 kg');
+
+    // Duplicate check-in on the same local day is rejected
+    const dupCheckIn = await api
+      .post(prefix + '/me/check-ins')
+      .set(headers)
+      .send({
+        workoutDifficulty: 'MODERATE',
+        nutritionAdherence: 'HIGH',
+        weightKg: 86.4,
+      })
+      .expect(409);
+    expect(dupCheckIn.body.code).toBe('CHECK_IN_ALREADY_SUBMITTED');
 
     // Verify weight history and profile weight update
     const weightHistory = await api
@@ -4084,6 +4392,53 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(activeProgramBlock.body.code).toBe('PROGRAM_IN_USE');
     expect(activeProgramBlock.body.details.activeEnrollments).toBe(1);
 
+    // An exercise revision inside that active trainee's program also reports active trainee countdown after archiving
+    const [usedExercise] = await db.query(
+      `SELECT DISTINCT e.id AS exercise_id, er.id AS revision_id
+       FROM monthly_plans mp
+       JOIN plan_weeks pw ON pw.monthly_plan_id = mp.id
+       JOIN plan_days pd ON pd.week_id = pw.id
+       JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id
+       JOIN exercise_revisions er ON er.id = we.exercise_revision_id
+       JOIN exercises e ON e.id = er.exercise_id
+       WHERE mp.program_version_id = $1
+       LIMIT 1`,
+      [programVersion.id],
+    );
+    const exBeforeArchive = await api
+      .delete(
+        prefix +
+          `/admin/exercises/${usedExercise.exercise_id}/versions/${usedExercise.revision_id}`,
+      )
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(409);
+    expect(exBeforeArchive.body.code).toBe('CONTENT_MUST_BE_ARCHIVED');
+
+    await api
+      .delete(prefix + `/admin/exercises/${usedExercise.exercise_id}`)
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(200);
+    const exActiveBlock = await api
+      .delete(
+        prefix +
+          `/admin/exercises/${usedExercise.exercise_id}/versions/${usedExercise.revision_id}`,
+      )
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(409);
+    expect(exActiveBlock.body.code).toBe('CONTENT_VERSION_IN_USE');
+    expect(exActiveBlock.body.details).toMatchObject({
+      blockReason: 'ACTIVE_ENROLLMENTS',
+      activeEnrollments: 1,
+      latestEnrollmentEndsOn: archivedDetail.body.latest_enrollment_ends_on,
+      earliestDeletableOn: archivedDetail.body.earliest_deletable_on,
+    });
+    expect(exActiveBlock.body.details.daysRemaining).toBe(
+      archivedDetail.body.days_remaining,
+    );
+
     // Once active enrollment ends, deletion succeeds via SOFT delete preserving trainee history
     await db.query(
       `UPDATE program_enrollments SET ended_at = now() WHERE program_version_id = $1`,
@@ -4132,6 +4487,9 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         programVersion.id,
       ]),
     ).rejects.toThrow('Published program version is immutable');
+    await db.query(`UPDATE exercises SET archived = false WHERE id = $1`, [
+      usedExercise.exercise_id,
+    ]);
   });
 
   it('serves bilingual FAQ, active legal documents, user legal acceptances, and admin support CRUD', async () => {

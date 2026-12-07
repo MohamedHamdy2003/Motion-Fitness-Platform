@@ -4,11 +4,70 @@ import { DataSource, EntityManager } from 'typeorm';
 import { ApiError } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import { ExerciseFittingService } from '../fitting/fitting.service';
+import { fingerprint, matchingProfile } from '../matching/matching.contract';
+import { ProgramEligibilityPolicy } from '../matching/program-eligibility.policy';
 import { MediaService } from '../media/media.service';
 import {
   PushNotificationPayload,
   PushNotificationService,
 } from '../notifications/push-notification.service';
+import { assertAgeEligible } from '../profiles/profile.policy';
+
+export type ScheduledDayDisplayStatus =
+  | 'UPCOMING'
+  | 'DUE_TODAY'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'EXEMPT'
+  | 'MISSED'
+  | 'REST_UPCOMING'
+  | 'REST_TODAY'
+  | 'REST_COMPLETED';
+
+export function computeDaySchedulingMeta(input: {
+  kind: 'TRAINING' | 'REST';
+  status: 'SCHEDULED' | 'COMPLETED' | 'EXEMPT';
+  sessionStatus: 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | null;
+  date: string;
+  localToday: string;
+}) {
+  const isToday = input.date === input.localToday;
+  const isPast = input.date < input.localToday;
+  const isFuture = input.date > input.localToday;
+  const isDue = input.date <= input.localToday;
+  const canStartWorkout =
+    input.kind === 'TRAINING' && isDue && input.status === 'SCHEDULED';
+
+  let displayStatus: ScheduledDayDisplayStatus;
+  if (input.kind === 'REST') {
+    displayStatus = isFuture
+      ? 'REST_UPCOMING'
+      : isToday
+        ? 'REST_TODAY'
+        : 'REST_COMPLETED';
+  } else if (input.status === 'COMPLETED') {
+    displayStatus = 'COMPLETED';
+  } else if (input.status === 'EXEMPT') {
+    displayStatus = 'EXEMPT';
+  } else if (input.sessionStatus === 'IN_PROGRESS') {
+    displayStatus = 'IN_PROGRESS';
+  } else if (isFuture) {
+    displayStatus = 'UPCOMING';
+  } else if (isToday) {
+    displayStatus = 'DUE_TODAY';
+  } else {
+    displayStatus = 'MISSED';
+  }
+
+  return {
+    isDue,
+    isToday,
+    isPast,
+    isFuture,
+    canStartWorkout,
+    displayStatus,
+  };
+}
 
 @Injectable()
 export class ProgramEnrollmentService {
@@ -29,12 +88,15 @@ export class ProgramEnrollmentService {
     runId: string,
     programVersionId: string,
   ): Promise<PushNotificationPayload | null> {
-    const [history] = await query(
+    const [active] = await query(
       manager,
-      'SELECT id,program_version_id FROM program_enrollments WHERE user_id=$1 ORDER BY created_at DESC LIMIT 1',
+      'SELECT id,program_version_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1',
       [userId],
     );
-    if (history) {
+    if (active) {
+      if (active.program_version_id === programVersionId) {
+        return null;
+      }
       const [notification] = (await query(
         manager,
         `INSERT INTO notifications(id,user_id,type,title,body,payload)
@@ -119,7 +181,7 @@ export class ProgramEnrollmentService {
 
       const [active] = await query(
         manager,
-        'SELECT id,recommendation_run_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL FOR UPDATE',
+        'SELECT id,recommendation_run_id,program_version_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL FOR UPDATE',
         [userId],
       );
       if (active?.recommendation_run_id === recommendationRunId) {
@@ -128,7 +190,8 @@ export class ProgramEnrollmentService {
 
       const [latestRun] = await query(
         manager,
-        `SELECT id,status,decision->>'selectedProgramVersionId' AS "selectedProgramVersionId"
+        `SELECT id,status,ruleset_id,input_hash,candidates,
+                decision->>'selectedProgramVersionId' AS "selectedProgramVersionId"
          FROM recommendation_runs
          WHERE user_id=$1 AND kind='USER'
          ORDER BY created_at DESC,id DESC LIMIT 1 FOR UPDATE`,
@@ -144,6 +207,17 @@ export class ProgramEnrollmentService {
           'PROGRAM_CHANGE_UNAVAILABLE',
           409,
           'This program recommendation is no longer current or eligible for activation.',
+        );
+      }
+      if (active?.program_version_id === latestRun.selectedProgramVersionId) {
+        return this.readCurrent(manager, userId);
+      }
+      const isFresh = await this.isRunFresh(manager, userId, latestRun);
+      if (!isFresh) {
+        throw new ApiError(
+          'PROGRAM_CHANGE_UNAVAILABLE',
+          409,
+          'This program recommendation is no longer current. Retry matching before activating a new program.',
         );
       }
 
@@ -193,6 +267,7 @@ export class ProgramEnrollmentService {
       `SELECT e.id AS enrollment_id,current_month.id AS monthly_plan_id,next_month.position,
         (greatest(last_day.local_date, resolution.resolved_date)+1)::text AS starts_on
        FROM program_enrollments e
+       LEFT JOIN user_profiles up ON up.user_id=e.user_id
        JOIN LATERAL (SELECT * FROM scheduled_days WHERE enrollment_id=e.id ORDER BY local_date DESC LIMIT 1) last_day ON true
        JOIN plan_days d ON d.id=last_day.plan_day_id
        JOIN plan_weeks w ON w.id=d.week_id
@@ -200,7 +275,7 @@ export class ProgramEnrollmentService {
        LEFT JOIN monthly_plans next_month ON next_month.program_version_id=e.program_version_id AND next_month.position=current_month.position+1
        JOIN LATERAL (
          SELECT count(*) FILTER (WHERE sd.status='SCHEDULED') AS remaining,
-                max((sd.resolved_at AT TIME ZONE e.timezone)::date) AS resolved_date
+                max((sd.resolved_at AT TIME ZONE COALESCE(up.timezone, e.timezone))::date) AS resolved_date
          FROM scheduled_days sd JOIN plan_days pd ON pd.id=sd.plan_day_id
          JOIN plan_weeks pw ON pw.id=pd.week_id
          WHERE sd.enrollment_id=e.id AND pw.monthly_plan_id=current_month.id AND pd.kind='TRAINING'
@@ -272,30 +347,113 @@ export class ProgramEnrollmentService {
     );
   }
 
-  async current(userId: string) {
+  async current(userId: string, overrideTimezone?: string) {
     return this.db.transaction('REPEATABLE READ', (manager) =>
-      this.readCurrent(manager, userId),
+      this.readCurrent(manager, userId, overrideTimezone),
     );
   }
 
-  private async readCurrent(manager: EntityManager, userId: string) {
+  private async isRunFresh(
+    manager: EntityManager,
+    userId: string,
+    run: {
+      ruleset_id: string | null;
+      input_hash: string;
+      candidates: unknown;
+    },
+  ): Promise<boolean> {
+    const [activeRuleset] = await query(
+      manager,
+      'SELECT id FROM matching_rulesets WHERE active LIMIT 1',
+    );
+    if (!activeRuleset || activeRuleset.id !== run.ruleset_id) return false;
+    const [r] = await query(
+      manager,
+      `SELECT primary_goal,fitness_level,training_weekdays,date_of_birth,timezone,height_cm,weight_kg,target_weight_kg,gender
+       FROM user_profiles WHERE user_id=$1`,
+      [userId],
+    );
+    if (
+      !r ||
+      !r.date_of_birth ||
+      !r.timezone ||
+      !Array.isArray(r.training_weekdays) ||
+      !r.primary_goal ||
+      !r.fitness_level ||
+      !r.gender
+    ) {
+      return false;
+    }
+    const birth =
+      typeof r.date_of_birth === 'string'
+        ? r.date_of_birth.slice(0, 10)
+        : r.date_of_birth.toISOString().slice(0, 10);
+    try {
+      assertAgeEligible(birth, r.timezone);
+    } catch {
+      return false;
+    }
+    const dateParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: r.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date());
+    const get = (type: string) => dateParts.find((v) => v.type === type)!.value;
+    const today = `${get('year')}-${get('month')}-${get('day')}`;
+    let age = Number(get('year')) - Number(birth.slice(0, 4));
+    if (today.slice(5) < birth.slice(5)) age--;
+    const parsed = matchingProfile.safeParse({
+      primaryGoal: r.primary_goal,
+      fitnessLevel: r.fitness_level,
+      trainingDaysPerWeek: r.training_weekdays.length,
+      age,
+      heightCm: Number(r.height_cm),
+      weightKg: Number(r.weight_kg),
+      targetWeightKg: Number(r.target_weight_kg),
+      gender: r.gender,
+    });
+    if (!parsed.success || fingerprint(parsed.data) !== run.input_hash) {
+      return false;
+    }
+    const candidates = await new ProgramEligibilityPolicy().candidates(
+      manager,
+      parsed.data,
+    );
+    return fingerprint(candidates) === fingerprint(run.candidates);
+  }
+
+  private async readCurrent(
+    manager: EntityManager,
+    userId: string,
+    overrideTimezone?: string,
+  ) {
     const [assigned] = await query(
       manager,
       `SELECT e.id AS "enrollmentId", e.recommendation_run_id AS "recommendationRunId",
-              e.starts_on::text AS "startsOn", e.timezone, e.training_weekdays AS "trainingWeekdays",
-              (now() AT TIME ZONE e.timezone)::date::text AS "localToday",
+              e.starts_on::text AS "startsOn",
+              COALESCE($2::text, up.timezone, e.timezone) AS timezone,
+              e.training_weekdays AS "trainingWeekdays",
+              (now() AT TIME ZONE COALESCE($2::text, up.timezone, e.timezone))::date::text AS "localToday",
               pv.program_id AS "programId", pv.id AS "programVersionId",
               pv.nutrition_plan_version_id AS "nutritionPlanVersionId", pv.title, pv.description
-       FROM program_enrollments e JOIN program_versions pv ON pv.id=e.program_version_id
+       FROM program_enrollments e
+       LEFT JOIN user_profiles up ON up.user_id=e.user_id
+       JOIN program_versions pv ON pv.id=e.program_version_id
        WHERE e.user_id=$1 AND e.ended_at IS NULL`,
-      [userId],
+      [userId, overrideTimezone ?? null],
     );
     const [run] = await query(
       manager,
       `SELECT r.id,r.status,r.failure_code,r.decision->>'selectedProgramVersionId' AS "selectedProgramVersionId",
-              pv.title AS "selectedProgramTitle"
+              pv.title AS "selectedProgramTitle",
+              (pv.id IS NOT NULL AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL
+                AND pg.id IS NOT NULL AND NOT pg.archived AND pg.deleted_at IS NULL
+                AND (up.training_weekdays IS NULL OR cardinality(up.training_weekdays) = pv.training_days_per_week)) AS "targetEligible"
        FROM recommendation_runs r
+       LEFT JOIN user_profiles up ON up.user_id=r.user_id
        LEFT JOIN program_versions pv ON pv.id::text=r.decision->>'selectedProgramVersionId'
+       LEFT JOIN programs pg ON pg.id=pv.program_id
        WHERE r.user_id=$1 AND r.kind='USER'
        ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,
       [userId],
@@ -305,7 +463,9 @@ export class ProgramEnrollmentService {
         run &&
         run.status === 'MATCH' &&
         run.id !== assigned.recommendationRunId &&
-        run.selectedProgramVersionId
+        run.selectedProgramVersionId &&
+        run.selectedProgramVersionId !== assigned.programVersionId &&
+        run.targetEligible
           ? {
               recommendationRunId: run.id,
               programVersionId: run.selectedProgramVersionId,
@@ -409,39 +569,143 @@ export class ProgramEnrollmentService {
     return { items };
   }
 
-  async weekDays(userId: string, weekId: string) {
-    const items = await query(
+  async weekDays(userId: string, weekId: string, overrideTimezone?: string) {
+    const rows = await query(
       this.db,
       `SELECT sd.id,sd.local_date::text AS date,d.kind,sd.status,wr.title AS "workoutTitle",
-              sd.local_date<=(now() AT TIME ZONE e.timezone)::date AS "isDue"
-       FROM program_enrollments e JOIN scheduled_days sd ON sd.enrollment_id=e.id
-       JOIN plan_days d ON d.id=sd.plan_day_id LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
-       WHERE e.user_id=$1 AND e.ended_at IS NULL AND d.week_id=$2 ORDER BY sd.local_date`,
-      [userId, weekId],
-    );
-    if (!items.length) throw new ApiError('NOT_FOUND', 404);
-    return { items };
-  }
-
-  async day(userId: string, date: string) {
-    const [day] = await query(
-      this.db,
-      `SELECT sd.id,sd.enrollment_id AS "enrollmentId",sd.local_date::text AS date,d.kind,sd.status,sd.nutrition_template_day_id AS "nutritionTemplateDayId",
-              wr.id AS "workoutRevisionId",wr.title AS "workoutTitle",wr.description AS "workoutDescription",
-              sd.local_date<=(now() AT TIME ZONE e.timezone)::date AS "isDue",
-              ws.id AS "sessionId",ws.status AS "sessionStatus",
-              ws.started_at AS "sessionStartedAt",ws.completed_at AS "sessionCompletedAt"
-       FROM program_enrollments e JOIN scheduled_days sd ON sd.enrollment_id=e.id
+              COALESCE($3::text, up.timezone, e.timezone) AS timezone,
+              (now() AT TIME ZONE COALESCE($3::text, up.timezone, e.timezone))::date::text AS "localToday",
+              ws.id AS "sessionId",ws.status AS "sessionStatus"
+       FROM program_enrollments e
+       LEFT JOIN user_profiles up ON up.user_id=e.user_id
+       JOIN scheduled_days sd ON sd.enrollment_id=e.id
        JOIN plan_days d ON d.id=sd.plan_day_id
        LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
        LEFT JOIN workout_sessions ws ON ws.scheduled_day_id=sd.id
-       WHERE e.user_id=$1 AND e.ended_at IS NULL AND sd.local_date=$2::date`,
-      [userId, date],
+       WHERE e.user_id=$1 AND e.ended_at IS NULL AND d.week_id=$2 ORDER BY sd.local_date`,
+      [userId, weekId, overrideTimezone ?? null],
     );
-    if (!day) throw new ApiError('NOT_FOUND', 404);
+    if (!rows.length) throw new ApiError('NOT_FOUND', 404);
+    const timezone = String(rows[0].timezone);
+    const localToday = String(rows[0].localToday);
+    const items = rows.map(
+      (row: {
+        id: string;
+        date: string;
+        kind: 'TRAINING' | 'REST';
+        status: 'SCHEDULED' | 'COMPLETED' | 'EXEMPT';
+        workoutTitle: string | null;
+        sessionId: string | null;
+        sessionStatus: 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | null;
+      }) => {
+        const meta = computeDaySchedulingMeta({
+          kind: row.kind,
+          status: row.status,
+          sessionStatus: row.sessionStatus ?? null,
+          date: row.date,
+          localToday,
+        });
+        return {
+          id: row.id,
+          date: row.date,
+          kind: row.kind,
+          status: row.status,
+          displayStatus: meta.displayStatus,
+          workoutTitle: row.workoutTitle ?? null,
+          isDue: meta.isDue,
+          isToday: meta.isToday,
+          isPast: meta.isPast,
+          isFuture: meta.isFuture,
+          canStartWorkout: meta.canStartWorkout,
+          sessionId: row.sessionId ?? null,
+          sessionStatus: row.sessionStatus ?? null,
+        };
+      },
+    );
+    return { timezone, localToday, items };
+  }
+
+  async day(userId: string, date: string, overrideTimezone?: string) {
+    const snapshot = await this.db.transaction(
+      'REPEATABLE READ',
+      async (manager) => {
+        const [day] = await query(
+          manager,
+          `SELECT sd.id,sd.enrollment_id AS "enrollmentId",sd.local_date::text AS date,d.kind,sd.status,sd.nutrition_template_day_id AS "nutritionTemplateDayId",
+                  wr.id AS "workoutRevisionId",wr.title AS "workoutTitle",wr.description AS "workoutDescription",
+                  (now() AT TIME ZONE COALESCE($3::text, up.timezone, e.timezone))::date::text AS "localToday",
+                  ws.id AS "sessionId",ws.status AS "sessionStatus",
+                  ws.started_at AS "sessionStartedAt",ws.completed_at AS "sessionCompletedAt"
+           FROM program_enrollments e
+           LEFT JOIN user_profiles up ON up.user_id=e.user_id
+           JOIN scheduled_days sd ON sd.enrollment_id=e.id
+           JOIN plan_days d ON d.id=sd.plan_day_id
+           LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
+           LEFT JOIN workout_sessions ws ON ws.scheduled_day_id=sd.id
+           WHERE e.user_id=$1 AND e.ended_at IS NULL AND sd.local_date=$2::date`,
+          [userId, date, overrideTimezone ?? null],
+        );
+        if (!day) throw new ApiError('NOT_FOUND', 404);
+
+        const mealsPromise = query(
+          manager,
+          `SELECT ms.id,ms.position,ms.meal_type AS "mealType",ms.local_time::text AS "localTime",
+                  COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id) AS "mealVersionId",
+                  mv.title,
+                  sm.id AS "scheduledMealId",
+                  COALESCE(sm.status,'PENDING') AS status
+           FROM meal_slots ms
+           LEFT JOIN nutrition_days nd ON nd.enrollment_id=$2 AND nd.local_date=$3::date
+           LEFT JOIN scheduled_meals sm ON sm.nutrition_day_id=nd.id AND sm.meal_slot_id=ms.id
+           JOIN meal_versions mv ON mv.id=COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id)
+           WHERE ms.template_day_id=$1 ORDER BY ms.position`,
+          [day.nutritionTemplateDayId, day.enrollmentId, date],
+        );
+
+        const exercisesPromise = day.workoutRevisionId
+          ? query(
+              manager,
+              `SELECT we.id,we.exercise_revision_id AS "exerciseRevisionId",we.position,
+                      we.set_count AS "setCount",we.reps_min AS "repsMin",we.reps_max AS "repsMax",
+                      we.duration_seconds AS "durationSeconds",we.rest_seconds AS "restSeconds",
+                      er.content->>'title' AS title,er.content->>'description' AS description,
+                      er.content->'instructions' AS instructions,er.content->'muscleGroups' AS "muscleGroups",
+                      er.content->'equipment' AS equipment,
+                      ma.id AS "videoMediaId",ma.mime AS "videoMime",ma.size AS "videoSize",
+                      ma.status AS "videoStatus",ma.storage_key AS "videoStorageKey",
+                      ma.title AS "videoTitle",ma.duration_seconds AS "videoDurationSeconds",
+                      ma.width AS "videoWidth",ma.height AS "videoHeight",
+                      th.storage_key AS "videoThumbnailStorageKey"
+               FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
+               LEFT JOIN media_assets ma ON ma.id=er.media_id AND ma.mime='video/mp4' AND ma.status='READY'
+                   AND ma.library_asset AND NOT ma.library_archived
+               LEFT JOIN media_assets th ON th.id=ma.thumbnail_media_id AND th.status='READY'
+                   AND th.library_asset AND NOT th.library_archived
+               WHERE we.workout_revision_id=$1 ORDER BY we.position`,
+              [day.workoutRevisionId],
+            )
+          : Promise.resolve([]);
+
+        const [meals, exercises] = await Promise.all([
+          mealsPromise,
+          exercisesPromise,
+        ]);
+        return { day, meals, exercises };
+      },
+    );
+
+    const { day, meals, exercises } = snapshot;
+    const meta = computeDaySchedulingMeta({
+      kind: day.kind,
+      status: day.status,
+      sessionStatus: day.sessionStatus ?? null,
+      date: day.date,
+      localToday: String(day.localToday),
+    });
 
     const {
-      enrollmentId,
+      enrollmentId: _enrollmentId,
+      localToday: _localToday,
       workoutRevisionId,
       workoutTitle,
       workoutDescription,
@@ -449,22 +713,14 @@ export class ProgramEnrollmentService {
       sessionStatus,
       sessionStartedAt,
       sessionCompletedAt,
-      ...summary
+      ...baseSummary
     } = day;
-    const mealsPromise = query(
-      this.db,
-      `SELECT ms.id,ms.position,ms.meal_type AS "mealType",ms.local_time::text AS "localTime",
-              COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id) AS "mealVersionId",
-              mv.title,
-              sm.id AS "scheduledMealId",
-              COALESCE(sm.status,'PENDING') AS status
-       FROM meal_slots ms
-       LEFT JOIN nutrition_days nd ON nd.template_day_id=ms.template_day_id AND nd.enrollment_id=$2
-       LEFT JOIN scheduled_meals sm ON sm.nutrition_day_id=nd.id AND sm.meal_slot_id=ms.id
-       JOIN meal_versions mv ON mv.id=COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id)
-       WHERE ms.template_day_id=$1 ORDER BY ms.position`,
-      [day.nutritionTemplateDayId, enrollmentId],
-    );
+    void _enrollmentId;
+    void _localToday;
+    const summary = {
+      ...baseSummary,
+      ...meta,
+    };
     const workoutSession = sessionId
       ? {
           id: sessionId,
@@ -477,39 +733,14 @@ export class ProgramEnrollmentService {
     if (!workoutRevisionId) {
       return {
         ...summary,
-        meals: await mealsPromise,
+        meals,
         workout: null,
         workoutSession,
         fitting: null,
       };
     }
 
-    const [meals, exercises] = await Promise.all([
-      mealsPromise,
-      query(
-        this.db,
-        `SELECT we.id,we.exercise_revision_id AS "exerciseRevisionId",we.position,
-                we.set_count AS "setCount",we.reps_min AS "repsMin",we.reps_max AS "repsMax",
-                we.duration_seconds AS "durationSeconds",we.rest_seconds AS "restSeconds",
-                er.content->>'title' AS title,er.content->>'description' AS description,
-                er.content->'instructions' AS instructions,er.content->'muscleGroups' AS "muscleGroups",
-                er.content->'equipment' AS equipment,
-                ma.id AS "videoMediaId",ma.mime AS "videoMime",ma.size AS "videoSize",
-                ma.status AS "videoStatus",ma.storage_key AS "videoStorageKey",
-                ma.title AS "videoTitle",ma.duration_seconds AS "videoDurationSeconds",
-                ma.width AS "videoWidth",ma.height AS "videoHeight",
-                th.storage_key AS "videoThumbnailStorageKey"
-         FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
-         LEFT JOIN media_assets ma ON ma.id=er.media_id AND ma.mime='video/mp4' AND ma.status='READY'
-             AND ma.library_asset AND NOT ma.library_archived
-         LEFT JOIN media_assets th ON th.id=ma.thumbnail_media_id AND th.status='READY'
-             AND th.library_asset AND NOT th.library_archived
-         WHERE we.workout_revision_id=$1 ORDER BY we.position`,
-        [workoutRevisionId],
-      ),
-    ]);
-
-    if (!day.isDue) {
+    if (!meta.isDue) {
       return {
         ...summary,
         meals,
@@ -550,7 +781,12 @@ export class ProgramEnrollmentService {
       };
     }
 
-    const fitting = await this.fitting.evaluate(userId, day.id);
+    const fitting = await this.fitting.evaluate(
+      userId,
+      day.id,
+      false,
+      overrideTimezone,
+    );
     const decisions = new Map(
       fitting.decisions.map(
         (decision) => [decision.workoutExerciseId, decision.status] as const,

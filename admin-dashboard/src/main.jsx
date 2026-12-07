@@ -52,6 +52,7 @@ import {
   Notice,
   SideNav,
 } from './ui';
+import { VersionCell } from './VersionDeleteDialog';
 
 const AnalyticsStudio = lazy(() =>
   import('./AnalyticsStudio').then((m) => ({ default: m.AnalyticsStudio })),
@@ -181,6 +182,7 @@ const columns = {
       value: (item) => `${item.training_days_per_week} أيام / أسبوع`,
     },
     { label: 'المدة', value: (item) => `${item.month_count * 4} أسبوعاً` },
+    { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
   exercises: [
     {
@@ -197,9 +199,9 @@ const columns = {
       label: 'الفيديو',
       value: (item) => (item.content?.mediaId ? 'مرتبط بفيديو' : 'بدون فيديو'),
     },
-    { label: 'الإصدار', value: (item) => `v${item.version}` },
+    { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
-  meals: [{ label: 'الإصدار', value: (item) => `v${item.version}` }],
+  meals: [{ label: 'الإصدار', value: (item) => <VersionCell item={item} /> }],
   'meal-sections': [
     {
       label: 'الوجبات المنشورة',
@@ -211,7 +213,7 @@ const columns = {
       label: 'عدد البدائل',
       value: (item) => `${item.member_count ?? 0} أطعمة`,
     },
-    { label: 'الإصدار', value: (item) => `v${item.version}` },
+    { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
   foods: [
     {
@@ -228,7 +230,7 @@ const columns = {
           ? `${item.content.proteinG100g} جم`
           : '—',
     },
-    { label: 'الإصدار', value: (item) => `v${item.version}` },
+    { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
   ingredients: [
     {
@@ -960,10 +962,14 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
       offset: page * LIBRARY_PAGE_SIZE,
       search,
       status: filter,
-      extra:
-        section.key === 'exercises' && videoFilter
+      extra: {
+        ...(!filter && section.key !== 'programs'
+          ? { includeArchived: 'false' }
+          : {}),
+        ...(section.key === 'exercises' && videoFilter
           ? { hasVideo: videoFilter }
-          : undefined,
+          : {}),
+      },
       signal: controller.signal,
     })
       .then((res) => {

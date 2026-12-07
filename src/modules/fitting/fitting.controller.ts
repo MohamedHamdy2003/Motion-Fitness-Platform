@@ -13,6 +13,7 @@ import { Response } from 'express';
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
+import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
 import { ExerciseFittingService } from './fitting.service';
 
 const emptyBody = z.object({}).strict().optional();
@@ -34,6 +35,8 @@ export class FittingController {
     const result = await this.fitting.evaluate(
       req.principal.userId,
       parse(uuid, dayId),
+      false,
+      parseOptionalTimezoneHeader(req.headers),
     );
     if (result.status === 'PENDING' || result.status === 'RUNNING')
       response.status(202);
@@ -52,6 +55,7 @@ export class FittingController {
       req.principal.userId,
       parse(uuid, dayId),
       true,
+      parseOptionalTimezoneHeader(req.headers),
     );
     if (result.status === 'PENDING' || result.status === 'RUNNING')
       response.status(202);

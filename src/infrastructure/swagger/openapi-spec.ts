@@ -1,3 +1,11 @@
+import {
+  ADMIN_403_EXAMPLE,
+  DEFAULT_ERROR_RESPONSES,
+  inferSchemaFromExample,
+  OPENAPI_COMPONENT_SCHEMAS,
+  ROUTE_RESPONSES,
+} from './openapi-responses';
+
 export type SwaggerAudience = 'customer' | 'admin' | 'all';
 
 type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -55,6 +63,16 @@ const queryParam = (name: string, description: string): ParamSpec => ({
   schema: { type: 'string' },
 });
 
+const timezoneHeaderParam = (): ParamSpec => ({
+  name: 'X-Timezone',
+  in: 'header',
+  required: false,
+  description:
+    'Optional IANA timezone override (e.g. Africa/Cairo, Asia/Kuwait). Defaults to the user profile timezone when omitted. Numeric offsets like +03:00 are rejected with 400.',
+  schema: { type: 'string' },
+  example: 'Africa/Cairo',
+});
+
 const paginationParams = (): ParamSpec[] => [
   {
     name: 'limit',
@@ -103,6 +121,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/auth/resend-verification',
+    successStatus: 202,
     audience: 'customer',
     tag: '01. Authentication',
     summary: 'Resend email verification OTP',
@@ -271,6 +290,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/account-deletion',
+    successStatus: 202,
     audience: 'customer',
     tag: '01. Authentication',
     summary: 'Request permanent account deletion',
@@ -559,6 +579,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/injuries/rewrite',
+    successStatus: 201,
     audience: 'customer',
     tag: '04. Injuries & AI Rewriter',
     summary: 'Preview AI-rewritten injury description (Gemini)',
@@ -587,6 +608,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/matching/retry',
+    successStatus: 201,
     audience: 'customer',
     tag: '05. Program, Matching & Schedule',
     summary: 'Retry failed or stale AI program matching',
@@ -600,10 +622,12 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Get current assigned program and any pending replacement proposal',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
   },
   {
     method: 'post',
     path: '/me/program/change/accept',
+    successStatus: 201,
     audience: 'customer',
     tag: '05. Program, Matching & Schedule',
     summary: 'Accept and activate a pending replacement program recommendation',
@@ -635,8 +659,10 @@ const ROUTES: RouteDoc[] = [
     audience: 'customer',
     tag: '05. Program, Matching & Schedule',
     summary: 'List scheduled training/rest days inside a week',
+    description:
+      'Returns all 7 calendar days in the week. `status` is the persisted DB lifecycle (`SCHEDULED` | `COMPLETED` | `EXEMPT`). `displayStatus` is the UI-ready derived badge (`UPCOMING`, `DUE_TODAY`, `IN_PROGRESS`, `COMPLETED`, `EXEMPT`, `MISSED`, `REST_UPCOMING`, `REST_TODAY`, `REST_COMPLETED`). `isDue` is true once `date <= localToday` (unlocked for fitting/catch-up); use `canStartWorkout` to enable the Start/Resume Workout button.',
     auth: 'bearer',
-    params: [uuidParam('weekId', 'Plan week ID')],
+    params: [uuidParam('weekId', 'Plan week ID'), timezoneHeaderParam()],
   },
   {
     method: 'get',
@@ -645,9 +671,12 @@ const ROUTES: RouteDoc[] = [
     tag: '05. Program, Matching & Schedule',
     summary: 'Get complete daily training & meal overview for a specific date',
     description:
-      'Automatically runs daily injury exercise fitting for due training days and returns restriction statuses and video URLs.',
+      'Automatically runs daily injury exercise fitting for due training days and returns restriction statuses, `displayStatus`, `canStartWorkout`, and presigned video URLs.',
     auth: 'bearer',
-    params: [datePathParam('date', 'Local date in YYYY-MM-DD format')],
+    params: [
+      datePathParam('date', 'Local date in YYYY-MM-DD format'),
+      timezoneHeaderParam(),
+    ],
   },
 
   // =========================================================================
@@ -669,16 +698,17 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Get or trigger daily AI injury exercise fitting for a scheduled day',
     auth: 'bearer',
-    params: [uuidParam('dayId', 'Scheduled day ID')],
+    params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
     method: 'post',
     path: '/me/workouts/days/:dayId/fitting/retry',
+    successStatus: 201,
     audience: 'customer',
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Retry failed daily AI exercise fitting for a due day',
     auth: 'bearer',
-    params: [uuidParam('dayId', 'Scheduled day ID')],
+    params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
     method: 'post',
@@ -688,7 +718,7 @@ const ROUTES: RouteDoc[] = [
     summary: 'Start a workout session for a due scheduled training day',
     auth: 'bearer',
     successStatus: 201,
-    params: [uuidParam('dayId', 'Scheduled day ID')],
+    params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
     method: 'get',
@@ -741,6 +771,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/workouts/:sessionId/complete',
+    successStatus: 201,
     audience: 'customer',
     tag: '06. Daily Workouts & Exercise Fitting',
     summary:
@@ -751,6 +782,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/me/workouts/:sessionId/abandon',
+    successStatus: 201,
     audience: 'customer',
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Abandon an in-progress workout session',
@@ -864,15 +896,18 @@ const ROUTES: RouteDoc[] = [
     audience: 'customer',
     tag: '08. Daily Activity (Water & Steps)',
     summary: 'Get daily water logs and step count progress',
+    description:
+      'Steps and water are keyed per `(user_id, local_date)` in the effective timezone, so every new calendar day automatically starts at `0` at local midnight (`nextResetAt`). Omit `date` to always fetch today, or pass `X-Timezone` (and keep `PATCH /me` timezone synced to the device IANA zone).',
     auth: 'bearer',
     params: [
       {
         name: 'date',
         in: 'query',
         required: false,
-        description: 'Local date (defaults to today in user timezone)',
+        description: 'Local date (defaults to today in effective timezone)',
         schema: { type: 'string', format: 'date' },
       },
+      timezoneHeaderParam(),
     ],
   },
   {
@@ -883,6 +918,7 @@ const ROUTES: RouteDoc[] = [
     summary: 'Add a water intake entry in milliliters',
     auth: 'bearer',
     successStatus: 201,
+    params: [timezoneHeaderParam()],
     bodyExample: { milliliters: 250 },
   },
   {
@@ -900,7 +936,10 @@ const ROUTES: RouteDoc[] = [
     audience: 'customer',
     tag: '08. Daily Activity (Water & Steps)',
     summary: 'Update daily step count or manual goal completion',
+    description:
+      'Idempotently stores today’s absolute step count (not a cumulative device-boot pedometer counter). When a new day starts at `nextResetAt`, omit `date` (or pass the new local date) and send today’s fresh step total starting from 0.',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
     bodyExample: { steps: 8500, manuallyCompleted: false },
   },
   {
@@ -923,6 +962,8 @@ const ROUTES: RouteDoc[] = [
     tag: '09. Home Dashboard, Progress & Check-ins',
     summary:
       'Unified Home screen payload (profile, program, today workout & nutrition, activity, check-in status, unread count)',
+    description:
+      'Combines today’s workout (`todayWorkout` with `displayStatus`, `isDue`, `canStartWorkout`), nutrition summary, daily activity (`activity.steps.count` resets each day at `nextResetAt`), check-in status, and unread notifications.',
     auth: 'bearer',
     params: [
       {
@@ -932,6 +973,7 @@ const ROUTES: RouteDoc[] = [
         description: 'Optional local date (YYYY-MM-DD)',
         schema: { type: 'string', format: 'date' },
       },
+      timezoneHeaderParam(),
     ],
   },
   {
@@ -941,6 +983,8 @@ const ROUTES: RouteDoc[] = [
     tag: '09. Home Dashboard, Progress & Check-ins',
     summary:
       'Aggregated progress analytics (workouts, sets, meals, activity, weight history, check-in status)',
+    description:
+      'Aggregates totals over `from..to` (default last 28 days, max 93 days). Note: `activity.totalSteps` is the cumulative multi-day sum — use `GET /me/activity/daily` or `GET /me/dashboard` for today’s daily steps.',
     auth: 'bearer',
     params: [
       {
@@ -1054,6 +1098,7 @@ const ROUTES: RouteDoc[] = [
     tag: '10. Notifications & Water Reminders',
     summary: 'Get smart water reminder settings and next local reminder time',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
   },
   {
     method: 'put',
@@ -1062,6 +1107,7 @@ const ROUTES: RouteDoc[] = [
     tag: '10. Notifications & Water Reminders',
     summary: 'Update smart water reminder schedule',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
     bodyExample: {
       enabled: true,
       intervalMinutes: 60,
@@ -1204,6 +1250,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/media/:id/finalize',
+    successStatus: 201,
     audience: 'customer',
     tag: '12. Media & Avatars',
     summary:
@@ -1317,6 +1364,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/programs/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '02. Admin — Programs & Hints',
     summary: 'Publish a validated draft program version',
@@ -1412,6 +1460,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/programs/:id/hints/:hintId/approve',
+    successStatus: 201,
     audience: 'admin',
     tag: '02. Admin — Programs & Hints',
     summary: 'Approve a draft program hint version for AI matching',
@@ -1503,6 +1552,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/:kind/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '03. Admin — Exercises & Foods (Versioned Content)',
     summary: 'Publish the latest draft version of an exercise or food',
@@ -1534,6 +1584,26 @@ const ROUTES: RouteDoc[] = [
         schema: { type: 'string', enum: ['exercises', 'foods'] },
       },
       uuidParam('id', 'Exercise or Food ID'),
+    ],
+  },
+  {
+    method: 'delete',
+    path: '/admin/:kind/:id/versions/:versionId',
+    audience: 'admin',
+    tag: '03. Admin — Exercises & Foods (Versioned Content)',
+    summary:
+      'Safely delete an exercise revision or food version. Active published versions require archiving first (409 CONTENT_MUST_BE_ARCHIVED); referenced versions return 409 CONTENT_VERSION_IN_USE with referencing items and active trainee countdown. Hard-deletes unused versions and soft-deletes versions with retired history.',
+    auth: 'bearer',
+    params: [
+      {
+        name: 'kind',
+        in: 'path',
+        required: true,
+        description: 'Content kind',
+        schema: { type: 'string', enum: ['exercises', 'foods'] },
+      },
+      uuidParam('id', 'Exercise or Food ID'),
+      uuidParam('versionId', 'Version / Revision ID'),
     ],
   },
 
@@ -1624,6 +1694,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/food-sections/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '05. Admin — Food Sections',
     summary:
@@ -1639,6 +1710,19 @@ const ROUTES: RouteDoc[] = [
     summary: 'Archive a food exchange section',
     auth: 'bearer',
     params: [uuidParam('id', 'Food section ID')],
+  },
+  {
+    method: 'delete',
+    path: '/admin/food-sections/:id/versions/:versionId',
+    audience: 'admin',
+    tag: '05. Admin — Food Sections',
+    summary:
+      'Safely delete a food exchange section version (409 CONTENT_MUST_BE_ARCHIVED if live published, 409 CONTENT_VERSION_IN_USE with referencing meals and active trainee countdown). Hard-deletes unused versions and soft-deletes versions with retired history.',
+    auth: 'bearer',
+    params: [
+      uuidParam('id', 'Food section ID'),
+      uuidParam('versionId', 'Food section version ID'),
+    ],
   },
 
   // 06. Admin — Meal Sections
@@ -1756,6 +1840,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/meals/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '07. Admin — Meals & Meal Items',
     summary: 'Publish the latest draft version of a meal',
@@ -1770,6 +1855,19 @@ const ROUTES: RouteDoc[] = [
     summary: 'Archive a shared meal',
     auth: 'bearer',
     params: [uuidParam('id', 'Meal ID')],
+  },
+  {
+    method: 'delete',
+    path: '/admin/meals/:id/versions/:versionId',
+    audience: 'admin',
+    tag: '07. Admin — Meals & Meal Items',
+    summary:
+      'Safely delete a shared meal version (409 CONTENT_MUST_BE_ARCHIVED if live published, 409 CONTENT_VERSION_IN_USE with referencing programs and active trainee countdown). Hard-deletes unused versions and soft-deletes versions with retired history.',
+    auth: 'bearer',
+    params: [
+      uuidParam('id', 'Meal ID'),
+      uuidParam('versionId', 'Meal version ID'),
+    ],
   },
   {
     method: 'get',
@@ -1891,6 +1989,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/media/:id/finalize',
+    successStatus: 201,
     audience: 'admin',
     tag: '08. Admin — Shared Media Library',
     summary:
@@ -1975,6 +2074,7 @@ const ROUTES: RouteDoc[] = [
   {
     method: 'post',
     path: '/admin/matching/rulesets/:id/publish',
+    successStatus: 201,
     audience: 'admin',
     tag: '09. Admin — AI Matching Rulesets & Simulation',
     summary: 'Publish and activate a draft matching ruleset',
@@ -2245,6 +2345,102 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
     const openApiPath = toOpenApiPath(route.path);
     paths[openApiPath] ||= {};
 
+    const routeKey = `${route.method.toUpperCase()} ${route.path}`;
+    const responseDoc = ROUTE_RESPONSES[routeKey];
+    const successCode = String(route.successStatus ?? 200);
+    const successSchema =
+      responseDoc?.schema ??
+      (responseDoc
+        ? inferSchemaFromExample(responseDoc.example)
+        : { type: 'object' });
+
+    const errorResponse = (
+      code: '400' | '401' | '403' | '404' | '409' | '422' | '429' | '503',
+    ) => {
+      const custom = responseDoc?.errors?.[code];
+      const fallback = DEFAULT_ERROR_RESPONSES[code];
+      const defaultExample =
+        code === '403' && route.path.startsWith('/admin')
+          ? ADMIN_403_EXAMPLE
+          : fallback.example;
+      return {
+        description: custom?.description ?? fallback.description,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ApiError' },
+            ...(custom?.examples
+              ? { examples: custom.examples }
+              : { example: custom?.example ?? defaultExample }),
+          },
+        },
+      };
+    };
+
+    const responses: Record<string, unknown> = {
+      [successCode]: {
+        description: responseDoc?.description ?? 'Successful response',
+        content: {
+          'application/json': {
+            schema: successSchema,
+            ...(responseDoc?.examples
+              ? { examples: responseDoc.examples }
+              : responseDoc
+                ? { example: responseDoc.example }
+                : {}),
+          },
+        },
+      },
+    };
+
+    if (responseDoc?.additionalResponses) {
+      for (const [status, extra] of Object.entries(
+        responseDoc.additionalResponses,
+      )) {
+        responses[status] = {
+          description: extra.description,
+          content: {
+            'application/json': {
+              schema:
+                extra.schema ??
+                (extra.example !== undefined
+                  ? inferSchemaFromExample(extra.example)
+                  : { type: 'object' }),
+              ...(extra.examples
+                ? { examples: extra.examples }
+                : extra.example !== undefined
+                  ? { example: extra.example }
+                  : {}),
+            },
+          },
+        };
+      }
+    }
+
+    responses['400'] = errorResponse('400');
+    if (route.auth === 'bearer' || responseDoc?.errors?.['401']) {
+      responses['401'] = errorResponse('401');
+    }
+    if (route.auth === 'bearer' || responseDoc?.errors?.['403']) {
+      responses['403'] = errorResponse('403');
+    }
+    if (
+      openApiPath.includes('{') ||
+      route.method !== 'get' ||
+      responseDoc?.errors?.['404']
+    ) {
+      responses['404'] = errorResponse('404');
+    }
+    if (route.method !== 'get' || responseDoc?.errors?.['409']) {
+      responses['409'] = errorResponse('409');
+    }
+    if (route.method !== 'get' || responseDoc?.errors?.['422']) {
+      responses['422'] = errorResponse('422');
+    }
+    responses['429'] = errorResponse('429');
+    if (responseDoc?.errors?.['503']) {
+      responses['503'] = errorResponse('503');
+    }
+
     const operation: Record<string, unknown> = {
       tags: [tag],
       summary: route.summary,
@@ -2265,52 +2461,7 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
             })),
           }
         : {}),
-      responses: {
-        [String(route.successStatus ?? 200)]: {
-          description: 'Successful response',
-          content: {
-            'application/json': {
-              schema: { type: 'object' },
-            },
-          },
-        },
-        '400': {
-          description: 'Validation error or malformed request',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ApiError' },
-            },
-          },
-        },
-        ...(route.auth === 'bearer'
-          ? {
-              '401': {
-                description: 'Unauthenticated or revoked session',
-                content: {
-                  'application/json': {
-                    schema: { $ref: '#/components/schemas/ApiError' },
-                  },
-                },
-              },
-              '403': {
-                description: 'Forbidden or insufficient permissions',
-                content: {
-                  'application/json': {
-                    schema: { $ref: '#/components/schemas/ApiError' },
-                  },
-                },
-              },
-            }
-          : {}),
-        '429': {
-          description: 'Rate limit exceeded (includes Retry-After header)',
-          content: {
-            'application/json': {
-              schema: { $ref: '#/components/schemas/ApiError' },
-            },
-          },
-        },
-      },
+      responses,
     };
 
     if (
@@ -2324,7 +2475,9 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
         description: route.bodyDescription || 'JSON request payload',
         content: {
           'application/json': {
-            schema: { type: 'object' },
+            schema: route.bodyExample
+              ? inferSchemaFromExample(route.bodyExample)
+              : { type: 'object' },
             ...(route.bodyExample ? { example: route.bodyExample } : {}),
           },
         },
@@ -2372,20 +2525,7 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
             'Paste the accessToken returned by POST /auth/login (without the "Bearer " prefix).',
         },
       },
-      schemas: {
-        ApiError: {
-          type: 'object',
-          properties: {
-            code: { type: 'string', example: 'VALIDATION_ERROR' },
-            message: {
-              type: 'string',
-              example: 'Please check the request fields.',
-            },
-            details: { nullable: true },
-            requestId: { type: 'string', format: 'uuid' },
-          },
-        },
-      },
+      schemas: OPENAPI_COMPONENT_SCHEMAS,
     },
     paths,
   };

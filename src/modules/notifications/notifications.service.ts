@@ -80,54 +80,74 @@ export class NotificationsService {
     userId: string,
     input: z.infer<typeof registerPushTokenInput>,
   ) {
-    const [saved] = await query(
-      this.db,
-      `INSERT INTO user_push_tokens (
-         id, user_id, token, platform, device_id, app_version, locale, last_seen_at, updated_at
-       )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
-       ON CONFLICT (token) DO UPDATE
-         SET user_id = EXCLUDED.user_id,
-             platform = EXCLUDED.platform,
-             device_id = COALESCE(EXCLUDED.device_id, user_push_tokens.device_id),
-             app_version = COALESCE(EXCLUDED.app_version, user_push_tokens.app_version),
-             locale = COALESCE(EXCLUDED.locale, user_push_tokens.locale),
-             last_seen_at = now(),
-             updated_at = now()
-       RETURNING id,
-                 platform,
-                 device_id AS "deviceId",
-                 app_version AS "appVersion",
-                 locale,
-                 last_seen_at AS "lastSeenAt",
-                 created_at AS "createdAt",
-                 updated_at AS "updatedAt"`,
-      [
-        randomUUID(),
-        userId,
-        input.token,
-        input.platform,
-        input.deviceId ?? null,
-        input.appVersion ?? null,
-        input.locale ?? null,
-      ],
-    );
-    await query(
-      this.db,
-      `DELETE FROM user_push_tokens
-       WHERE user_id = $1
-         AND id NOT IN (
-           SELECT id FROM user_push_tokens
-           WHERE user_id = $1
-           ORDER BY updated_at DESC, id DESC
-           LIMIT 20
-         )`,
-      [userId],
-    );
-    return {
-      ...saved,
-      pushConfigured: Boolean(this.push?.isConfigured()),
-    };
+    return this.db.transaction(async (manager) => {
+      const [activeUser] = await query(
+        manager,
+        `SELECT id FROM users WHERE id = $1 AND status = 'ACTIVE' FOR UPDATE`,
+        [userId],
+      );
+      if (!activeUser) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
+      const [saved] = await query(
+        manager,
+        `INSERT INTO user_push_tokens (
+           id, user_id, token, platform, device_id, app_version, locale, last_seen_at, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now())
+         ON CONFLICT (token) DO UPDATE
+           SET user_id = EXCLUDED.user_id,
+               platform = EXCLUDED.platform,
+               device_id = CASE
+                 WHEN user_push_tokens.user_id = EXCLUDED.user_id
+                 THEN COALESCE(EXCLUDED.device_id, user_push_tokens.device_id)
+                 ELSE EXCLUDED.device_id
+               END,
+               app_version = CASE
+                 WHEN user_push_tokens.user_id = EXCLUDED.user_id
+                 THEN COALESCE(EXCLUDED.app_version, user_push_tokens.app_version)
+                 ELSE EXCLUDED.app_version
+               END,
+               locale = CASE
+                 WHEN user_push_tokens.user_id = EXCLUDED.user_id
+                 THEN COALESCE(EXCLUDED.locale, user_push_tokens.locale)
+                 ELSE EXCLUDED.locale
+               END,
+               last_seen_at = now(),
+               updated_at = now()
+         RETURNING id,
+                   platform,
+                   device_id AS "deviceId",
+                   app_version AS "appVersion",
+                   locale,
+                   last_seen_at AS "lastSeenAt",
+                   created_at AS "createdAt",
+                   updated_at AS "updatedAt"`,
+        [
+          randomUUID(),
+          userId,
+          input.token,
+          input.platform,
+          input.deviceId ?? null,
+          input.appVersion ?? null,
+          input.locale ?? null,
+        ],
+      );
+      await query(
+        manager,
+        `DELETE FROM user_push_tokens
+         WHERE user_id = $1
+           AND id NOT IN (
+             SELECT id FROM user_push_tokens
+             WHERE user_id = $1
+             ORDER BY updated_at DESC, id DESC
+             LIMIT 20
+           )`,
+        [userId],
+      );
+      return {
+        ...saved,
+        pushConfigured: Boolean(this.push?.isConfigured()),
+      };
+    });
   }
 
   async unregisterPushToken(userId: string, token: string) {
@@ -146,6 +166,7 @@ export class NotificationsService {
   async getWaterReminders(
     userId: string,
     manager: DataSource | EntityManager = this.db,
+    overrideTimezone?: string,
   ) {
     const [row] = await query(
       manager,
@@ -155,19 +176,19 @@ export class NotificationsService {
               to_char(s.water_reminder_end, 'HH24:MI') AS "windowEnd",
               s.water_reminder_stop_on_goal AS "stopWhenGoalReached",
               s.water_goal_ml AS "waterGoalMl",
-              p.timezone,
-              (now() AT TIME ZONE p.timezone)::date::text AS today,
-              to_char(now() AT TIME ZONE p.timezone, 'HH24:MI') AS "localTime",
+              COALESCE($2::text, p.timezone) AS timezone,
+              (now() AT TIME ZONE COALESCE($2::text, p.timezone))::date::text AS today,
+              to_char(now() AT TIME ZONE COALESCE($2::text, p.timezone), 'HH24:MI') AS "localTime",
               coalesce((
                 SELECT sum(w.milliliters)::integer
                 FROM water_logs w
                 WHERE w.user_id = p.user_id
-                  AND w.local_date = (now() AT TIME ZONE p.timezone)::date
+                  AND w.local_date = (now() AT TIME ZONE COALESCE($2::text, p.timezone))::date
               ), 0) AS "todayWaterMl"
        FROM user_settings s
        JOIN user_profiles p ON p.user_id = s.user_id
        WHERE s.user_id = $1`,
-      [userId],
+      [userId, overrideTimezone ?? null],
     );
     if (!row) throw new ApiError('NOT_FOUND', 404);
     const goalReachedToday = row.todayWaterMl >= row.waterGoalMl;
@@ -198,6 +219,7 @@ export class NotificationsService {
   async updateWaterReminders(
     userId: string,
     input: z.infer<typeof waterReminderInput>,
+    overrideTimezone?: string,
   ) {
     if (input.windowStart >= input.windowEnd) {
       throw new ApiError(
@@ -207,6 +229,12 @@ export class NotificationsService {
       );
     }
     return this.db.transaction(async (manager) => {
+      const [activeUser] = await query(
+        manager,
+        `SELECT id FROM users WHERE id = $1 AND status = 'ACTIVE' FOR UPDATE`,
+        [userId],
+      );
+      if (!activeUser) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
       const [updated] = await query(
         manager,
         `UPDATE user_settings
@@ -228,7 +256,7 @@ export class NotificationsService {
         ],
       );
       if (!updated) throw new ApiError('NOT_FOUND', 404);
-      return this.getWaterReminders(userId, manager);
+      return this.getWaterReminders(userId, manager, overrideTimezone);
     });
   }
 

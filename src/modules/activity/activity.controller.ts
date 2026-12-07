@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
+import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
 import {
   activityGoalsInput,
   dailyActivityQuery,
@@ -33,6 +34,7 @@ export class ActivityController {
     return this.activity.daily(
       req.principal.userId,
       parse(dailyActivityQuery, rawQuery).date,
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 
@@ -41,6 +43,7 @@ export class ActivityController {
     return this.activity.addWater(
       req.principal.userId,
       parse(waterLogInput, body).milliliters,
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 
@@ -54,6 +57,7 @@ export class ActivityController {
     return this.activity.setSteps(
       req.principal.userId,
       parse(dailyStepsInput, body),
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 
