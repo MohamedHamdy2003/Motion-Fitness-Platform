@@ -77,6 +77,7 @@ beforeAll(async () => {
     AI_REWRITE_URL: '',
     AI_RETENTION_APPROVED: 'false',
     DELETION_RETENTION_APPROVED: 'false',
+    API_RATE_LIMIT_PER_MINUTE: '10000',
   });
   const { databaseOptions } =
     await import('../../src/infrastructure/database/database.options.js');
@@ -108,6 +109,7 @@ beforeEach(async () => {
     AI_REWRITE_URL: '',
     AI_RETENTION_APPROVED: 'false',
     DELETION_RETENTION_APPROVED: 'false',
+    API_RATE_LIMIT_PER_MINUTE: '10000',
   });
 });
 afterAll(async () => {
