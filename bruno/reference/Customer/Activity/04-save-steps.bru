@@ -26,5 +26,5 @@ tests {
 }
 
 docs {
-  Send an absolute step count or a manual completion flag. Optional date defaults to today. Response: {date,count,goal,manuallyCompleted,goalReached}.
+  Send today's absolute step count (not a cumulative device-boot counter) or manuallyCompleted flag. Optional date defaults to today in effective timezone (or X-Timezone header). Response: {date,serverToday,timezone,nextResetAt,count,goal,manuallyCompleted,goalReached}.
 }

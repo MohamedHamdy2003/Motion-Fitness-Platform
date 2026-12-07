@@ -732,6 +732,7 @@ export function ConfirmDialog({
   children,
   action,
   destructive,
+  busy = false,
   onCancel,
   onConfirm,
 }) {
@@ -747,7 +748,7 @@ export function ConfirmDialog({
       className="confirm"
       onCancel={(event) => {
         event.preventDefault();
-        onCancel();
+        if (!busy) onCancel();
       }}
     >
       <h2>{title}</h2>
@@ -756,6 +757,7 @@ export function ConfirmDialog({
         <button
           type="button"
           className="button secondary"
+          disabled={busy}
           onClick={onCancel}
           autoFocus
         >
@@ -764,6 +766,7 @@ export function ConfirmDialog({
         <button
           type="button"
           className={`button ${destructive ? 'danger' : 'primary'}`}
+          disabled={busy}
           onClick={onConfirm}
         >
           {action}
@@ -903,23 +906,39 @@ export function ContentList({
           <div className="empty-state">
             <Search size={24} aria-hidden="true" />
             <h2>
-              {search || filter || hasExtraFilter
-                ? 'لا توجد نتائج مطابقة'
-                : `لا يوجد ${label} بعد`}
+              {page > 0 && total > 0
+                ? 'لا توجد عناصر في هذه الصفحة'
+                : search || filter || hasExtraFilter
+                  ? 'لا توجد نتائج مطابقة'
+                  : `لا يوجد ${label} بعد`}
             </h2>
             <p>
-              {search || filter || hasExtraFilter
-                ? 'جرّب البحث بكلمة مختلفة أو تغيير خيارات التصفية.'
-                : `ابدأ بإضافة أول ${singular} إلى المكتبة.`}
+              {page > 0 && total > 0
+                ? 'تغيّر عدد النتائج المعروضة. يمكنك العودة إلى الصفحة الأولى.'
+                : search || filter || hasExtraFilter
+                  ? 'جرّب البحث بكلمة مختلفة أو تغيير خيارات التصفية.'
+                  : `ابدأ بإضافة أول ${singular} إلى المكتبة.`}
             </p>
-            {!search && !filter && !hasExtraFilter && (
+            {page > 0 && total > 0 && onPageChange ? (
               <button
-                className="button primary"
+                className="button secondary"
                 type="button"
-                onClick={onCreate}
+                onClick={() => onPageChange(0)}
               >
-                إضافة {singular}
+                العودة للصفحة الأولى
               </button>
+            ) : (
+              !search &&
+              !filter &&
+              !hasExtraFilter && (
+                <button
+                  className="button primary"
+                  type="button"
+                  onClick={onCreate}
+                >
+                  إضافة {singular}
+                </button>
+              )
             )}
           </div>
         ))
@@ -928,7 +947,17 @@ export function ContentList({
   );
 }
 
-export function VersionSelect({ value, items = [], loadOptions, onChange }) {
+export function VersionSelect({
+  value,
+  items = [],
+  loadOptions,
+  onChange,
+  allowClear = false,
+  clearLabel = 'بدون اختيار',
+}) {
+  const loadOptionsRef = useRef(loadOptions);
+  loadOptionsRef.current = loadOptions;
+
   const formatOption = useCallback(
     (item) => ({
       value: item.value,
@@ -939,21 +968,26 @@ export function VersionSelect({ value, items = [], loadOptions, onChange }) {
 
   const selectOptions = useMemo(
     () => [
+      ...(allowClear ? [{ value: '', label: clearLabel }] : []),
       ...(value && !items.some((item) => item.value === value)
         ? [{ value, label: `إصدار محدد مسبقاً (${value.slice(0, 8)})` }]
         : []),
       ...items.map(formatOption),
     ],
-    [value, items, formatOption],
+    [allowClear, clearLabel, value, items, formatOption],
   );
 
   const asyncLoader = useCallback(
     async (query) => {
-      if (!loadOptions) return selectOptions;
-      const loaded = await loadOptions(query);
-      return (loaded || []).map(formatOption);
+      const loader = loadOptionsRef.current;
+      if (!loader) return [];
+      const loaded = await loader(query);
+      const mapped = (loaded || []).map(formatOption);
+      return allowClear
+        ? [{ value: '', label: clearLabel }, ...mapped]
+        : mapped;
     },
-    [loadOptions, formatOption, selectOptions],
+    [allowClear, clearLabel, formatOption],
   );
 
   return (

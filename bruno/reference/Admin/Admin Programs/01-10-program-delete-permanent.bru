@@ -1,11 +1,11 @@
 meta {
-  name: 11-program-version-delete
+  name: 10-program-delete-permanent
   type: http
   seq: 1
 }
 
 delete {
-  url: {{baseUrl}}/admin/programs/{{programId}}/versions/{{programVersionId}}
+  url: {{baseUrl}}/admin/programs/{{programId}}/permanent
   body: json
   auth: bearer
 }
@@ -29,6 +29,6 @@ tests {
 
 docs {
   Contract version: v1 / 0.4.0.
-  Permanently deletes a single program version that has no trainee enrollments or training history. Deletes the parent program only if it was the last version. Returns 409 PROGRAM_VERSION_IN_USE otherwise.
+  Deletes a program (requires archiving first when published: 409 PROGRAM_MUST_BE_ARCHIVED). Blocks with 409 PROGRAM_IN_USE and active trainee countdown when enrollments are still active. Uses HARD delete when unreferenced or SOFT delete (deleted_at) when retired historical enrollments exist.
   Never commit populated credentials or runtime tokens.
 }

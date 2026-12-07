@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DataSource } from 'typeorm';
 import { query } from '../query';
@@ -1142,15 +1143,15 @@ export async function seedPublishedProgramsAndRuleset(
 ) {
   const [counts] = await query(
     db,
-    `SELECT (SELECT count(*)::int FROM exercise_revisions) AS ex_revs,
-            (SELECT count(*)::int FROM food_versions) AS food_revs,
-            (SELECT count(*)::int FROM meal_items) AS meal_items,
+    `SELECT (SELECT count(*)::int FROM exercise_revisions er JOIN exercises e ON e.id=er.exercise_id WHERE er.deleted_at IS NULL AND e.deleted_at IS NULL) AS ex_revs,
+            (SELECT count(*)::int FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.deleted_at IS NULL AND f.deleted_at IS NULL) AS food_revs,
+            (SELECT count(*)::int FROM meal_items mi JOIN meal_versions mv ON mv.id=mi.meal_version_id WHERE mv.deleted_at IS NULL) AS meal_items,
             (SELECT count(*)::int FROM workout_exercises) AS workout_ex,
             (SELECT count(*)::int FROM program_enrollments) AS enrollments`,
   );
   const [progCount] = await query(
     db,
-    'SELECT count(*)::int AS count FROM programs',
+    'SELECT count(*)::int AS count FROM programs WHERE deleted_at IS NULL',
   );
   if (
     process.env.NODE_ENV !== 'production' &&
@@ -1166,35 +1167,110 @@ export async function seedPublishedProgramsAndRuleset(
     );
   }
 
+  const nutritionPath = resolve(__dirname, 'data/nutrition-library.v1.json');
+  const exercisePath = resolve(__dirname, 'data/exercise-library.v2.json');
+  const nutritionDataset = JSON.parse(readFileSync(nutritionPath, 'utf8')) as {
+    ingredients?: Array<{ slug: string }>;
+    foods?: Array<{ slug: string }>;
+    foodSections?: Array<{ slug: string }>;
+    meals?: Array<{ slug: string }>;
+  };
+  const exerciseDataset = JSON.parse(readFileSync(exercisePath, 'utf8')) as {
+    exercises?: Array<{ slug: string }>;
+  };
+  const seededIngredientSlugs = (nutritionDataset.ingredients ?? []).map(
+    (item) => item.slug,
+  );
+  const seededFoodSlugs = (nutritionDataset.foods ?? []).map(
+    (item) => item.slug,
+  );
+  const seededFoodSectionSlugs = (nutritionDataset.foodSections ?? []).map(
+    (item) => item.slug,
+  );
+  const seededMealSlugs = (nutritionDataset.meals ?? []).map(
+    (item) => item.slug,
+  );
+  const seededExerciseSlugs = (exerciseDataset.exercises ?? []).map(
+    (item) => item.slug,
+  );
+
   await seedLookups(db);
   await seedContent(db);
-  await importLibrary(db, resolve(__dirname, 'data/nutrition-library.v1.json'));
-  await importLibrary(db, resolve(__dirname, 'data/exercise-library.v2.json'));
+  await importLibrary(db, nutritionPath);
+  await importLibrary(db, exercisePath);
 
   return db.transaction(async (m) => {
     await query(m, 'SELECT pg_advisory_xact_lock(1793448099)');
 
-    // Mark seeded ingredients as VERIFIED and publish draft seeded foods, sections, meals, and exercises.
-    await query(
-      m,
-      `UPDATE ingredients SET verification_status='VERIFIED' WHERE verification_status='UNKNOWN'`,
-    );
-    await query(
-      m,
-      `UPDATE food_versions SET status='PUBLISHED', revision=revision+1 WHERE status='DRAFT'`,
-    );
-    await query(
-      m,
-      `UPDATE food_exchange_group_versions SET status='PUBLISHED', revision=revision+1 WHERE status='DRAFT'`,
-    );
-    await query(
-      m,
-      `UPDATE meal_versions SET status='PUBLISHED', revision=revision+1 WHERE status='DRAFT'`,
-    );
-    await query(
-      m,
-      `UPDATE exercise_revisions SET status='PUBLISHED', revision=revision+1 WHERE status='DRAFT'`,
-    );
+    // Mark ONLY seeded v1 catalog entries as VERIFIED/PUBLISHED so admin drafts are never force-published.
+    if (seededIngredientSlugs.length) {
+      await query(
+        m,
+        `UPDATE ingredients SET verification_status='VERIFIED'
+         WHERE verification_status='UNKNOWN' AND NOT archived AND slug = ANY($1::text[])`,
+        [seededIngredientSlugs],
+      );
+    }
+    if (seededFoodSlugs.length) {
+      await query(
+        m,
+        `UPDATE food_versions fv SET status='PUBLISHED', revision=fv.revision+1
+         FROM foods f
+         WHERE fv.food_id = f.id
+           AND fv.version = 1
+           AND fv.status = 'DRAFT'
+           AND fv.deleted_at IS NULL
+           AND f.deleted_at IS NULL
+           AND NOT f.archived
+           AND f.slug = ANY($1::text[])`,
+        [seededFoodSlugs],
+      );
+    }
+    if (seededFoodSectionSlugs.length) {
+      await query(
+        m,
+        `UPDATE food_exchange_group_versions gv SET status='PUBLISHED', revision=gv.revision+1
+         FROM food_exchange_groups g
+         WHERE gv.group_id = g.id
+           AND gv.version = 1
+           AND gv.status = 'DRAFT'
+           AND gv.deleted_at IS NULL
+           AND g.deleted_at IS NULL
+           AND NOT g.archived
+           AND g.slug = ANY($1::text[])`,
+        [seededFoodSectionSlugs],
+      );
+    }
+    if (seededMealSlugs.length) {
+      await query(
+        m,
+        `UPDATE meal_versions mv SET status='PUBLISHED', revision=mv.revision+1
+         FROM meals ml
+         WHERE mv.meal_id = ml.id
+           AND mv.version = 1
+           AND mv.status = 'DRAFT'
+           AND mv.deleted_at IS NULL
+           AND ml.deleted_at IS NULL
+           AND NOT ml.archived
+           AND ml.slug = ANY($1::text[])`,
+        [seededMealSlugs],
+      );
+    }
+    if (seededExerciseSlugs.length) {
+      await query(
+        m,
+        `UPDATE exercise_revisions er SET status='PUBLISHED', revision=er.revision+1
+         FROM exercises e
+         WHERE er.exercise_id = e.id
+           AND er.version = 1
+           AND er.status = 'DRAFT'
+           AND er.deleted_at IS NULL
+           AND e.deleted_at IS NULL
+           AND NOT e.archived
+           AND e.slug = ANY($1::text[])`,
+        [seededExerciseSlugs],
+      );
+    }
 
     const exerciseRows = await query(
       m,
@@ -1202,9 +1278,10 @@ export async function seedPublishedProgramsAndRuleset(
        FROM exercises e
        JOIN LATERAL (
          SELECT id FROM exercise_revisions
-         WHERE exercise_id=e.id AND status='PUBLISHED'
+         WHERE exercise_id=e.id AND status='PUBLISHED' AND deleted_at IS NULL
          ORDER BY version DESC LIMIT 1
-       ) er ON true`,
+       ) er ON true
+       WHERE e.deleted_at IS NULL AND NOT e.archived`,
     );
     const exerciseBySlug = new Map<string, string>(
       exerciseRows.map((r: { slug: string; revision_id: string }) => [
@@ -1219,9 +1296,10 @@ export async function seedPublishedProgramsAndRuleset(
        FROM meals ml
        JOIN LATERAL (
          SELECT id FROM meal_versions
-         WHERE meal_id=ml.id AND status='PUBLISHED'
+         WHERE meal_id=ml.id AND status='PUBLISHED' AND deleted_at IS NULL
          ORDER BY version DESC LIMIT 1
-       ) mv ON true`,
+       ) mv ON true
+       WHERE ml.deleted_at IS NULL AND NOT ml.archived`,
     );
     const mealBySlug = new Map<string, string>(
       mealRows.map((r: { slug: string; version_id: string }) => [
@@ -1230,14 +1308,96 @@ export async function seedPublishedProgramsAndRuleset(
       ]),
     );
 
+    const [approver] = await query(
+      m,
+      `SELECT user_id FROM user_roles WHERE role_code='ADMIN' LIMIT 1`,
+    );
+    const [hintsBackfilled] = await query(
+      m,
+      `SELECT 1 AS done FROM content_seed_imports WHERE dataset_id='motion-program-hints-backfill' AND version=1`,
+    );
+    const isProd = process.env.NODE_ENV === 'production';
+
     let insertedPrograms = 0;
     for (const spec of PROGRAM_CATALOG_SPECS) {
       const [existing] = await query(
         m,
-        'SELECT id FROM programs WHERE slug=$1',
+        'SELECT id, archived, deleted_at FROM programs WHERE slug=$1',
         [spec.slug],
       );
-      if (existing) continue;
+      if (existing) {
+        if (
+          approver &&
+          !hintsBackfilled &&
+          !existing.archived &&
+          !existing.deleted_at
+        ) {
+          const [v1] = await query(
+            m,
+            `SELECT pv.id, pv.approved_hint_version_id,
+                    (SELECT count(*)::int FROM program_hint_versions h WHERE h.program_version_id = pv.id) AS hint_count
+             FROM program_versions pv
+             WHERE pv.program_id=$1 AND pv.version=1 AND pv.deleted_at IS NULL`,
+            [existing.id],
+          );
+          if (
+            v1 &&
+            !v1.approved_hint_version_id &&
+            Number(v1.hint_count) === 0
+          ) {
+            const hintId = stableUuid(`motion-program-hint:${spec.slug}:v1`);
+            await query(m, `SET LOCAL motion.allow_hint_replace = 'on'`);
+            await query(
+              m,
+              `INSERT INTO program_hint_versions(id,program_version_id,version,original_text,structured_hints)
+               VALUES($1,$2,1,$3,$4)`,
+              [
+                hintId,
+                v1.id,
+                spec.hintText,
+                JSON.stringify({
+                  summary: spec.hintText,
+                  intendedAudience: spec.intendedAudience,
+                  suitabilityNotes: spec.suitabilityNotes,
+                }),
+              ],
+            );
+            await query(
+              m,
+              `UPDATE program_hint_versions SET status='APPROVED', approved_by=$2, approved_at=now() WHERE id=$1`,
+              [hintId, approver.user_id],
+            );
+            await query(
+              m,
+              `UPDATE program_versions SET approved_hint_version_id=$2 WHERE id=$1`,
+              [v1.id, hintId],
+            );
+          }
+        }
+        continue;
+      }
+
+      const missingExercise = spec.workoutFocuses
+        .flatMap((focus) => focus.exerciseSlugs)
+        .find((slug) => !exerciseBySlug.has(slug));
+      const missingMeal = [
+        spec.mealSlugs.breakfast,
+        spec.mealSlugs.lunch,
+        spec.mealSlugs.dinner,
+      ].find((slug) => !mealBySlug.has(slug));
+      if (missingExercise || missingMeal) {
+        if (isProd) {
+          console.warn(
+            `[seed-programs] Skipping program "${spec.slug}" because referenced ${missingExercise ? `exercise "${missingExercise}"` : `meal "${missingMeal}"`} is missing, archived, or deleted.`,
+          );
+          continue;
+        }
+        throw new Error(
+          missingExercise
+            ? `Missing published exercise revision for slug ${missingExercise}`
+            : `Missing published meal for slug ${missingMeal}`,
+        );
+      }
 
       const programId = stableUuid(`motion-program:${spec.slug}`);
       const versionId = stableUuid(`motion-program-version:${spec.slug}:v1`);
@@ -1438,10 +1598,6 @@ export async function seedPublishedProgramsAndRuleset(
         `INSERT INTO meal_slots(id,template_day_id,position,meal_type,local_time,default_meal_version_id) VALUES ${mealSlotValues.join(',')}`,
       );
 
-      const [approver] = await query(
-        m,
-        `SELECT user_id FROM user_roles WHERE role_code='ADMIN' LIMIT 1`,
-      );
       if (approver) {
         const hintId = stableUuid(`motion-program-hint:${spec.slug}:v1`);
         await query(
@@ -1496,6 +1652,15 @@ export async function seedPublishedProgramsAndRuleset(
         [versionId],
       );
       insertedPrograms++;
+    }
+
+    if (approver && !hintsBackfilled) {
+      await query(
+        m,
+        `INSERT INTO content_seed_imports(dataset_id, version, digest)
+         VALUES('motion-program-hints-backfill', 1, 'v1')
+         ON CONFLICT (dataset_id, version) DO NOTHING`,
+      );
     }
 
     const [activeRuleset] = await query(

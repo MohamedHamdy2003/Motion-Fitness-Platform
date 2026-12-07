@@ -113,6 +113,17 @@ export class ContentController {
     parse(emptyBody, body);
     return this.nutrition.archiveFoodSection(parse(uuid, id));
   }
+  @Delete('food-sections/:id/versions/:versionId') deleteFoodSectionVersion(
+    @Param('id') id: string,
+    @Param('versionId') versionId: string,
+    @Body() body: unknown,
+  ) {
+    parse(emptyBody, body);
+    return this.nutrition.deleteFoodSectionVersion(
+      parse(uuid, id),
+      parse(uuid, versionId),
+    );
+  }
   @Get('meal-sections') mealSections(@Query() q: unknown) {
     const p = parse(dto.page, q);
     return this.nutrition.listMealSections(p.limit, p.offset, {
@@ -151,6 +162,7 @@ export class ContentController {
         p.includeArchived === undefined
           ? undefined
           : p.includeArchived === 'true',
+      preferPublished: p.preferPublished === 'true',
       ids: p.ids,
     });
   }
@@ -236,6 +248,17 @@ export class ContentController {
     parse(emptyBody, body);
     return this.nutrition.archiveMeal(parse(uuid, id));
   }
+  @Delete('meals/:id/versions/:versionId') deleteMealVersion(
+    @Param('id') id: string,
+    @Param('versionId') versionId: string,
+    @Body() body: unknown,
+  ) {
+    parse(emptyBody, body);
+    return this.nutrition.deleteMealVersion(
+      parse(uuid, id),
+      parse(uuid, versionId),
+    );
+  }
   @Delete('ingredients/:id') archiveIngredient(
     @Param('id') id: string,
     @Body() body: unknown,
@@ -252,6 +275,7 @@ export class ContentController {
         p.includeArchived === undefined
           ? undefined
           : p.includeArchived === 'true',
+      preferPublished: p.preferPublished === 'true',
       hasVideo: p.hasVideo === undefined ? undefined : p.hasVideo === 'true',
       ids: p.ids,
     });
@@ -308,5 +332,18 @@ export class ContentController {
   ) {
     parse(emptyBody, body);
     return this.content.archive(parse(kindSchema, kind), parse(uuid, id));
+  }
+  @Delete(':kind/:id/versions/:versionId') deleteVersion(
+    @Param('kind') kind: string,
+    @Param('id') id: string,
+    @Param('versionId') versionId: string,
+    @Body() body: unknown,
+  ) {
+    parse(emptyBody, body);
+    return this.content.deleteVersion(
+      parse(kindSchema, kind),
+      parse(uuid, id),
+      parse(uuid, versionId),
+    );
   }
 }

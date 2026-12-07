@@ -71,29 +71,34 @@ export class LookupAdminController {
       );
     const value = parse(createValue, body);
     this.assertParentField(table, value.parent_code);
-    if (table === 'body-areas-injuries')
-      await this.validateParent(this.db, value.parent_code, value.code);
-    try {
-      const result = await query(
-        this.db,
-        table === 'body-areas-injuries'
-          ? `INSERT INTO ${tables[table]}(code,label,display_order,parent_code) VALUES($1,$2,$3,$4) RETURNING code,label,display_order,parent_code,active`
-          : `INSERT INTO ${tables[table]}(code,label,display_order) VALUES($1,$2,$3) RETURNING code,label,display_order,active`,
-        table === 'body-areas-injuries'
-          ? [
-              value.code,
-              value.label,
-              value.display_order,
-              value.parent_code ?? null,
-            ]
-          : [value.code, value.label, value.display_order],
-      );
-      return result[0];
-    } catch (error) {
-      if (this.pgCode(error) === '23505')
-        throw new ApiError('LOOKUP_VALUE_EXISTS', 409);
-      throw error;
-    }
+    return this.db.transaction(async (m) => {
+      await query(m, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `lookup:${table}`,
+      ]);
+      if (table === 'body-areas-injuries')
+        await this.validateParent(m, value.parent_code, value.code);
+      try {
+        const result = await query(
+          m,
+          table === 'body-areas-injuries'
+            ? `INSERT INTO ${tables[table]}(code,label,display_order,parent_code) VALUES($1,$2,$3,$4) RETURNING code,label,display_order,parent_code,active`
+            : `INSERT INTO ${tables[table]}(code,label,display_order) VALUES($1,$2,$3) RETURNING code,label,display_order,active`,
+          table === 'body-areas-injuries'
+            ? [
+                value.code,
+                value.label,
+                value.display_order,
+                value.parent_code ?? null,
+              ]
+            : [value.code, value.label, value.display_order],
+        );
+        return result[0];
+      } catch (error) {
+        if (this.pgCode(error) === '23505')
+          throw new ApiError('LOOKUP_VALUE_EXISTS', 409);
+        throw error;
+      }
+    });
   }
 
   @Patch(':table/:code') async update(
@@ -121,8 +126,18 @@ export class LookupAdminController {
       await query(m, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         `lookup:${table}`,
       ]);
-      if (table === 'body-areas-injuries' && value.parent_code !== undefined)
+      if (table === 'body-areas-injuries' && value.parent_code !== undefined) {
         await this.validateParent(m, value.parent_code, key);
+      } else if (table === 'body-areas-injuries' && value.active === true) {
+        const [existingRow] = await query(
+          m,
+          `SELECT parent_code FROM body_areas_injuries WHERE code=$1`,
+          [key],
+        );
+        if (existingRow?.parent_code) {
+          await this.validateParent(m, existingRow.parent_code, key);
+        }
+      }
       const fields: [string, unknown][] = [];
       if (value.label !== undefined) fields.push(['label', value.label]);
       if (value.display_order !== undefined)

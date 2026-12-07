@@ -38,11 +38,18 @@ describe('routeToRealtimeTopics', () => {
       'exercises',
       'foods',
     ]);
-    expect(routeToRealtimeTopics('PATCH', '/api/v1/admin/media/abc')).toEqual([
-      'videos',
-      'exercises',
-      'foods',
-    ]);
+    expect(
+      routeToRealtimeTopics('POST', '/api/v1/admin/foods/123/publish'),
+    ).toEqual(['foods', 'food-sections', 'meals']);
+    expect(
+      routeToRealtimeTopics('POST', '/api/v1/admin/food-sections/123/publish'),
+    ).toEqual(['food-sections', 'meals']);
+    expect(
+      routeToRealtimeTopics('POST', '/api/v1/admin/exercises/123/publish'),
+    ).toEqual(['exercises', 'programs', 'analytics']);
+    expect(
+      routeToRealtimeTopics('POST', '/api/v1/admin/meals/123/publish'),
+    ).toEqual(['meals', 'programs', 'analytics']);
   });
 
   it('maps customer activity mutations to users and analytics topics', () => {

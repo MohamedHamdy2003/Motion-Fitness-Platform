@@ -13,40 +13,54 @@ export class ActivityService {
   private async settings(
     userId: string,
     db: DataSource | EntityManager = this.db,
+    overrideTimezone?: string,
   ) {
     const [settings] = await query(
       db,
       `
-      SELECT (now() AT TIME ZONE p.timezone)::date::text AS today,
+      SELECT COALESCE($2::text, p.timezone) AS timezone,
+             (now() AT TIME ZONE COALESCE($2::text, p.timezone))::date::text AS today,
+             (((now() AT TIME ZONE COALESCE($2::text, p.timezone))::date + 1)::timestamp AT TIME ZONE COALESCE($2::text, p.timezone)) AS "nextResetAt",
              s.water_goal_ml AS "waterGoalMl", s.steps_goal AS "stepsGoal"
       FROM user_profiles p JOIN user_settings s USING (user_id)
       WHERE p.user_id=$1
     `,
-      [userId],
+      [userId, overrideTimezone ?? null],
     );
     if (!settings) throw new ApiError('NOT_FOUND', 404);
-    return settings as {
-      today: string;
-      waterGoalMl: number;
-      stepsGoal: number;
+    return {
+      timezone: String(settings.timezone),
+      today: String(settings.today),
+      nextResetAt:
+        settings.nextResetAt instanceof Date
+          ? settings.nextResetAt.toISOString()
+          : new Date(String(settings.nextResetAt)).toISOString(),
+      waterGoalMl: Number(settings.waterGoalMl),
+      stepsGoal: Number(settings.stepsGoal),
     };
   }
 
-  private resolveDate(today: string, date?: string) {
+  private resolveDate(today: string, timezone: string, date?: string) {
     if (date && date > today) {
       throw new ApiError(
         'ACTIVITY_DATE_IN_FUTURE',
         422,
         'Activity date cannot be in the future.',
+        { requestedDate: date, serverToday: today, timezone },
       );
     }
     return date ?? today;
   }
 
-  async daily(userId: string, requestedDate?: string) {
+  async daily(
+    userId: string,
+    requestedDate?: string,
+    overrideTimezone?: string,
+  ) {
     return this.db.transaction('REPEATABLE READ', async (m) => {
-      const { today, waterGoalMl, stepsGoal } = await this.settings(userId, m);
-      const date = this.resolveDate(today, requestedDate);
+      const { timezone, today, nextResetAt, waterGoalMl, stepsGoal } =
+        await this.settings(userId, m, overrideTimezone);
+      const date = this.resolveDate(today, timezone, requestedDate);
       const [water] = await query(
         m,
         `
@@ -75,6 +89,9 @@ export class ActivityService {
       const manuallyCompleted = steps?.manuallyCompleted ?? false;
       return {
         date,
+        serverToday: today,
+        timezone,
+        nextResetAt,
         water: {
           ...water,
           goalMl: waterGoalMl,
@@ -91,16 +108,23 @@ export class ActivityService {
     });
   }
 
-  async addWater(userId: string, milliliters: number) {
-    const { today } = await this.settings(userId);
+  async addWater(
+    userId: string,
+    milliliters: number,
+    overrideTimezone?: string,
+  ) {
     const [log] = await query(
       this.db,
       `
-      INSERT INTO water_logs(id,user_id,local_date,milliliters) VALUES($1,$2,$3,$4)
+      INSERT INTO water_logs(id,user_id,local_date,milliliters)
+      SELECT $1, p.user_id, (now() AT TIME ZONE COALESCE($3::text, p.timezone))::date, $4
+      FROM user_profiles p
+      WHERE p.user_id=$2
       RETURNING id,local_date::text AS date,milliliters,created_at AS "createdAt"
     `,
-      [randomUUID(), userId, today, milliliters],
+      [randomUUID(), userId, overrideTimezone ?? null, milliliters],
     );
+    if (!log) throw new ApiError('NOT_FOUND', 404);
     return log;
   }
 
@@ -116,9 +140,17 @@ export class ActivityService {
     return removed;
   }
 
-  async setSteps(userId: string, input: z.infer<typeof dailyStepsInput>) {
-    const { today, stepsGoal } = await this.settings(userId);
-    const date = this.resolveDate(today, input.date);
+  async setSteps(
+    userId: string,
+    input: z.infer<typeof dailyStepsInput>,
+    overrideTimezone?: string,
+  ) {
+    const { timezone, today, nextResetAt, stepsGoal } = await this.settings(
+      userId,
+      this.db,
+      overrideTimezone,
+    );
+    const date = this.resolveDate(today, timezone, input.date);
     const [saved] = await query(
       this.db,
       `
@@ -132,6 +164,9 @@ export class ActivityService {
     );
     return {
       date,
+      serverToday: today,
+      timezone,
+      nextResetAt,
       ...saved,
       goal: stepsGoal,
       goalReached: saved.manuallyCompleted || saved.count >= stepsGoal,

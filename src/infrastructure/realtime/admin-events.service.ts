@@ -56,22 +56,22 @@ export function routeToRealtimeTopics(
     return ['programs', 'analytics'];
   }
   if (path.startsWith('/api/v1/admin/exercises')) {
-    return ['exercises', 'analytics'];
+    return ['exercises', 'programs', 'analytics'];
   }
   if (path.startsWith('/api/v1/admin/media')) {
     return ['videos', 'exercises', 'foods'];
   }
   if (path.startsWith('/api/v1/admin/meals')) {
-    return ['meals', 'analytics'];
+    return ['meals', 'programs', 'analytics'];
   }
   if (path.startsWith('/api/v1/admin/meal-sections')) {
     return ['meal-sections'];
   }
   if (path.startsWith('/api/v1/admin/food-sections')) {
-    return ['food-sections'];
+    return ['food-sections', 'meals'];
   }
   if (path.startsWith('/api/v1/admin/foods')) {
-    return ['foods'];
+    return ['foods', 'food-sections', 'meals'];
   }
   if (path.startsWith('/api/v1/admin/ingredients')) {
     return ['ingredients'];
@@ -156,10 +156,12 @@ export class AdminEventsService implements OnApplicationShutdown {
   private getClientIp(req: IncomingMessage): string {
     if (environment().TRUST_PROXY === 'true') {
       const forwarded = req.headers['x-forwarded-for'];
-      const first = (Array.isArray(forwarded) ? forwarded[0] : forwarded)
-        ?.split(',')[0]
-        ?.trim();
-      if (first) return first;
+      const parts = (Array.isArray(forwarded) ? forwarded.join(',') : forwarded)
+        ?.split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const rightmost = parts?.length ? parts[parts.length - 1] : undefined;
+      if (rightmost) return rightmost;
     }
     return req.socket.remoteAddress || 'unknown';
   }

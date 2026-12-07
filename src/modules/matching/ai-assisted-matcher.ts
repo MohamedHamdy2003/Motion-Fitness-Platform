@@ -23,6 +23,8 @@ export class AiAssistedMatcher implements ProgramMatcher {
       e.AI_RETENTION_APPROVED !== 'true'
     )
       throw new ApiError('AI_MATCHING_NOT_CONFIGURED', 503);
+    if (!URL.canParse(e.AI_MATCHING_URL))
+      throw new ApiError('AI_MATCHING_NOT_CONFIGURED', 503);
     const url = new URL(e.AI_MATCHING_URL);
     const isInternalDocker =
       url.protocol === 'http:' &&

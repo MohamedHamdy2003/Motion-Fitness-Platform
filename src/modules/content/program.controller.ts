@@ -15,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
+import { RateLimit } from '../../common/rate-limit';
 import { ContentGuard } from './content.guard';
 import * as dto from './program.dto';
 import { ProgramService } from './program.service';
@@ -23,7 +24,10 @@ const emptyBody = z.object({}).strict().optional();
 @Controller('admin/programs')
 @UseGuards(AuthGuard, ContentGuard)
 export class ProgramController {
-  constructor(@Inject(ProgramService) private programs: ProgramService) {}
+  constructor(
+    @Inject(ProgramService) private programs: ProgramService,
+    @Inject(RateLimit) private rateLimit: RateLimit,
+  ) {}
 
   @Get()
   list(@Query() query: unknown) {
@@ -136,11 +140,12 @@ export class ProgramController {
   }
 
   @Post(':id/hints/rewrite')
-  rewriteHint(
+  async rewriteHint(
     @Req() req: ApiRequest,
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
+    await this.rateLimit.take('hint-rewrite', req.principal.userId, 20, 900);
     const input = parse(dto.hintRewriteInput, body);
     return this.programs.rewriteHint(
       req.principal,

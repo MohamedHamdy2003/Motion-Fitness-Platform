@@ -24,6 +24,24 @@ function route(call) {
   }
   return call.arguments[0].text;
 }
+const referenceDir = path.join(root, 'bruno', 'reference');
+const sharedAdminAllowedPaths = new Set([
+  '/auth/login',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/logout-all',
+  '/health',
+  '/health/ready',
+]);
+const boundaryErrors = [];
+for (const entry of fs.readdirSync(referenceDir, { withFileTypes: true })) {
+  if (!entry.isDirectory() || !['Admin', 'Customer'].includes(entry.name)) {
+    boundaryErrors.push(
+      `Unexpected top-level entry in bruno/reference (must be under Customer/ or Admin/): ${entry.name}`,
+    );
+  }
+}
+
 const requests = files(path.join(root, 'bruno'))
   .filter((f) => f.endsWith('.bru'))
   .flatMap((file) => {
@@ -37,7 +55,25 @@ const requests = files(path.join(root, 'bruno'))
       /^(get|post|patch|put|delete|head|options)\s*\{/m,
     )?.[1];
     const url = text.match(/^\s*url:\s*\{\{baseUrl\}\}([^\s?]*)/m)?.[1];
-    return method && url ? [{ method, url }] : [];
+    if (method && url) {
+      const rel = path.relative(referenceDir, file).replace(/\\/g, '/');
+      if (rel.startsWith('Customer/') && url.startsWith('/admin')) {
+        boundaryErrors.push(
+          `Admin endpoint found inside bruno/reference/Customer: ${rel} (${url})`,
+        );
+      }
+      if (
+        rel.startsWith('Admin/') &&
+        !url.startsWith('/admin') &&
+        !sharedAdminAllowedPaths.has(url)
+      ) {
+        boundaryErrors.push(
+          `Non-admin endpoint found inside bruno/reference/Admin: ${rel} (${url})`,
+        );
+      }
+      return [{ method, url }];
+    }
+    return [];
   });
 let checked = 0;
 const missing = [];
@@ -77,9 +113,11 @@ for (const file of files(path.join(root, 'src')).filter((f) =>
             url
               .split('/')
               .map((part) =>
-                part.startsWith(':')
-                  ? '[^/]+'
-                  : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                part === ':kind'
+                  ? '(?:exercises|foods)'
+                  : part.startsWith(':')
+                    ? '[^/]+'
+                    : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
               )
               .join('/') +
             '$',
@@ -91,7 +129,15 @@ for (const file of files(path.join(root, 'src')).filter((f) =>
     }
   }
 }
-if (!checked || missing.length) {
+if (boundaryErrors.length) {
+  console.error(
+    'Bruno Admin/Customer separation errors:\n' + boundaryErrors.join('\n'),
+  );
+  process.exitCode = 1;
+} else if (!checked || missing.length) {
   console.error('Missing Bruno requests:', missing.join('\n'));
   process.exitCode = 1;
-} else console.log(`Bruno covers all ${checked} controller routes.`);
+} else
+  console.log(
+    `Bruno covers all ${checked} controller routes (Admin & Customer separated).`,
+  );

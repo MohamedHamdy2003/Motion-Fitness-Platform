@@ -5,7 +5,11 @@ import { ApiError } from '../../common/http';
 import { RateLimit } from '../../common/rate-limit';
 import { query } from '../../infrastructure/database/query';
 import { ActivityService } from '../activity/activity.service';
-import { ProgramEnrollmentService } from '../enrollments/program-enrollment.service';
+import {
+  computeDaySchedulingMeta,
+  ProgramEnrollmentService,
+} from '../enrollments/program-enrollment.service';
+import { ProgramMatchingService } from '../matching/program-matching.service';
 import {
   PushNotificationPayload,
   PushNotificationService,
@@ -34,25 +38,41 @@ export class DashboardService {
     @Optional()
     @Inject(PushNotificationService)
     private readonly push?: PushNotificationService,
+    @Optional()
+    @Inject(ProgramMatchingService)
+    private readonly matching?: ProgramMatchingService,
   ) {}
 
-  async dashboard(userId: string, requestedDate?: string) {
+  async dashboard(
+    userId: string,
+    requestedDate?: string,
+    overrideTimezone?: string,
+  ) {
     const [profileRow] = await query(
       this.db,
       `SELECT name, gender, height_cm AS "heightCm", weight_kg AS "weightKg",
               target_weight_kg AS "targetWeightKg", primary_goal AS "primaryGoal",
               fitness_level AS "fitnessLevel", training_weekdays AS "trainingWeekdays",
-              timezone, (now() AT TIME ZONE timezone)::date::text AS today
+              COALESCE($2::text, timezone) AS timezone,
+              (now() AT TIME ZONE COALESCE($2::text, timezone))::date::text AS today
        FROM user_profiles WHERE user_id=$1`,
-      [userId],
+      [userId, overrideTimezone ?? null],
     );
     if (!profileRow) throw new ApiError('NOT_FOUND', 404);
     const date = requestedDate ?? profileRow.today;
     const [program, months, activity, checkInStatus, unreadRow] =
       await Promise.all([
-        this.enrollment.current(userId),
+        this.enrollment.current(userId, overrideTimezone),
         this.enrollment.months(userId),
-        this.activity.daily(userId, date),
+        this.activity.daily(userId, date, overrideTimezone).catch((error) => {
+          if (
+            error instanceof ApiError &&
+            error.code === 'ACTIVITY_DATE_IN_FUTURE'
+          ) {
+            return null;
+          }
+          throw error;
+        }),
         this.computeCheckInStatus(this.db, userId, profileRow.today),
         query(
           this.db,
@@ -71,7 +91,6 @@ export class DashboardService {
           this.db,
           `SELECT sd.id AS "scheduledDayId", sd.local_date::text AS date,
                   d.kind, sd.status, wr.title AS "workoutTitle",
-                  (sd.local_date <= (now() AT TIME ZONE e.timezone)::date) AS "isDue",
                   ws.id AS "sessionId", ws.status AS "sessionStatus"
            FROM program_enrollments e
            JOIN scheduled_days sd ON sd.enrollment_id=e.id
@@ -93,7 +112,18 @@ export class DashboardService {
         }),
       ]);
       if (scheduledRows[0]) {
-        todayWorkout = scheduledRows[0];
+        const row = scheduledRows[0];
+        const meta = computeDaySchedulingMeta({
+          kind: row.kind,
+          status: row.status,
+          sessionStatus: row.sessionStatus ?? null,
+          date: row.date,
+          localToday: String(profileRow.today),
+        });
+        todayWorkout = {
+          ...row,
+          ...meta,
+        };
       }
       if (nutritionDay) {
         todayNutrition = {
@@ -196,7 +226,9 @@ export class DashboardService {
          FROM workout_sessions s
          JOIN scheduled_days sd ON sd.id=s.scheduled_day_id
          LEFT JOIN workout_set_logs l ON l.session_id=s.id
-         WHERE s.user_id=$1 AND sd.local_date BETWEEN $2::date AND $3::date`,
+         WHERE s.user_id=$1
+           AND s.status <> 'ABANDONED'
+           AND sd.local_date BETWEEN $2::date AND $3::date`,
         [userId, from, to],
       );
 
@@ -441,6 +473,15 @@ export class DashboardService {
       );
       if (!profileRow) throw new ApiError('NOT_FOUND', 404);
 
+      const [existingToday] = await query(
+        manager,
+        `SELECT id FROM user_check_ins WHERE user_id=$1 AND local_date=$2::date LIMIT 1`,
+        [userId, profileRow.today],
+      );
+      if (existingToday) {
+        throw new ApiError('CHECK_IN_ALREADY_SUBMITTED', 409);
+      }
+
       const [enrollmentRow] = await query(
         manager,
         `SELECT id FROM program_enrollments
@@ -449,11 +490,17 @@ export class DashboardService {
       );
       const enrollmentId = enrollmentRow?.id ?? null;
 
-      await query(
+      const weightChanged =
+        profileRow.previousWeightKg === null ||
+        profileRow.previousWeightKg === undefined ||
+        Number(profileRow.previousWeightKg) !== Number(input.weightKg);
+
+      const [updatedProfile] = await query(
         manager,
         `UPDATE user_profiles
          SET weight_kg=$2, profile_revision=profile_revision+1
-         WHERE user_id=$1`,
+         WHERE user_id=$1
+         RETURNING profile_revision, onboarded_at`,
         [userId, input.weightKg],
       );
       await query(
@@ -464,6 +511,16 @@ export class DashboardService {
            SET weight_kg=EXCLUDED.weight_kg, source='CHECK_IN', created_at=now()`,
         [randomUUID(), userId, profileRow.today, input.weightKg],
       );
+      if (weightChanged) {
+        await query(
+          manager,
+          `INSERT INTO domain_events(id,user_id,type,revision) VALUES($1,$2,'PROFILE_UPDATED',$3)`,
+          [randomUUID(), userId, updatedProfile?.profile_revision ?? 0],
+        );
+        if (updatedProfile?.onboarded_at && this.matching) {
+          await this.matching.triggerUser(userId, false, manager);
+        }
+      }
 
       const [recentStats] = await query(
         manager,
@@ -473,7 +530,7 @@ export class DashboardService {
              FROM scheduled_days sd
              JOIN program_enrollments e ON e.id = sd.enrollment_id
              JOIN plan_days pd ON pd.id = sd.plan_day_id
-             WHERE e.user_id = $1 AND e.ended_at IS NULL
+             WHERE e.user_id = $1
                AND pd.kind = 'TRAINING' AND sd.status = 'COMPLETED'
                AND sd.local_date BETWEEN $2::date AND $3::date
            ), 0) AS "completedWorkouts",
@@ -482,7 +539,7 @@ export class DashboardService {
              FROM nutrition_days nd
              JOIN program_enrollments e ON e.id = nd.enrollment_id
              JOIN scheduled_meals sm ON sm.nutrition_day_id = nd.id
-             WHERE e.user_id = $1 AND e.ended_at IS NULL
+             WHERE e.user_id = $1
                AND nd.local_date BETWEEN $2::date AND $3::date
            ), 0) AS "completedMeals"`,
         [userId, profileRow.windowStart, profileRow.today],
@@ -562,11 +619,16 @@ export class DashboardService {
         payload: notificationPayload,
       };
 
+      const checkInStatus = await this.computeCheckInStatus(
+        manager,
+        userId,
+        profileRow.today,
+      );
       return {
         ...inserted,
         weightKg: Number(inserted.weightKg),
-        status: 'UPCOMING',
-        daysUntilDue: 3,
+        status: checkInStatus.status,
+        daysUntilDue: checkInStatus.daysUntilDue,
       };
     });
     if (pendingNotification) {

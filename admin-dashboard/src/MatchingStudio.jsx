@@ -36,6 +36,10 @@ function simulationStatusMeta(status) {
     return { tone: 'PUBLISHED', label: 'تم اختيار البرنامج' };
   if (status === 'NO_MATCH')
     return { tone: 'DRAFT', label: 'لا يوجد برنامج مطابق' };
+  if (status === 'STALE')
+    return { tone: 'DRAFT', label: 'تغيّرت البيانات أثناء المحاكاة' };
+  if (status === 'TIMEOUT')
+    return { tone: 'DRAFT', label: 'انتهت مهلة الانتظار' };
   if (status === 'FAILED') return { tone: 'ARCHIVED', label: 'فشلت المحاكاة' };
   return { tone: 'INFO', label: 'قيد المعالجة…' };
 }
@@ -80,7 +84,9 @@ export function MatchingStudio({ api, onDirty, realtimeTick = 0 }) {
   const [reload, setReload] = useState(0);
 
   const isDirty =
-    instructions.trim() !== (activeRuleset?.instructions || '').trim();
+    !loading &&
+    instructions.trim() !==
+      (activeRuleset?.instructions ?? DEFAULT_INSTRUCTIONS).trim();
 
   useEffect(() => {
     isDirtyRef.current = isDirty;
@@ -249,6 +255,9 @@ export function MatchingStudio({ api, onDirty, realtimeTick = 0 }) {
         detail = await api(`/admin/matching/runs/${run.runId}`, {
           signal: controller.signal,
         });
+      }
+      if (detail.status === 'PENDING' || detail.status === 'PROCESSING') {
+        detail = { ...detail, status: 'TIMEOUT' };
       }
       if (!controller.signal.aborted) setSimResult(detail);
     } catch (reason) {

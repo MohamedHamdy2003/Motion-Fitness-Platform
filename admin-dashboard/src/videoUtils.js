@@ -189,6 +189,11 @@ export async function uploadLibraryVideo(
   if (!file.size || file.size > MAX_VIDEO_UPLOAD_BYTES) {
     throw new Error('حجم الفيديو يتجاوز الحد الأقصى المسموح به (50 ميجابايت).');
   }
+  if (durationSeconds && Number(durationSeconds) > 600) {
+    throw new Error(
+      'مدة الفيديو تتجاوز الحد الأقصى المسموح به (10 دقائق / 600 ثانية).',
+    );
+  }
   const cleanTitle = String(title || '').trim();
   if (!cleanTitle) {
     throw new Error('يرجى إدخال عنوان واضح للفيديو.');
@@ -204,31 +209,41 @@ export async function uploadLibraryVideo(
     thumbnailMediaId = thumb.id;
   }
 
-  onStage?.('intent');
-  const intentBody = {
-    mime: 'video/mp4',
-    size: file.size,
-    title: cleanTitle,
-    description: description?.trim() ? description.trim() : null,
-    muscleGroups,
-    equipment,
-    ...(durationSeconds ? { durationSeconds } : {}),
-    ...(width ? { width } : {}),
-    ...(height ? { height } : {}),
-    ...(thumbnailMediaId ? { thumbnailMediaId } : {}),
-  };
-  const intent = await api('/admin/media/upload-intents', {
-    method: 'POST',
-    body: intentBody,
-  });
+  try {
+    onStage?.('intent');
+    const intentBody = {
+      mime: 'video/mp4',
+      size: file.size,
+      title: cleanTitle,
+      description: description?.trim() ? description.trim() : null,
+      muscleGroups,
+      equipment,
+      ...(durationSeconds ? { durationSeconds } : {}),
+      ...(width ? { width } : {}),
+      ...(height ? { height } : {}),
+      ...(thumbnailMediaId ? { thumbnailMediaId } : {}),
+    };
+    const intent = await api('/admin/media/upload-intents', {
+      method: 'POST',
+      body: intentBody,
+    });
 
-  onStage?.('upload');
-  await putBlobWithProgress(intent.uploadUrl, file, 'video/mp4', onProgress);
+    onStage?.('upload');
+    await putBlobWithProgress(intent.uploadUrl, file, 'video/mp4', onProgress);
 
-  onStage?.('finalize');
-  const finalized = await api(`/admin/media/${intent.id}/finalize`, {
-    method: 'POST',
-    body: {},
-  });
-  return finalized;
+    onStage?.('finalize');
+    const finalized = await api(`/admin/media/${intent.id}/finalize`, {
+      method: 'POST',
+      body: {},
+    });
+    return finalized;
+  } catch (err) {
+    if (thumbnailMediaId) {
+      await api(`/admin/media/${thumbnailMediaId}`, {
+        method: 'DELETE',
+        body: {},
+      }).catch(() => undefined);
+    }
+    throw err;
+  }
 }
