@@ -11,6 +11,7 @@ import {
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse } from '../../common/http';
+import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
 import { DashboardService } from './dashboard.service';
 
 const dashboardQuery = z
@@ -53,7 +54,11 @@ export class DashboardController {
   @Get('dashboard')
   dashboard(@Req() req: ApiRequest, @Query() rawQuery: unknown) {
     const q = parse(dashboardQuery, rawQuery);
-    return this.dashboardService.dashboard(req.principal.userId, q.date);
+    return this.dashboardService.dashboard(
+      req.principal.userId,
+      q.date,
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Get('progress')

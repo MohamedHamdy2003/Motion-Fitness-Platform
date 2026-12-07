@@ -11,6 +11,7 @@ import {
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
+import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
 import { ProgramEnrollmentService } from './program-enrollment.service';
 
 const acceptChangeInput = z
@@ -52,11 +53,19 @@ export class ProgramEnrollmentController {
 
   @Get('program/weeks/:weekId/days')
   weekDays(@Req() req: ApiRequest, @Param('weekId') weekId: string) {
-    return this.enrollment.weekDays(req.principal.userId, parse(uuid, weekId));
+    return this.enrollment.weekDays(
+      req.principal.userId,
+      parse(uuid, weekId),
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Get('days/:date')
   day(@Req() req: ApiRequest, @Param('date') date: string) {
-    return this.enrollment.day(req.principal.userId, parse(z.iso.date(), date));
+    return this.enrollment.day(
+      req.principal.userId,
+      parse(z.iso.date(), date),
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 }

@@ -371,7 +371,12 @@ export class ProgramMatchingService {
             `UPDATE recommendation_runs SET status='STALE',failure_code='MATCHING_INPUT_CHANGED',completed_at=now(),lease_token=NULL,lease_expires_at=NULL WHERE id=$1 AND lease_token=$2`,
             [run.id, token],
           );
-          if (run.kind === 'USER' && run.user_id && p && active?.id) {
+          const catalogOnlyChanged =
+            !!p &&
+            fingerprint(p) === run.input_hash &&
+            active?.id === run.ruleset_id &&
+            c.length > 0;
+          if (run.kind === 'USER' && run.user_id && catalogOnlyChanged) {
             const [hasEnrollment] = await query(
               m,
               `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,
@@ -435,7 +440,13 @@ export class ProgramMatchingService {
             Date.now() - started,
           ],
         );
-        if (stale && run.kind === 'USER' && run.user_id && p && active?.id) {
+        const catalogOnlyChanged =
+          stale &&
+          !!p &&
+          fingerprint(p) === run.input_hash &&
+          active?.id === run.ruleset_id &&
+          c.length > 0;
+        if (run.kind === 'USER' && run.user_id && catalogOnlyChanged) {
           const [hasEnrollment] = await query(
             m,
             `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,

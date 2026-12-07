@@ -1,0 +1,23 @@
+meta {
+  name: Week days
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/me/program/weeks/{{enrollmentWeekId}}/days
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("HTTP status", function () { expect(res.getStatus()).to.equal(200); });
+}
+
+docs {
+  Lists the seven calendar days in an assigned week. Set enrollmentWeekId from Month weeks. Optional header X-Timezone (IANA, e.g. Africa/Cairo) overrides profile timezone for localToday/isDue calculation. Response: {timezone,localToday,items:[{id,date,kind,status,displayStatus,workoutTitle,isDue,isToday,isPast,isFuture,canStartWorkout,sessionId,sessionStatus}]}. kind: TRAINING|REST. status (stored): SCHEDULED|COMPLETED|EXEMPT. displayStatus: UPCOMING|DUE_TODAY|IN_PROGRESS|COMPLETED|EXEMPT|MISSED|REST_UPCOMING|REST_TODAY|REST_COMPLETED. isDue: true once date <= localToday (unlocked for viewing/catch-up). canStartWorkout: true only for due TRAINING days still SCHEDULED. Unassigned week: 404.
+}

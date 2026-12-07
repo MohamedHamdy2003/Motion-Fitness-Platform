@@ -84,8 +84,9 @@ export class WorkoutService {
       const [day] = await query(
         manager,
         `SELECT sd.status,sd.exemption_fitting_run_id AS "assessmentRunId",
-           sd.local_date<=(now() AT TIME ZONE e.timezone)::date AS due,pd.kind
+           sd.local_date<=(now() AT TIME ZONE COALESCE(up.timezone,e.timezone))::date AS due,pd.kind
          FROM scheduled_days sd JOIN program_enrollments e ON e.id=sd.enrollment_id
+         LEFT JOIN user_profiles up ON up.user_id=e.user_id
          JOIN plan_days pd ON pd.id=sd.plan_day_id WHERE sd.id=$1 AND e.user_id=$2 AND e.ended_at IS NULL`,
         [dayId, userId],
       );

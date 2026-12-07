@@ -249,17 +249,18 @@ export class UserNutritionService {
                   e.starts_on + npv.duration_days - 1,
                   COALESCE((SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id=e.id), e.starts_on)
                 )::text AS "endsOn",
-                e.timezone,
-                (now() AT TIME ZONE e.timezone)::date::text AS "localToday",
+                COALESCE(up.timezone, e.timezone) AS timezone,
+                (now() AT TIME ZONE COALESCE(up.timezone, e.timezone))::date::text AS "localToday",
                 COALESCE(
                   (SELECT ntd.day_position
                    FROM scheduled_days sd
                    JOIN nutrition_template_days ntd ON ntd.id=sd.nutrition_template_day_id
-                   WHERE sd.enrollment_id=e.id AND sd.local_date=(now() AT TIME ZONE e.timezone)::date
+                   WHERE sd.enrollment_id=e.id AND sd.local_date=(now() AT TIME ZONE COALESCE(up.timezone, e.timezone))::date
                    LIMIT 1),
-                  ((now() AT TIME ZONE e.timezone)::date - e.starts_on + 1)::integer
+                  ((now() AT TIME ZONE COALESCE(up.timezone, e.timezone))::date - e.starts_on + 1)::integer
                 )::integer AS "currentDayNumber"
          FROM program_enrollments e
+         LEFT JOIN user_profiles up ON up.user_id=e.user_id
          JOIN program_versions pv ON pv.id=e.program_version_id
          JOIN nutrition_plan_versions npv ON npv.id=pv.nutrition_plan_version_id
          WHERE e.user_id=$1 AND e.ended_at IS NULL`,

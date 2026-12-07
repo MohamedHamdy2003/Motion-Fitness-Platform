@@ -13,6 +13,62 @@ import {
 } from '../notifications/push-notification.service';
 import { assertAgeEligible } from '../profiles/profile.policy';
 
+export type ScheduledDayDisplayStatus =
+  | 'UPCOMING'
+  | 'DUE_TODAY'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'EXEMPT'
+  | 'MISSED'
+  | 'REST_UPCOMING'
+  | 'REST_TODAY'
+  | 'REST_COMPLETED';
+
+export function computeDaySchedulingMeta(input: {
+  kind: 'TRAINING' | 'REST';
+  status: 'SCHEDULED' | 'COMPLETED' | 'EXEMPT';
+  sessionStatus: 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | null;
+  date: string;
+  localToday: string;
+}) {
+  const isToday = input.date === input.localToday;
+  const isPast = input.date < input.localToday;
+  const isFuture = input.date > input.localToday;
+  const isDue = input.date <= input.localToday;
+  const canStartWorkout =
+    input.kind === 'TRAINING' && isDue && input.status === 'SCHEDULED';
+
+  let displayStatus: ScheduledDayDisplayStatus;
+  if (input.kind === 'REST') {
+    displayStatus = isFuture
+      ? 'REST_UPCOMING'
+      : isToday
+        ? 'REST_TODAY'
+        : 'REST_COMPLETED';
+  } else if (input.status === 'COMPLETED') {
+    displayStatus = 'COMPLETED';
+  } else if (input.status === 'EXEMPT') {
+    displayStatus = 'EXEMPT';
+  } else if (input.sessionStatus === 'IN_PROGRESS') {
+    displayStatus = 'IN_PROGRESS';
+  } else if (isFuture) {
+    displayStatus = 'UPCOMING';
+  } else if (isToday) {
+    displayStatus = 'DUE_TODAY';
+  } else {
+    displayStatus = 'MISSED';
+  }
+
+  return {
+    isDue,
+    isToday,
+    isPast,
+    isFuture,
+    canStartWorkout,
+    displayStatus,
+  };
+}
+
 @Injectable()
 export class ProgramEnrollmentService {
   constructor(
@@ -370,11 +426,15 @@ export class ProgramEnrollmentService {
     const [assigned] = await query(
       manager,
       `SELECT e.id AS "enrollmentId", e.recommendation_run_id AS "recommendationRunId",
-              e.starts_on::text AS "startsOn", e.timezone, e.training_weekdays AS "trainingWeekdays",
-              (now() AT TIME ZONE e.timezone)::date::text AS "localToday",
+              e.starts_on::text AS "startsOn",
+              COALESCE(up.timezone, e.timezone) AS timezone,
+              e.training_weekdays AS "trainingWeekdays",
+              (now() AT TIME ZONE COALESCE(up.timezone, e.timezone))::date::text AS "localToday",
               pv.program_id AS "programId", pv.id AS "programVersionId",
               pv.nutrition_plan_version_id AS "nutritionPlanVersionId", pv.title, pv.description
-       FROM program_enrollments e JOIN program_versions pv ON pv.id=e.program_version_id
+       FROM program_enrollments e
+       LEFT JOIN user_profiles up ON up.user_id=e.user_id
+       JOIN program_versions pv ON pv.id=e.program_version_id
        WHERE e.user_id=$1 AND e.ended_at IS NULL`,
       [userId],
     );
@@ -501,39 +561,92 @@ export class ProgramEnrollmentService {
     return { items };
   }
 
-  async weekDays(userId: string, weekId: string) {
-    const items = await query(
+  async weekDays(userId: string, weekId: string, overrideTimezone?: string) {
+    const rows = await query(
       this.db,
       `SELECT sd.id,sd.local_date::text AS date,d.kind,sd.status,wr.title AS "workoutTitle",
-              sd.local_date<=(now() AT TIME ZONE e.timezone)::date AS "isDue"
-       FROM program_enrollments e JOIN scheduled_days sd ON sd.enrollment_id=e.id
-       JOIN plan_days d ON d.id=sd.plan_day_id LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
+              COALESCE($3::text, up.timezone, e.timezone) AS timezone,
+              (now() AT TIME ZONE COALESCE($3::text, up.timezone, e.timezone))::date::text AS "localToday",
+              ws.id AS "sessionId",ws.status AS "sessionStatus"
+       FROM program_enrollments e
+       LEFT JOIN user_profiles up ON up.user_id=e.user_id
+       JOIN scheduled_days sd ON sd.enrollment_id=e.id
+       JOIN plan_days d ON d.id=sd.plan_day_id
+       LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
+       LEFT JOIN workout_sessions ws ON ws.scheduled_day_id=sd.id
        WHERE e.user_id=$1 AND e.ended_at IS NULL AND d.week_id=$2 ORDER BY sd.local_date`,
-      [userId, weekId],
+      [userId, weekId, overrideTimezone ?? null],
     );
-    if (!items.length) throw new ApiError('NOT_FOUND', 404);
-    return { items };
+    if (!rows.length) throw new ApiError('NOT_FOUND', 404);
+    const timezone = String(rows[0].timezone);
+    const localToday = String(rows[0].localToday);
+    const items = rows.map(
+      (row: {
+        id: string;
+        date: string;
+        kind: 'TRAINING' | 'REST';
+        status: 'SCHEDULED' | 'COMPLETED' | 'EXEMPT';
+        workoutTitle: string | null;
+        sessionId: string | null;
+        sessionStatus: 'IN_PROGRESS' | 'COMPLETED' | 'ABANDONED' | null;
+      }) => {
+        const meta = computeDaySchedulingMeta({
+          kind: row.kind,
+          status: row.status,
+          sessionStatus: row.sessionStatus ?? null,
+          date: row.date,
+          localToday,
+        });
+        return {
+          id: row.id,
+          date: row.date,
+          kind: row.kind,
+          status: row.status,
+          displayStatus: meta.displayStatus,
+          workoutTitle: row.workoutTitle ?? null,
+          isDue: meta.isDue,
+          isToday: meta.isToday,
+          isPast: meta.isPast,
+          isFuture: meta.isFuture,
+          canStartWorkout: meta.canStartWorkout,
+          sessionId: row.sessionId ?? null,
+          sessionStatus: row.sessionStatus ?? null,
+        };
+      },
+    );
+    return { timezone, localToday, items };
   }
 
-  async day(userId: string, date: string) {
+  async day(userId: string, date: string, overrideTimezone?: string) {
     const [day] = await query(
       this.db,
       `SELECT sd.id,sd.enrollment_id AS "enrollmentId",sd.local_date::text AS date,d.kind,sd.status,sd.nutrition_template_day_id AS "nutritionTemplateDayId",
               wr.id AS "workoutRevisionId",wr.title AS "workoutTitle",wr.description AS "workoutDescription",
-              sd.local_date<=(now() AT TIME ZONE e.timezone)::date AS "isDue",
+              (now() AT TIME ZONE COALESCE($3::text, up.timezone, e.timezone))::date::text AS "localToday",
               ws.id AS "sessionId",ws.status AS "sessionStatus",
               ws.started_at AS "sessionStartedAt",ws.completed_at AS "sessionCompletedAt"
-       FROM program_enrollments e JOIN scheduled_days sd ON sd.enrollment_id=e.id
+       FROM program_enrollments e
+       LEFT JOIN user_profiles up ON up.user_id=e.user_id
+       JOIN scheduled_days sd ON sd.enrollment_id=e.id
        JOIN plan_days d ON d.id=sd.plan_day_id
        LEFT JOIN workout_revisions wr ON wr.id=d.workout_revision_id
        LEFT JOIN workout_sessions ws ON ws.scheduled_day_id=sd.id
        WHERE e.user_id=$1 AND e.ended_at IS NULL AND sd.local_date=$2::date`,
-      [userId, date],
+      [userId, date, overrideTimezone ?? null],
     );
     if (!day) throw new ApiError('NOT_FOUND', 404);
 
+    const meta = computeDaySchedulingMeta({
+      kind: day.kind,
+      status: day.status,
+      sessionStatus: day.sessionStatus ?? null,
+      date: day.date,
+      localToday: String(day.localToday),
+    });
+
     const {
       enrollmentId,
+      localToday: _localToday,
       workoutRevisionId,
       workoutTitle,
       workoutDescription,
@@ -541,8 +654,13 @@ export class ProgramEnrollmentService {
       sessionStatus,
       sessionStartedAt,
       sessionCompletedAt,
-      ...summary
+      ...baseSummary
     } = day;
+    void _localToday;
+    const summary = {
+      ...baseSummary,
+      ...meta,
+    };
     const mealsPromise = query(
       this.db,
       `SELECT ms.id,ms.position,ms.meal_type AS "mealType",ms.local_time::text AS "localTime",
@@ -601,7 +719,7 @@ export class ProgramEnrollmentService {
       ),
     ]);
 
-    if (!day.isDue) {
+    if (!meta.isDue) {
       return {
         ...summary,
         meals,

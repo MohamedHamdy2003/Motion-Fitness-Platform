@@ -5,7 +5,10 @@ import { ApiError } from '../../common/http';
 import { RateLimit } from '../../common/rate-limit';
 import { query } from '../../infrastructure/database/query';
 import { ActivityService } from '../activity/activity.service';
-import { ProgramEnrollmentService } from '../enrollments/program-enrollment.service';
+import {
+  computeDaySchedulingMeta,
+  ProgramEnrollmentService,
+} from '../enrollments/program-enrollment.service';
 import { ProgramMatchingService } from '../matching/program-matching.service';
 import {
   PushNotificationPayload,
@@ -40,15 +43,20 @@ export class DashboardService {
     private readonly matching?: ProgramMatchingService,
   ) {}
 
-  async dashboard(userId: string, requestedDate?: string) {
+  async dashboard(
+    userId: string,
+    requestedDate?: string,
+    overrideTimezone?: string,
+  ) {
     const [profileRow] = await query(
       this.db,
       `SELECT name, gender, height_cm AS "heightCm", weight_kg AS "weightKg",
               target_weight_kg AS "targetWeightKg", primary_goal AS "primaryGoal",
               fitness_level AS "fitnessLevel", training_weekdays AS "trainingWeekdays",
-              timezone, (now() AT TIME ZONE timezone)::date::text AS today
+              COALESCE($2::text, timezone) AS timezone,
+              (now() AT TIME ZONE COALESCE($2::text, timezone))::date::text AS today
        FROM user_profiles WHERE user_id=$1`,
-      [userId],
+      [userId, overrideTimezone ?? null],
     );
     if (!profileRow) throw new ApiError('NOT_FOUND', 404);
     const date = requestedDate ?? profileRow.today;
@@ -56,7 +64,7 @@ export class DashboardService {
       await Promise.all([
         this.enrollment.current(userId),
         this.enrollment.months(userId),
-        this.activity.daily(userId, date).catch((error) => {
+        this.activity.daily(userId, date, overrideTimezone).catch((error) => {
           if (
             error instanceof ApiError &&
             error.code === 'ACTIVITY_DATE_IN_FUTURE'
@@ -83,7 +91,6 @@ export class DashboardService {
           this.db,
           `SELECT sd.id AS "scheduledDayId", sd.local_date::text AS date,
                   d.kind, sd.status, wr.title AS "workoutTitle",
-                  (sd.local_date <= (now() AT TIME ZONE e.timezone)::date) AS "isDue",
                   ws.id AS "sessionId", ws.status AS "sessionStatus"
            FROM program_enrollments e
            JOIN scheduled_days sd ON sd.enrollment_id=e.id
@@ -105,7 +112,18 @@ export class DashboardService {
         }),
       ]);
       if (scheduledRows[0]) {
-        todayWorkout = scheduledRows[0];
+        const row = scheduledRows[0];
+        const meta = computeDaySchedulingMeta({
+          kind: row.kind,
+          status: row.status,
+          sessionStatus: row.sessionStatus ?? null,
+          date: row.date,
+          localToday: String(profileRow.today),
+        });
+        todayWorkout = {
+          ...row,
+          ...meta,
+        };
       }
       if (nutritionDay) {
         todayNutrition = {

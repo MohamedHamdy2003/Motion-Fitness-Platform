@@ -3408,10 +3408,27 @@ describe('Figma daily activity', () => {
       .expect(200);
     const after = await api.get(prefix + '/me/activity/daily').set(headers);
     expect(after.body.water.totalMl).toBe(500);
+    expect(after.body.timezone).toBe('Pacific/Kiritimati');
+    expect(after.body.serverToday).toBe(today.date);
+    expect(typeof after.body.nextResetAt).toBe('string');
+    const overrideTz = await api
+      .get(prefix + '/me/activity/daily')
+      .set({ ...headers, 'X-Timezone': 'Africa/Cairo' })
+      .expect(200);
+    expect(overrideTz.body.timezone).toBe('Africa/Cairo');
     await api
+      .get(prefix + '/me/activity/daily')
+      .set({ ...headers, 'X-Timezone': '+02:00' })
+      .expect(400);
+    const futureRes = await api
       .get(prefix + '/me/activity/daily?date=2100-01-01')
       .set(headers)
       .expect(422);
+    expect(futureRes.body.details).toMatchObject({
+      requestedDate: '2100-01-01',
+      serverToday: today.date,
+      timezone: 'Pacific/Kiritimati',
+    });
     await api
       .get(prefix + '/me/activity/daily?date=2026-02-30')
       .set(headers)
@@ -3590,6 +3607,46 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       unlockProgress: 0,
     });
     expect(monthsBefore.body.items[1].status).toBe('LOCKED');
+
+    const month1Weeks = await api
+      .get(
+        prefix +
+          '/me/program/months/' +
+          monthsBefore.body.items[0].id +
+          '/weeks',
+      )
+      .set(headers)
+      .expect(200);
+    expect(month1Weeks.body.items.length).toBeGreaterThanOrEqual(1);
+    const week1Days = await api
+      .get(
+        prefix + '/me/program/weeks/' + month1Weeks.body.items[0].id + '/days',
+      )
+      .set(headers)
+      .expect(200);
+    expect(week1Days.body.localToday).toBe(currentProg.body.localToday);
+    expect(week1Days.body.items).toHaveLength(7);
+    const todayInWeek = week1Days.body.items.find(
+      (d: { date: string }) => d.date === currentProg.body.localToday,
+    );
+    expect(todayInWeek).toMatchObject({
+      kind: 'TRAINING',
+      status: 'SCHEDULED',
+      displayStatus: 'DUE_TODAY',
+      isDue: true,
+      isToday: true,
+      isFuture: false,
+      canStartWorkout: true,
+      sessionId: null,
+      sessionStatus: null,
+    });
+    const futureInWeek = week1Days.body.items.find(
+      (d: { isFuture: boolean }) => d.isFuture,
+    );
+    expect(futureInWeek).toMatchObject({
+      isDue: false,
+      canStartWorkout: false,
+    });
 
     // Without active injuries, GET /me/days/:date returns NOT_REQUIRED fitting without calling AI
     const dayViewNoInjury = await api

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { uuid } from '../../common/http';
+import { ApiError, uuid } from '../../common/http';
 export enum TrainingWeekday {
   SUNDAY = 'SUNDAY',
   MONDAY = 'MONDAY',
@@ -23,6 +23,23 @@ export const timezone = z
       return false;
     }
   }, 'Invalid IANA timezone');
+export function parseOptionalTimezoneHeader(
+  headers: Record<string, string | string[] | undefined>,
+): string | undefined {
+  const raw = headers['x-timezone'];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (!value || !value.trim()) return undefined;
+  const result = timezone.safeParse(value);
+  if (!result.success) {
+    throw new ApiError(
+      'VALIDATION_ERROR',
+      400,
+      'Invalid X-Timezone header; expected an IANA timezone such as Africa/Cairo or Asia/Kuwait.',
+      { header: 'X-Timezone', value },
+    );
+  }
+  return result.data;
+}
 export const date = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)

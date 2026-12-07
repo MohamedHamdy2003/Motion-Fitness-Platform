@@ -71,7 +71,7 @@ export class ExerciseFittingService {
     const [day] = await query(
       m,
       `
-      SELECT sd.local_date <= (now() AT TIME ZONE en.timezone)::date AS due,
+      SELECT sd.local_date <= (now() AT TIME ZONE COALESCE(up.timezone, en.timezone))::date AS due,
         sd.status AS state,
         sd.exemption_fitting_run_id AS "exemptionRunId",
         sd.completion_fitting_run_id AS "completionRunId",
@@ -90,6 +90,7 @@ export class ExerciseFittingService {
         WHERE we.workout_revision_id=pd.workout_revision_id AND er.status='PUBLISHED'), '[]'::jsonb) AS exercises
       FROM scheduled_days sd
       JOIN program_enrollments en ON en.id=sd.enrollment_id AND en.user_id=$1 AND en.ended_at IS NULL
+      LEFT JOIN user_profiles up ON up.user_id=en.user_id
       JOIN users u ON u.id=en.user_id AND u.status='ACTIVE' AND u.verified_at IS NOT NULL
       JOIN user_restriction_states rs ON rs.user_id=u.id
       JOIN plan_days pd ON pd.id=sd.plan_day_id

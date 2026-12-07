@@ -172,6 +172,13 @@ export class ProfileService {
       [id, ...values],
     );
     if (!p) throw new ApiError('NOT_FOUND', 404);
+    if (input.timezone) {
+      await query(
+        m,
+        `UPDATE program_enrollments SET timezone=$2 WHERE user_id=$1 AND ended_at IS NULL`,
+        [id, p.timezone],
+      );
+    }
     if (input.weight_kg !== undefined && p.weight_kg !== null) {
       await query(
         m,

@@ -1541,9 +1541,9 @@ function Schedule({
     if (nextKind === 'REST') {
       const hasWorkoutContent = Boolean(
         dayData.workout &&
-          (dayData.workout.exercises?.length > 0 ||
-            dayData.workout.title?.trim() ||
-            dayData.workout.description?.trim()),
+        (dayData.workout.exercises?.length > 0 ||
+          dayData.workout.title?.trim() ||
+          dayData.workout.description?.trim()),
       );
       if (hasWorkoutContent) {
         setRestConfirmDialog(true);
