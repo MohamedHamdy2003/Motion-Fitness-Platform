@@ -184,15 +184,21 @@ describe('private injury and program-hints rewriter', () => {
     });
   });
 
-  it('rejects unchanged text and malformed outputs', async () => {
+  it('accepts already-clean injury descriptions and rejects malformed outputs', async () => {
     const input = {
       mode: 'INJURY_DESCRIPTION' as const,
       body_area_code: 'KNEE',
       side: 'LEFT' as const,
-      description: 'unchanged',
+      description: 'Mild pain in my left knee during deep squats.',
     };
-    generate.mockResolvedValueOnce({ object: { description: 'unchanged' } });
-    await expect(rewrite('fixture/model', input)).rejects.toThrow('UNCHANGED');
+    generate.mockResolvedValueOnce({
+      object: { description: 'Mild pain in my left knee during deep squats.' },
+    });
+    expect(await rewrite('fixture/model', input)).toEqual({
+      description: 'Mild pain in my left knee during deep squats.',
+      modelVersion: 'fixture/model',
+      instructionVersion: 'injury-rewrite-v1',
+    });
     generate.mockResolvedValueOnce({ object: { diagnosis: 'invented' } });
     await expect(rewrite('fixture/model', input)).rejects.toThrow();
   });

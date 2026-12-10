@@ -307,8 +307,6 @@ export async function rewrite(
     onUsage(extractTokenUsage(response));
   }
   const result = outputSchema.parse(response.object);
-  if (result.description === input.description)
-    throw new Error('UNCHANGED_OUTPUT');
   return {
     ...result,
     modelVersion: model,

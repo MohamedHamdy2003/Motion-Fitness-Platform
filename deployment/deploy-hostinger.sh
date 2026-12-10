@@ -23,6 +23,30 @@ export DOCKER_BUILDKIT=1
 export MOTION_IMAGE="motion-api:$revision"
 export MOTION_ADMIN_IMAGE="motion-admin:$revision"
 export MOTION_AI_IMAGE="motion-ai:$revision"
+
+for secret_key in POSTGRES_PASSWORD JWT_SECRET S3_SECRET_ACCESS_KEY; do
+  secret_val=$(read_env "$secret_key")
+  if [[ -z "$secret_val" || "$secret_val" == *replace-with* ]]; then
+    echo "Refusing to deploy: $secret_key is empty or still contains a placeholder value in .env.hostinger"
+    exit 1
+  fi
+done
+
+ai_approved=$(read_env AI_RETENTION_APPROVED)
+ai_token=$(read_env AI_SERVICE_TOKEN)
+gemini_key=$(read_env GEMINI_API_KEY)
+google_ai_key=$(read_env GOOGLE_GENERATIVE_AI_API_KEY)
+if [[ "$ai_approved" == "true" ]]; then
+  if [[ ${#ai_token} -lt 32 || "$ai_token" == *replace-with* ]]; then
+    echo 'Refusing to deploy: AI_RETENTION_APPROVED=true requires a real 32+ char AI_SERVICE_TOKEN'
+    exit 1
+  fi
+  if [[ -z "$gemini_key" && -z "$google_ai_key" ]]; then
+    echo 'Refusing to deploy: AI_RETENTION_APPROVED=true requires GEMINI_API_KEY (or GOOGLE_GENERATIVE_AI_API_KEY)'
+    exit 1
+  fi
+fi
+
 compose=(docker compose --project-name motion-hostinger --env-file .env.hostinger -f deployment/compose.hostinger.yaml)
 "${compose[@]}" config --quiet
 # Validate the reverse proxy configuration before building or migrating.
@@ -69,8 +93,6 @@ const { S3Client, HeadBucketCommand, CreateBucketCommand } = require("@aws-sdk/c
 '
 
 # Build and start the isolated private AI sidecar when AI retention & token are configured.
-ai_approved=$(read_env AI_RETENTION_APPROVED)
-ai_token=$(read_env AI_SERVICE_TOKEN)
 if [[ "$ai_approved" == "true" && ${#ai_token} -ge 32 ]]; then
   docker build --tag "$MOTION_AI_IMAGE" ai-service
   if ! "${compose[@]}" --profile ai up --detach --wait --wait-timeout 90 ai; then
@@ -83,6 +105,12 @@ if [[ "$ai_approved" == "true" && ${#ai_token} -ge 32 ]]; then
     fi
     exit 1
   fi
+fi
+
+# Take a pre-migration PostgreSQL safety backup if an existing database is already initialized.
+if [[ -n "$previous_api" && -f deployment/backup-postgres.sh ]]; then
+  echo 'Taking pre-migration PostgreSQL backup...'
+  bash deployment/backup-postgres.sh
 fi
 
 # Migrate and seed reference lookups before replacing the running API.

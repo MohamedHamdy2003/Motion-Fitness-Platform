@@ -267,13 +267,6 @@ export function MotionTrendChart({ series }) {
                 height={Math.max(6, padTop + plotH - points[0].y)}
                 rx={8}
                 fill="var(--chart-line)"
-                tabIndex={0}
-                role="button"
-                aria-label={`${shortCairoDate(points[0].point.date)}: ${formatNumber(points[0].point.totalTokens)} توكن`}
-                onMouseEnter={() => setActiveIndex(0)}
-                onFocus={() => setActiveIndex(0)}
-                onBlur={() => setActiveIndex(null)}
-                onClick={() => setActiveIndex((cur) => (cur === 0 ? null : 0))}
               />
             ) : (
               <>

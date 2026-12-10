@@ -28,6 +28,7 @@ import {
   Film,
   FolderKanban,
   HelpCircle,
+  KeyRound,
   Layers3,
   Maximize2,
   Menu,
@@ -37,8 +38,17 @@ import {
   Users,
   Utensils,
   Wheat,
+  X,
 } from 'lucide-react';
-import { fetchPage, hasStoredSession, login, restoreSession } from './api';
+import {
+  fetchPage,
+  hasStoredSession,
+  login,
+  requestPasswordReset,
+  resetPassword,
+  restoreSession,
+  verifyResetCode,
+} from './api';
 import { LogoutConfirmation } from './LogoutConfirmation';
 import { Presence } from './presence';
 import { gymEquipmentLabel, muscleGroupLabel, readableCode } from './program';
@@ -171,6 +181,14 @@ const sections = [
   },
 ];
 
+function formatCountAr(count, one, two, few, many) {
+  const n = Number(count) || 0;
+  if (n === 1) return `1 ${one}`;
+  if (n === 2) return two;
+  if (n >= 3 && n <= 10) return `${n} ${few}`;
+  return `${n} ${many}`;
+}
+
 const columns = {
   programs: [
     {
@@ -179,9 +197,20 @@ const columns = {
     },
     {
       label: 'أيام التدريب',
-      value: (item) => `${item.training_days_per_week} أيام / أسبوع`,
+      value: (item) =>
+        `${formatCountAr(item.training_days_per_week, 'يوم', 'يومان', 'أيام', 'يوماً')} / أسبوع`,
     },
-    { label: 'المدة', value: (item) => `${item.month_count * 4} أسبوعاً` },
+    {
+      label: 'المدة',
+      value: (item) =>
+        formatCountAr(
+          (item.month_count || 0) * 4,
+          'أسبوع',
+          'أسبوعان',
+          'أسابيع',
+          'أسبوعاً',
+        ),
+    },
     { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
   exercises: [
@@ -205,13 +234,27 @@ const columns = {
   'meal-sections': [
     {
       label: 'الوجبات المنشورة',
-      value: (item) => `${item.published_meal_count ?? 0} وجبة`,
+      value: (item) =>
+        formatCountAr(
+          item.published_meal_count ?? 0,
+          'وجبة',
+          'وجبتان',
+          'وجبات',
+          'وجبة',
+        ),
     },
   ],
   'food-sections': [
     {
       label: 'عدد البدائل',
-      value: (item) => `${item.member_count ?? 0} أطعمة`,
+      value: (item) =>
+        formatCountAr(
+          item.member_count ?? 0,
+          'طعام',
+          'طعامان',
+          'أطعمة',
+          'طعاماً',
+        ),
     },
     { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
@@ -357,9 +400,12 @@ function App() {
   const [theme, setTheme] = useState(() => readInitialTheme());
   const [session, setSession] = useState(null);
   const [restoring, setRestoring] = useState(() => hasStoredSession());
+  const [restoreError, setRestoreError] = useState(null);
+  const [restoreRetry, setRestoreRetry] = useState(0);
   const [route, setRoute] = useState(() => readRouteFromLocation());
   const [signedOut, setSignedOut] = useState('');
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -415,13 +461,16 @@ function App() {
     if (!hasStoredSession()) {
       clearRoutePath();
       setRestoring(false);
+      setRestoreError(null);
       return;
     }
     let alive = true;
+    setRestoring(true);
+    setRestoreError(null);
     restoreSession(handleExpired)
       .then((active) => {
         if (!alive) {
-          active?.destroy?.();
+          active?.detach?.();
           return;
         }
         if (active) {
@@ -431,13 +480,16 @@ function App() {
           clearRoutePath();
         }
       })
+      .catch((reason) => {
+        if (alive) setRestoreError(reason);
+      })
       .finally(() => {
         if (alive) setRestoring(false);
       });
     return () => {
       alive = false;
     };
-  }, [handleExpired]);
+  }, [handleExpired, restoreRetry]);
 
   useEffect(() => {
     if (!session) return;
@@ -584,6 +636,40 @@ function App() {
       </main>
     );
 
+  if (!session && restoreError)
+    return (
+      <main className="session-restore" role="alert">
+        <div className="session-restore-card">
+          <Brand />
+          <ErrorNotice error={restoreError} />
+          <div className="actions">
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => setRestoreRetry((n) => n + 1)}
+            >
+              إعادة المحاولة
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => {
+                try {
+                  window.localStorage.removeItem('motion.admin.session.v1');
+                } catch {
+                  // ignore storage errors
+                }
+                setRestoreError(null);
+                clearRoutePath();
+              }}
+            >
+              تسجيل الدخول مجدداً
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+
   if (!session)
     return (
       <SignIn
@@ -674,6 +760,17 @@ function App() {
         />
       )}
 
+      {passwordOpen && (
+        <ChangePasswordDialog
+          api={session.api}
+          onClose={() => setPasswordOpen(false)}
+          onChanged={(message) => {
+            setPasswordOpen(false);
+            setNotice(message);
+          }}
+        />
+      )}
+
       <main
         className="workspace"
         id="main"
@@ -727,6 +824,15 @@ function App() {
                   : 'جارٍ الاتصال…'}
             </span>
             <span>{formatTodayCairo()}</span>
+            <button
+              type="button"
+              className="button secondary compact"
+              title="تغيير كلمة المرور"
+              onClick={() => setPasswordOpen(true)}
+            >
+              <KeyRound size={14} aria-hidden="true" />
+              <span>كلمة المرور</span>
+            </button>
           </div>
         </header>
 
@@ -780,6 +886,9 @@ function App() {
                     api={session.api}
                     onBack={onBack}
                     onDirty={setDirty}
+                    onCreated={(createdId) => {
+                      routeRef.current = { section: 'programs', id: createdId };
+                    }}
                   />
                 ) : (
                   <LibraryEditor
@@ -788,6 +897,12 @@ function App() {
                     api={session.api}
                     onBack={onBack}
                     onDirty={setDirty}
+                    onCreated={(createdId) => {
+                      routeRef.current = {
+                        section: section.key,
+                        id: createdId,
+                      };
+                    }}
                   />
                 )
               ) : (
@@ -845,7 +960,134 @@ class WorkspaceErrorBoundary extends Component {
   }
 }
 
+function ChangePasswordDialog({ api, onClose, onChanged }) {
+  const dialogRef = useRef(null);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    const node = dialogRef.current;
+    node?.showModal();
+    return () => node?.close();
+  }, []);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (saving) return;
+    setError(null);
+    if (newPassword !== confirmPassword) {
+      setError(new Error('كلمتا المرور الجديدتان غير متطابقتين.'));
+      return;
+    }
+    setSaving(true);
+    try {
+      await api('/auth/change-password', {
+        method: 'POST',
+        body: { currentPassword, newPassword, confirmPassword },
+      });
+      onChanged(
+        'تم تغيير كلمة المرور بنجاح وإلغاء الجلسات الأخرى لهذا الحساب.',
+      );
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="confirm"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!saving) onClose();
+      }}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>تغيير كلمة المرور</h2>
+          <p className="inline-help">
+            يجب أن تحتوي كلمة المرور الجديدة على 12 حرفاً على الأقل.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="إغلاق"
+          disabled={saving}
+          onClick={onClose}
+        >
+          <X size={19} />
+        </button>
+      </div>
+      <ErrorNotice error={error} />
+      <form onSubmit={handleSubmit} className="form-stack panel-spaced-sm">
+        <Field label="كلمة المرور الحالية">
+          <input
+            type="password"
+            dir="ltr"
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            required
+          />
+        </Field>
+        <Field label="كلمة المرور الجديدة">
+          <input
+            type="password"
+            dir="ltr"
+            minLength="12"
+            maxLength="128"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            required
+          />
+        </Field>
+        <Field label="تأكيد كلمة المرور الجديدة">
+          <input
+            type="password"
+            dir="ltr"
+            minLength="12"
+            maxLength="128"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            required
+          />
+        </Field>
+        <div className="actions">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={saving}
+            onClick={onClose}
+          >
+            إلغاء
+          </button>
+          <button type="submit" className="button primary" disabled={saving}>
+            <ButtonContent busy={saving}>
+              <span>حفظ كلمة المرور</span>
+            </ButtonContent>
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
 function SignIn({ onSignIn, onExpired, notice }) {
+  const [mode, setMode] = useState('login');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [localNotice, setLocalNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
 
@@ -854,6 +1096,7 @@ function SignIn({ onSignIn, onExpired, notice }) {
     if (submitting) return;
     const data = new FormData(event.currentTarget);
     setError(null);
+    setLocalNotice('');
     setSubmitting(true);
     try {
       onSignIn(
@@ -870,6 +1113,71 @@ function SignIn({ onSignIn, onExpired, notice }) {
     }
   }
 
+  async function handleRequestReset(event) {
+    event.preventDefault();
+    if (submitting) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await requestPasswordReset(resetEmail.trim());
+      setLocalNotice(
+        'إذا كان البريد مسجّلاً، فقد أُرسل رمز تحقق مكوّن من 6 أرقام.',
+      );
+      setMode('verify');
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleVerifyReset(event) {
+    event.preventDefault();
+    if (submitting) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await verifyResetCode(resetEmail.trim(), resetCode.trim());
+      setResetToken(res.resetToken || res.token || '');
+      setLocalNotice('تم التحقق من الرمز. أدخل كلمة المرور الجديدة الآن.');
+      setMode('reset');
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCompleteReset(event) {
+    event.preventDefault();
+    if (submitting) return;
+    setError(null);
+    if (newPassword !== confirmPassword) {
+      setError(new Error('كلمتا المرور الجديدتان غير متطابقتين.'));
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await resetPassword({
+        token: resetToken,
+        newPassword,
+        confirmPassword,
+      });
+      setResetCode('');
+      setResetToken('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setLocalNotice(
+        'تم تحديث كلمة المرور بنجاح. يمكنك تسجيل الدخول بكلمة المرور الجديدة.',
+      );
+      setMode('login');
+    } catch (reason) {
+      setError(reason);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   return (
     <main className="auth-layout">
       <header className="auth-header">
@@ -877,48 +1185,217 @@ function SignIn({ onSignIn, onExpired, notice }) {
       </header>
       <section className="auth-card">
         <div className="auth-form">
-          <h1>أهلًا بعودتك</h1>
-          <p className="auth-subtitle">
-            سجّل دخولك لإدارة منصة Motion والبرامج التدريبية.
-          </p>
-          <Notice text={!error ? notice : ''} />
-          <ErrorNotice error={error} />
-          <form onSubmit={submit}>
-            <fieldset disabled={submitting}>
-              <div className="form-stack">
-                <Field label="البريد الإلكتروني">
-                  <input
-                    type="email"
-                    name="email"
-                    dir="ltr"
-                    placeholder="admin@motion.app"
-                    autoComplete="username"
-                    required
-                  />
-                </Field>
-                <Field label="كلمة المرور">
-                  <input
-                    type="password"
-                    name="password"
-                    dir="ltr"
-                    placeholder="••••••••"
-                    autoComplete="current-password"
-                    required
-                  />
-                </Field>
-              </div>
-              <button
-                className="button primary auth-submit"
-                type="submit"
-                disabled={submitting}
+          {mode === 'login' ? (
+            <>
+              <h1>أهلًا بعودتك</h1>
+              <p className="auth-subtitle">
+                سجّل دخولك لإدارة منصة Motion والبرامج التدريبية.
+              </p>
+              <Notice text={!error ? localNotice || notice : ''} />
+              <ErrorNotice error={error} />
+              <form onSubmit={submit}>
+                <fieldset disabled={submitting}>
+                  <div className="form-stack">
+                    <Field label="البريد الإلكتروني">
+                      <input
+                        type="email"
+                        name="email"
+                        dir="ltr"
+                        placeholder="admin@motion.app"
+                        autoComplete="username"
+                        required
+                      />
+                    </Field>
+                    <Field label="كلمة المرور">
+                      <input
+                        type="password"
+                        name="password"
+                        dir="ltr"
+                        placeholder="••••••••"
+                        autoComplete="current-password"
+                        required
+                      />
+                    </Field>
+                  </div>
+                  <button
+                    className="button primary auth-submit"
+                    type="submit"
+                    disabled={submitting}
+                  >
+                    <ButtonContent busy={submitting}>
+                      <span>تسجيل الدخول</span>
+                      <ArrowLeft size={18} aria-hidden="true" />
+                    </ButtonContent>
+                  </button>
+                </fieldset>
+              </form>
+              <div
+                className="actions"
+                style={{ justifyContent: 'center', marginTop: 12 }}
               >
-                <ButtonContent busy={submitting}>
-                  <span>تسجيل الدخول</span>
-                  <ArrowLeft size={18} aria-hidden="true" />
-                </ButtonContent>
-              </button>
-            </fieldset>
-          </form>
+                <button
+                  type="button"
+                  className="back-link"
+                  onClick={() => {
+                    setError(null);
+                    setLocalNotice('');
+                    setMode('forgot');
+                  }}
+                >
+                  نسيت كلمة المرور؟
+                </button>
+              </div>
+            </>
+          ) : mode === 'forgot' ? (
+            <>
+              <h1>استعادة كلمة المرور</h1>
+              <p className="auth-subtitle">
+                أدخل بريد حساب الإدارة لإرسال رمز التحقق المكون من 6 أرقام.
+              </p>
+              <Notice text={!error ? localNotice : ''} />
+              <ErrorNotice error={error} />
+              <form onSubmit={handleRequestReset}>
+                <fieldset disabled={submitting}>
+                  <div className="form-stack">
+                    <Field label="البريد الإلكتروني">
+                      <input
+                        type="email"
+                        dir="ltr"
+                        placeholder="admin@motion.app"
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                        required
+                      />
+                    </Field>
+                  </div>
+                  <button
+                    className="button primary auth-submit"
+                    type="submit"
+                    disabled={submitting}
+                  >
+                    <ButtonContent busy={submitting}>
+                      <span>إرسال رمز التحقق</span>
+                    </ButtonContent>
+                  </button>
+                </fieldset>
+              </form>
+              <div
+                className="actions"
+                style={{ justifyContent: 'center', marginTop: 12 }}
+              >
+                <button
+                  type="button"
+                  className="back-link"
+                  onClick={() => {
+                    setError(null);
+                    setMode('login');
+                  }}
+                >
+                  العودة لتسجيل الدخول
+                </button>
+              </div>
+            </>
+          ) : mode === 'verify' ? (
+            <>
+              <h1>تأكيد رمز الاستعادة</h1>
+              <p className="auth-subtitle">
+                أدخل الرمز المكون من 6 أرقام المُرسل إلى بريدك الإلكتروني.
+              </p>
+              <Notice text={!error ? localNotice : ''} />
+              <ErrorNotice error={error} />
+              <form onSubmit={handleVerifyReset}>
+                <fieldset disabled={submitting}>
+                  <div className="form-stack">
+                    <Field label="رمز التحقق (6 أرقام)">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="\d{6}"
+                        maxLength="6"
+                        dir="ltr"
+                        placeholder="123456"
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value)}
+                        required
+                      />
+                    </Field>
+                  </div>
+                  <button
+                    className="button primary auth-submit"
+                    type="submit"
+                    disabled={submitting}
+                  >
+                    <ButtonContent busy={submitting}>
+                      <span>تأكيد الرمز</span>
+                    </ButtonContent>
+                  </button>
+                </fieldset>
+              </form>
+              <div
+                className="actions"
+                style={{ justifyContent: 'center', marginTop: 12 }}
+              >
+                <button
+                  type="button"
+                  className="back-link"
+                  onClick={() => {
+                    setError(null);
+                    setMode('forgot');
+                  }}
+                >
+                  تغيير البريد أو إعادة الإرسال
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h1>تعيين كلمة مرور جديدة</h1>
+              <p className="auth-subtitle">
+                أدخل كلمة مرور قوية جديدة لا تقل عن 12 حرفاً.
+              </p>
+              <Notice text={!error ? localNotice : ''} />
+              <ErrorNotice error={error} />
+              <form onSubmit={handleCompleteReset}>
+                <fieldset disabled={submitting}>
+                  <div className="form-stack">
+                    <Field label="كلمة المرور الجديدة">
+                      <input
+                        type="password"
+                        dir="ltr"
+                        minLength="12"
+                        maxLength="128"
+                        autoComplete="new-password"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field label="تأكيد كلمة المرور الجديدة">
+                      <input
+                        type="password"
+                        dir="ltr"
+                        minLength="12"
+                        maxLength="128"
+                        autoComplete="new-password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        required
+                      />
+                    </Field>
+                  </div>
+                  <button
+                    className="button primary auth-submit"
+                    type="submit"
+                    disabled={submitting}
+                  >
+                    <ButtonContent busy={submitting}>
+                      <span>حفظ كلمة المرور الجديدة</span>
+                    </ButtonContent>
+                  </button>
+                </fieldset>
+              </form>
+            </>
+          )}
           <div className="auth-foot">وصول محصور بحساب مدير النظام المعتمد</div>
         </div>
       </section>

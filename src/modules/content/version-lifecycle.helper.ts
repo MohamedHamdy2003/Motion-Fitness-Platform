@@ -495,11 +495,9 @@ export async function enrichLibraryVersions<
 ): Promise<Array<T & VersionDeletionMetadata>> {
   if (!versions.length) return [];
   const versionIds = versions.map((v) => v.id);
-  const [statsMap, refsMap, physicalSet] = await Promise.all([
-    getLibraryEnrollmentStats(db, kind, versionIds),
-    getVisibleParentReferences(db, kind, versionIds),
-    getPhysicalReferenceSet(db, kind, versionIds),
-  ]);
+  const statsMap = await getLibraryEnrollmentStats(db, kind, versionIds);
+  const refsMap = await getVisibleParentReferences(db, kind, versionIds);
+  const physicalSet = await getPhysicalReferenceSet(db, kind, versionIds);
   const latestPublished = versions
     .filter((v) => v.status === 'PUBLISHED')
     .sort((a, b) => Number(b.version) - Number(a.version))[0];
@@ -562,65 +560,63 @@ export async function getMealOutdatedRefs(
   db: DataSource | EntityManager,
   mealVersionId: string,
 ): Promise<OutdatedReference[]> {
-  const [groupRows, foodRows] = await Promise.all([
-    query(
-      db,
-      `SELECT DISTINCT ON (fg.id)
-              fg.id,
-              COALESCE(latest.title, cur.title, fg.slug) AS title,
-              cur.version AS current_version,
-              latest.version AS latest_version
-       FROM meal_items mi
-       JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
-       JOIN food_exchange_group_versions cur ON cur.id = fem.group_version_id
-       JOIN food_exchange_groups fg ON fg.id = cur.group_id AND fg.deleted_at IS NULL AND NOT fg.archived
-       JOIN LATERAL (
-         SELECT gv.version, gv.title
-         FROM food_exchange_group_versions gv
-         WHERE gv.group_id = fg.id AND gv.deleted_at IS NULL AND gv.status = 'PUBLISHED'
-         ORDER BY gv.version DESC
-         LIMIT 1
-       ) latest ON latest.version > cur.version
-       WHERE mi.meal_version_id = $1
-       ORDER BY fg.id, cur.version ASC`,
-      [mealVersionId],
-    ),
-    query(
-      db,
-      `SELECT DISTINCT ON (f.id)
-              f.id,
-              cur_g.group_id,
-              COALESCE(latest.content->>'title', cur.content->>'title', f.slug) AS title,
-              cur.version AS current_version,
-              latest.version AS latest_version
-       FROM meal_items mi
-       JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
-       JOIN food_exchange_group_versions cur_g ON cur_g.id = fem.group_version_id
-       JOIN food_versions cur ON cur.id = fem.food_version_id
-       JOIN foods f ON f.id = cur.food_id AND f.deleted_at IS NULL AND NOT f.archived
-       JOIN LATERAL (
-         SELECT fv.version, fv.content
-         FROM food_versions fv
-         WHERE fv.food_id = f.id AND fv.deleted_at IS NULL AND fv.status = 'PUBLISHED'
-         ORDER BY fv.version DESC
-         LIMIT 1
-       ) latest ON latest.version > cur.version
-       WHERE mi.meal_version_id = $1
-         AND NOT EXISTS (
-           SELECT 1
-           FROM food_exchange_group_versions ng
-           JOIN food_exchange_groups nfg ON nfg.id = ng.group_id
-           WHERE ng.group_id = cur_g.group_id
-             AND nfg.deleted_at IS NULL
-             AND NOT nfg.archived
-             AND ng.deleted_at IS NULL
-             AND ng.status = 'PUBLISHED'
-             AND ng.version > cur_g.version
-         )
-       ORDER BY f.id, cur.version ASC`,
-      [mealVersionId],
-    ),
-  ]);
+  const groupRows = await query(
+    db,
+    `SELECT DISTINCT ON (fg.id)
+            fg.id,
+            COALESCE(latest.title, cur.title, fg.slug) AS title,
+            cur.version AS current_version,
+            latest.version AS latest_version
+     FROM meal_items mi
+     JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
+     JOIN food_exchange_group_versions cur ON cur.id = fem.group_version_id
+     JOIN food_exchange_groups fg ON fg.id = cur.group_id AND fg.deleted_at IS NULL AND NOT fg.archived
+     JOIN LATERAL (
+       SELECT gv.version, gv.title
+       FROM food_exchange_group_versions gv
+       WHERE gv.group_id = fg.id AND gv.deleted_at IS NULL AND gv.status = 'PUBLISHED'
+       ORDER BY gv.version DESC
+       LIMIT 1
+     ) latest ON latest.version > cur.version
+     WHERE mi.meal_version_id = $1
+     ORDER BY fg.id, cur.version ASC`,
+    [mealVersionId],
+  );
+  const foodRows = await query(
+    db,
+    `SELECT DISTINCT ON (f.id)
+            f.id,
+            cur_g.group_id,
+            COALESCE(latest.content->>'title', cur.content->>'title', f.slug) AS title,
+            cur.version AS current_version,
+            latest.version AS latest_version
+     FROM meal_items mi
+     JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
+     JOIN food_exchange_group_versions cur_g ON cur_g.id = fem.group_version_id
+     JOIN food_versions cur ON cur.id = fem.food_version_id
+     JOIN foods f ON f.id = cur.food_id AND f.deleted_at IS NULL AND NOT f.archived
+     JOIN LATERAL (
+       SELECT fv.version, fv.content
+       FROM food_versions fv
+       WHERE fv.food_id = f.id AND fv.deleted_at IS NULL AND fv.status = 'PUBLISHED'
+       ORDER BY fv.version DESC
+       LIMIT 1
+     ) latest ON latest.version > cur.version
+     WHERE mi.meal_version_id = $1
+       AND NOT EXISTS (
+         SELECT 1
+         FROM food_exchange_group_versions ng
+         JOIN food_exchange_groups nfg ON nfg.id = ng.group_id
+         WHERE ng.group_id = cur_g.group_id
+           AND nfg.deleted_at IS NULL
+           AND NOT nfg.archived
+           AND ng.deleted_at IS NULL
+           AND ng.status = 'PUBLISHED'
+           AND ng.version > cur_g.version
+       )
+     ORDER BY f.id, cur.version ASC`,
+    [mealVersionId],
+  );
   return [
     ...groupRows.map((r) => ({
       kind: 'food-section' as const,
@@ -645,58 +641,56 @@ export async function getProgramOutdatedRefs(
   programVersionId: string,
   nutritionPlanVersionId: string,
 ): Promise<OutdatedReference[]> {
-  const [exRows, mealRows] = await Promise.all([
-    query(
-      db,
-      `SELECT DISTINCT ON (e.id)
-              e.id,
-              COALESCE(latest.content->>'title', cur.content->>'title', e.slug) AS title,
-              cur.version AS current_version,
-              latest.version AS latest_version
-       FROM monthly_plans mp
-       JOIN plan_weeks pw ON pw.monthly_plan_id = mp.id
-       JOIN plan_days pd ON pd.week_id = pw.id
-       JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id
-       JOIN exercise_revisions cur ON cur.id = we.exercise_revision_id
-       JOIN exercises e ON e.id = cur.exercise_id AND e.deleted_at IS NULL AND NOT e.archived
-       JOIN LATERAL (
-         SELECT er.version, er.content
-         FROM exercise_revisions er
-         WHERE er.exercise_id = e.id AND er.deleted_at IS NULL AND er.status = 'PUBLISHED'
-         ORDER BY er.version DESC
-         LIMIT 1
-       ) latest ON latest.version > cur.version
-       WHERE mp.program_version_id = $1
-       ORDER BY e.id, cur.version ASC`,
-      [programVersionId],
-    ),
-    query(
-      db,
-      `SELECT DISTINCT ON (m.id)
-              m.id,
-              COALESCE(latest.title, cur.title, m.slug) AS title,
-              cur.version AS current_version,
-              latest.version AS latest_version
-       FROM nutrition_template_days ntd
-       JOIN meal_slots ms ON ms.template_day_id = ntd.id
-       JOIN meal_versions cur ON cur.id = ms.default_meal_version_id
-       JOIN meals m ON m.id = cur.meal_id AND m.deleted_at IS NULL AND NOT m.archived
-       JOIN LATERAL (
-         SELECT mv.version, mv.title
-         FROM meal_versions mv
-         JOIN meal_sections sec ON sec.id = mv.section_id AND NOT sec.archived
-         WHERE mv.meal_id = m.id
-           AND mv.deleted_at IS NULL
-           AND mv.status = 'PUBLISHED'
-           AND mv.availability_status = 'AVAILABLE'
-         ORDER BY mv.version DESC
-         LIMIT 1
-       ) latest ON latest.version > cur.version
-       WHERE ntd.nutrition_plan_version_id = $1
-       ORDER BY m.id, cur.version ASC`,
-      [nutritionPlanVersionId],
-    ),
-  ]);
+  const exRows = await query(
+    db,
+    `SELECT DISTINCT ON (e.id)
+            e.id,
+            COALESCE(latest.content->>'title', cur.content->>'title', e.slug) AS title,
+            cur.version AS current_version,
+            latest.version AS latest_version
+     FROM monthly_plans mp
+     JOIN plan_weeks pw ON pw.monthly_plan_id = mp.id
+     JOIN plan_days pd ON pd.week_id = pw.id
+     JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id
+     JOIN exercise_revisions cur ON cur.id = we.exercise_revision_id
+     JOIN exercises e ON e.id = cur.exercise_id AND e.deleted_at IS NULL AND NOT e.archived
+     JOIN LATERAL (
+       SELECT er.version, er.content
+       FROM exercise_revisions er
+       WHERE er.exercise_id = e.id AND er.deleted_at IS NULL AND er.status = 'PUBLISHED'
+       ORDER BY er.version DESC
+       LIMIT 1
+     ) latest ON latest.version > cur.version
+     WHERE mp.program_version_id = $1
+     ORDER BY e.id, cur.version ASC`,
+    [programVersionId],
+  );
+  const mealRows = await query(
+    db,
+    `SELECT DISTINCT ON (m.id)
+            m.id,
+            COALESCE(latest.title, cur.title, m.slug) AS title,
+            cur.version AS current_version,
+            latest.version AS latest_version
+     FROM nutrition_template_days ntd
+     JOIN meal_slots ms ON ms.template_day_id = ntd.id
+     JOIN meal_versions cur ON cur.id = ms.default_meal_version_id
+     JOIN meals m ON m.id = cur.meal_id AND m.deleted_at IS NULL AND NOT m.archived
+     JOIN LATERAL (
+       SELECT mv.version, mv.title
+       FROM meal_versions mv
+       JOIN meal_sections sec ON sec.id = mv.section_id AND NOT sec.archived
+       WHERE mv.meal_id = m.id
+         AND mv.deleted_at IS NULL
+         AND mv.status = 'PUBLISHED'
+         AND mv.availability_status = 'AVAILABLE'
+       ORDER BY mv.version DESC
+       LIMIT 1
+     ) latest ON latest.version > cur.version
+     WHERE ntd.nutrition_plan_version_id = $1
+     ORDER BY m.id, cur.version ASC`,
+    [nutritionPlanVersionId],
+  );
   return [
     ...exRows.map((r) => ({
       kind: 'exercise' as const,

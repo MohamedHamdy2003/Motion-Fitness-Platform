@@ -67,7 +67,7 @@ export class AiProgramFitter {
     } catch {
       await this.usage?.record({
         operation: 'EXERCISE_FITTING',
-        model: process.env.AI_MODEL || 'google/gemini-2.5-flash',
+        model: process.env.AI_MODEL || 'google/gemini-3.5-flash-lite',
         status: 'FAILED',
         latencyMs: Date.now() - started,
         failureCode: 'AI_FITTING_UNAVAILABLE',
@@ -77,7 +77,7 @@ export class AiProgramFitter {
 
     const headerUsage = extractUsageFromHeaders(
       response.headers,
-      process.env.AI_MODEL || 'google/gemini-2.5-flash',
+      process.env.AI_MODEL || 'google/gemini-3.5-flash-lite',
     );
     if (!response.ok) {
       const errorBody = (await response.json().catch(() => null)) as {

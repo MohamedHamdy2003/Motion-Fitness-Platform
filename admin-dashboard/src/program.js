@@ -326,24 +326,24 @@ export function validateProgram(form) {
             };
           }
           const badPrescription = day.workout.exercises.find((entry) => {
-            const sets = Number(entry.setCount);
-            const rest = Number(entry.restSeconds);
+            const p = entry.prescription || entry;
+            const sets = Number(p.setCount);
+            const rest = Number(p.restSeconds);
+            const isDuration = p.mode === 'DURATION';
             const repsMin =
-              entry.repsMin === '' || entry.repsMin == null
-                ? null
-                : Number(entry.repsMin);
+              p.repsMin === '' || p.repsMin == null ? null : Number(p.repsMin);
             const repsMax =
-              entry.repsMax === '' || entry.repsMax == null
-                ? null
-                : Number(entry.repsMax);
+              p.repsMax === '' || p.repsMax == null ? null : Number(p.repsMax);
             const dur =
-              entry.durationSeconds === '' || entry.durationSeconds == null
+              p.durationSeconds === '' || p.durationSeconds == null
                 ? null
-                : Number(entry.durationSeconds);
-            if (!Number.isInteger(sets) || sets < 1) return true;
-            if (!Number.isInteger(rest) || rest < 0) return true;
-            if (dur !== null) {
-              return !Number.isInteger(dur) || dur < 1;
+                : Number(p.durationSeconds);
+            if (!Number.isInteger(sets) || sets < 1 || sets > 100) return true;
+            if (!Number.isInteger(rest) || rest < 0 || rest > 3600) return true;
+            if (isDuration || dur !== null) {
+              return (
+                dur === null || !Number.isInteger(dur) || dur < 1 || dur > 86400
+              );
             }
             if (
               repsMin === null ||
@@ -351,7 +351,8 @@ export function validateProgram(form) {
               !Number.isInteger(repsMin) ||
               !Number.isInteger(repsMax) ||
               repsMin < 1 ||
-              repsMax < repsMin
+              repsMax < repsMin ||
+              repsMax > 1000
             ) {
               return true;
             }
@@ -362,7 +363,7 @@ export function validateProgram(form) {
               ...where,
               day: dayIndex,
               section: 'workout',
-              message: `راجع قيم المجموعات والتكرارات/المدة (يجب أن تكون أعداداً صحيحة موجبة، والحد الأقصى للتكرارات أكبر أو يساوي الأدنى) في اليوم ${dayIndex + 1}.`,
+              message: `راجع قيم المجموعات (1–100) والتكرارات (1–1000) أو المدة (1–86400 ثانية) والراحة (0–3600 ثانية) في اليوم ${dayIndex + 1}.`,
             };
           }
         }

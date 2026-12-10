@@ -73,13 +73,18 @@ const timezoneHeaderParam = (): ParamSpec => ({
   example: 'Africa/Cairo',
 });
 
-const paginationParams = (): ParamSpec[] => [
+const paginationParams = (defaultLimit = 30): ParamSpec[] => [
   {
     name: 'limit',
     in: 'query',
     required: false,
-    description: 'Maximum items to return (1–100)',
-    schema: { type: 'integer', minimum: 1, maximum: 100, default: 30 },
+    description: `Maximum items to return (1–100, default ${defaultLimit})`,
+    schema: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 100,
+      default: defaultLimit,
+    },
   },
   {
     name: 'offset',
@@ -533,6 +538,8 @@ const ROUTES: RouteDoc[] = [
     audience: 'customer',
     tag: '04. Injuries & AI Rewriter',
     summary: 'List active user injuries',
+    description:
+      'Returns currently active injuries only (removed/historical injuries are excluded).',
     auth: 'bearer',
     params: paginationParams(),
   },
@@ -747,6 +754,7 @@ const ROUTES: RouteDoc[] = [
         schema: { type: 'integer', minimum: 1 },
         example: 1,
       },
+      timezoneHeaderParam(),
     ],
     bodyExample: {
       status: 'COMPLETED',
@@ -765,6 +773,7 @@ const ROUTES: RouteDoc[] = [
     params: [
       uuidParam('sessionId', 'Workout session ID'),
       uuidParam('exerciseId', 'Workout exercise occurrence ID'),
+      timezoneHeaderParam(),
     ],
     bodyExample: { completed: true },
   },
@@ -777,7 +786,10 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Complete an active workout session (and unlock next month when eligible)',
     auth: 'bearer',
-    params: [uuidParam('sessionId', 'Workout session ID')],
+    params: [
+      uuidParam('sessionId', 'Workout session ID'),
+      timezoneHeaderParam(),
+    ],
   },
   {
     method: 'post',
@@ -800,6 +812,7 @@ const ROUTES: RouteDoc[] = [
     tag: '07. Daily Nutrition & Swaps',
     summary: 'Get active nutrition plan assignment summary',
     auth: 'bearer',
+    params: [timezoneHeaderParam()],
   },
   {
     method: 'get',
@@ -1001,6 +1014,7 @@ const ROUTES: RouteDoc[] = [
         description: 'End date (YYYY-MM-DD)',
         schema: { type: 'string', format: 'date' },
       },
+      timezoneHeaderParam(),
     ],
   },
   {
@@ -1025,6 +1039,7 @@ const ROUTES: RouteDoc[] = [
         description: 'End date (YYYY-MM-DD)',
         schema: { type: 'string', format: 'date' },
       },
+      timezoneHeaderParam(),
     ],
   },
   {
@@ -1034,7 +1049,7 @@ const ROUTES: RouteDoc[] = [
     tag: '09. Home Dashboard, Progress & Check-ins',
     summary: 'Get periodic 3-day check-in status, next due date, and history',
     auth: 'bearer',
-    params: paginationParams(),
+    params: [...paginationParams(), timezoneHeaderParam()],
   },
   {
     method: 'post',
@@ -1045,6 +1060,7 @@ const ROUTES: RouteDoc[] = [
       'Submit a periodic 3-day check-in and receive an automated progress summary',
     auth: 'bearer',
     successStatus: 201,
+    params: [timezoneHeaderParam()],
     bodyExample: {
       workoutDifficulty: 'MODERATE',
       nutritionAdherence: 'HIGH',
@@ -1310,6 +1326,14 @@ const ROUTES: RouteDoc[] = [
         required: false,
         description: 'Lookback period in days (1–90, default 30)',
         schema: { type: 'integer', minimum: 1, maximum: 90, default: 30 },
+      },
+      {
+        name: 'live',
+        in: 'query',
+        required: false,
+        description:
+          'When "true", performs a synchronous live probe of DB & AI sidecar instead of using the latest stored uptime check.',
+        schema: { type: 'string', enum: ['true', 'false'] },
       },
     ],
   },
@@ -2052,7 +2076,7 @@ const ROUTES: RouteDoc[] = [
     successStatus: 201,
     bodyExample: {
       instructionVersion: 'gemini-ruleset-v2',
-      model: 'google/gemini-2.5-flash',
+      model: 'google/gemini-3.5-flash-lite',
       instructions:
         'Select the single best published program matching goal, level, and weekly training days.',
     },
@@ -2274,7 +2298,7 @@ const ROUTES: RouteDoc[] = [
       'List non-admin trainees with conversion funnel, goal/level distributions, top programs, and engagement analytics',
     auth: 'bearer',
     params: [
-      ...paginationParams(),
+      ...paginationParams(10),
       {
         name: 'search',
         in: 'query',

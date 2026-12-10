@@ -118,6 +118,25 @@ export class ApiError extends Error {
       CONFLICT:
         'يوجد تعارض مع سجل حالي. تأكد من عدم تكرار المعرّف النصي (Slug).',
       NOT_FOUND: 'العنصر المطلوب غير موجود.',
+      INVALID_CREDENTIALS: 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+      CURRENT_PASSWORD_INCORRECT: 'كلمة المرور الحالية غير صحيحة.',
+      PASSWORDS_DO_NOT_MATCH: 'كلمتا المرور الجديدتان غير متطابقتين.',
+      PASSWORD_LOGIN_NOT_ENABLED:
+        'تسجيل الدخول بكلمة المرور غير مفعّل لهذا الحساب.',
+      INVALID_CODE: 'رمز التحقق غير صحيح أو منتهي الصلاحية.',
+      INVALID_TOKEN: 'رمز إعادة التعيين غير صالح أو منتهي الصلاحية.',
+      EXPIRED_TOKEN: 'انتهت صلاحية رمز إعادة التعيين. يرجى طلب رمز جديد.',
+      USER_NOT_FOUND: 'لم يتم العثور على المستخدم المطلوب.',
+      PRIMARY_GOAL_NOT_FOUND: 'الهدف الأساسي المحدد غير متاح أو معطّل.',
+      FITNESS_LEVEL_NOT_FOUND: 'مستوى اللياقة المحدد غير متاح أو معطّل.',
+      MATCHING_LOOKUP_UNAVAILABLE:
+        'تعذر تحميل بيانات المطابقة المرجعية حالياً.',
+      MATCHING_RULESET_IMMUTABLE:
+        'لا يمكن تعديل قواعد مطابقة منشورة مباشرةً. أنشئ إصدار مسودة جديداً.',
+      MATCHING_INVALID_OUTPUT:
+        'أرجع محرك المطابقة الذكي استجابة غير صالحة. يرجى إعادة المحاولة.',
+      MATCHING_CONTEXT_TOO_LARGE:
+        'سياق المطابقة تجاوز الحد المسموح به. اختصر نصوص التلميحات أو القواعد.',
       UNAUTHENTICATED: 'بيانات الدخول غير صحيحة أو انتهت الجلسة.',
       SESSION_REVOKED: 'انتهت صلاحية هذه الجلسة. يرجى تسجيل الدخول مجدداً.',
       INVALID_REFRESH_TOKEN: 'رمز تحديث الجلسة غير صالح أو منتهي الصلاحية.',
@@ -327,6 +346,53 @@ function createSession({
 
   window.addEventListener('storage', handleStorage);
 
+  async function performRefreshLocked(oldAccessToken) {
+    if (closed) throw new Error('انتهت هذه الجلسة.');
+    if (tokens.accessToken !== oldAccessToken) return;
+    const stored = readStoredSession();
+    if (
+      stored &&
+      stored.email === email &&
+      stored.accessToken !== oldAccessToken
+    ) {
+      tokens = {
+        accessToken: stored.accessToken,
+        refreshToken: stored.refreshToken,
+      };
+      expiresAt = stored.expiresAt;
+      return;
+    }
+    const activeRefreshToken =
+      stored && stored.email === email
+        ? stored.refreshToken
+        : tokens.refreshToken;
+    try {
+      const next = await request('/auth/refresh', {
+        method: 'POST',
+        body: { refreshToken: activeRefreshToken },
+      });
+      if (closed) return;
+      tokens = {
+        accessToken: next.accessToken,
+        refreshToken: next.refreshToken,
+      };
+      expiresAt = Date.now() + next.expiresIn * 1000;
+      writeStoredSession({
+        email,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresAt,
+      });
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) {
+        cleanup();
+        clearStoredSession();
+        onExpired?.();
+      }
+      throw error;
+    }
+  }
+
   async function refreshTokens(oldAccessToken) {
     if (closed) throw new Error('انتهت هذه الجلسة.');
     if (tokens.accessToken !== oldAccessToken) return;
@@ -343,35 +409,17 @@ function createSession({
       expiresAt = stored.expiresAt;
       return;
     }
-    refresh ||= request('/auth/refresh', {
-      method: 'POST',
-      body: { refreshToken: tokens.refreshToken },
-    })
-      .then((next) => {
-        if (closed) return;
-        tokens = {
-          accessToken: next.accessToken,
-          refreshToken: next.refreshToken,
-        };
-        expiresAt = Date.now() + next.expiresIn * 1000;
-        writeStoredSession({
-          email,
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-          expiresAt,
-        });
-      })
-      .catch((error) => {
-        if (error.status === 401 || error.status === 403) {
-          cleanup();
-          clearStoredSession();
-          onExpired?.();
-        }
-        throw error;
-      })
-      .finally(() => {
+    if (!refresh) {
+      const run = () =>
+        typeof navigator !== 'undefined' && navigator.locks?.request
+          ? navigator.locks.request('motion-admin-refresh', () =>
+              performRefreshLocked(oldAccessToken),
+            )
+          : performRefreshLocked(oldAccessToken);
+      refresh = run().finally(() => {
         refresh = undefined;
       });
+    }
     return refresh;
   }
 
@@ -419,7 +467,7 @@ function createSession({
     clearStoredSession();
   }
 
-  return { api, email, signOut, destroy, getAccessToken };
+  return { api, email, signOut, destroy, detach: cleanup, getAccessToken };
 }
 
 export async function login(email, password, onExpired) {
@@ -444,6 +492,27 @@ export async function login(email, password, onExpired) {
     destroy: session.destroy,
     getAccessToken: session.getAccessToken,
   };
+}
+
+export async function requestPasswordReset(email) {
+  return request('/auth/forgot-password', {
+    method: 'POST',
+    body: { email },
+  });
+}
+
+export async function verifyResetCode(email, code) {
+  return request('/auth/verify-reset-code', {
+    method: 'POST',
+    body: { email, code },
+  });
+}
+
+export async function resetPassword({ token, newPassword, confirmPassword }) {
+  return request('/auth/reset-password', {
+    method: 'POST',
+    body: { token, newPassword, confirmPassword },
+  });
 }
 
 export async function restoreSession(onExpired) {
@@ -471,6 +540,7 @@ export async function restoreSession(onExpired) {
       email: session.email,
       signOut: session.signOut,
       destroy: session.destroy,
+      detach: session.detach,
       getAccessToken: session.getAccessToken,
     };
   } catch (error) {
@@ -478,14 +548,8 @@ export async function restoreSession(onExpired) {
       session.destroy();
       return null;
     }
-    ready = true;
-    return {
-      api: session.api,
-      email: session.email,
-      signOut: session.signOut,
-      destroy: session.destroy,
-      getAccessToken: session.getAccessToken,
-    };
+    session.detach();
+    throw error;
   }
 }
 

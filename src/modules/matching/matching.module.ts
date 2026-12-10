@@ -20,6 +20,7 @@ import { environment } from '../../config/environment';
 class MatchingWorker implements OnApplicationBootstrap, OnApplicationShutdown {
   private timer?: NodeJS.Timeout;
   private busy = false;
+  private inFlight: Promise<void> | null = null;
   constructor(
     @Inject(ProgramMatchingService) private matching: ProgramMatchingService,
   ) {}
@@ -28,17 +29,25 @@ class MatchingWorker implements OnApplicationBootstrap, OnApplicationShutdown {
       this.timer = setInterval(() => {
         if (!this.busy) {
           this.busy = true;
-          void this.matching
+          this.inFlight = this.matching
             .processOne()
+            .then(() => undefined)
             .catch(() => undefined)
             .finally(() => {
               this.busy = false;
+              this.inFlight = null;
             });
         }
       }, 3000).unref();
   }
-  onApplicationShutdown() {
+  async onApplicationShutdown() {
     if (this.timer) clearInterval(this.timer);
+    if (this.inFlight) {
+      await Promise.race([
+        this.inFlight,
+        new Promise<void>((r) => setTimeout(r, 8000).unref()),
+      ]);
+    }
   }
 }
 @Module({
