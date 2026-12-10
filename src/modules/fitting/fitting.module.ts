@@ -14,6 +14,7 @@ import { ExerciseFittingService } from './fitting.service';
 class FittingWorker implements OnApplicationBootstrap, OnApplicationShutdown {
   private timer?: NodeJS.Timeout;
   private running = false;
+  private inFlight: Promise<void> | null = null;
 
   constructor(
     @Inject(ExerciseFittingService)
@@ -25,17 +26,25 @@ class FittingWorker implements OnApplicationBootstrap, OnApplicationShutdown {
     this.timer = setInterval(() => {
       if (this.running) return;
       this.running = true;
-      void this.fitting
+      this.inFlight = this.fitting
         .processOne()
+        .then(() => undefined)
         .catch(() => undefined)
         .finally(() => {
           this.running = false;
+          this.inFlight = null;
         });
     }, 3000).unref();
   }
 
-  onApplicationShutdown() {
+  async onApplicationShutdown() {
     if (this.timer) clearInterval(this.timer);
+    if (this.inFlight) {
+      await Promise.race([
+        this.inFlight,
+        new Promise<void>((r) => setTimeout(r, 8000).unref()),
+      ]);
+    }
   }
 }
 

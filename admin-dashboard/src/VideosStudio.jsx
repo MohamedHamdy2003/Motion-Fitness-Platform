@@ -353,6 +353,7 @@ export function VideoUploadModal({ api, video = null, onClose, onSaved }) {
 
   const activeThumbPreview =
     localThumbUrl || (removeExistingThumbnail ? '' : existingThumbnailUrl);
+  const inspectSeqRef = useRef(0);
 
   async function selectVideoFile(candidate) {
     if (!candidate) return;
@@ -367,6 +368,7 @@ export function VideoUploadModal({ api, video = null, onClose, onSaved }) {
       );
       return;
     }
+    const seq = ++inspectSeqRef.current;
     setFile(candidate);
     if (!title.trim()) {
       setTitle(defaultTitleFromFilename(candidate.name));
@@ -374,6 +376,7 @@ export function VideoUploadModal({ api, video = null, onClose, onSaved }) {
     setInspecting(true);
     try {
       const info = await inspectVideoFile(candidate);
+      if (seq !== inspectSeqRef.current) return;
       setDurationSeconds(info.durationSeconds);
       setDimensions({ width: info.width, height: info.height });
       if (info.thumbnailBlob) {
@@ -381,7 +384,7 @@ export function VideoUploadModal({ api, video = null, onClose, onSaved }) {
         setRemoveExistingThumbnail(false);
       }
     } finally {
-      setInspecting(false);
+      if (seq === inspectSeqRef.current) setInspecting(false);
     }
   }
 
@@ -419,6 +422,7 @@ export function VideoUploadModal({ api, video = null, onClose, onSaved }) {
     setProgress(0);
     try {
       if (isEditing) {
+        const previousThumbId = video?.thumbnail_media_id || null;
         let nextThumbId;
         if (thumbnailBlob) {
           setStage('thumbnail');
@@ -444,6 +448,16 @@ export function VideoUploadModal({ api, video = null, onClose, onSaved }) {
               : {}),
           },
         });
+        if (
+          previousThumbId &&
+          nextThumbId !== undefined &&
+          previousThumbId !== nextThumbId
+        ) {
+          await api(`/admin/media/${previousThumbId}`, {
+            method: 'DELETE',
+            body: {},
+          }).catch(() => undefined);
+        }
         onSaved?.(updated);
       } else {
         const created = await uploadLibraryVideo(api, {

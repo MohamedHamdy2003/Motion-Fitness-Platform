@@ -95,42 +95,40 @@ export class ReferenceController {
     const { items, total } = await this.db.transaction(
       'REPEATABLE READ',
       async (m) => {
-        const [rows, count] = await Promise.all([
-          term
-            ? query(
-                m,
-                `SELECT i.id,i.slug,i.title,f.description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes
+        const rows = term
+          ? await query(
+              m,
+              `SELECT i.id,i.slug,i.title,f.description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes
                  FROM ingredients i
                  LEFT JOIN food_reference_items f ON f.id=i.id
                  WHERE NOT i.archived
                    AND (i.title ILIKE $1 ESCAPE '\\' OR i.slug ILIKE $1 ESCAPE '\\' OR COALESCE(f.description,'') ILIKE $1 ESCAPE '\\')
                  ORDER BY i.title,i.id LIMIT $2 OFFSET $3`,
-                [`%${escapeLike(term)}%`, q.limit, q.offset],
-              )
-            : query(
-                m,
-                `SELECT i.id,i.slug,i.title,f.description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes
+              [`%${escapeLike(term)}%`, q.limit, q.offset],
+            )
+          : await query(
+              m,
+              `SELECT i.id,i.slug,i.title,f.description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes
                  FROM ingredients i
                  LEFT JOIN food_reference_items f ON f.id=i.id
                  WHERE NOT i.archived
                  ORDER BY i.title,i.id LIMIT $1 OFFSET $2`,
-                [q.limit, q.offset],
-              ),
-          term
-            ? query(
-                m,
-                `SELECT count(*)::integer AS total
+              [q.limit, q.offset],
+            );
+        const count = term
+          ? await query(
+              m,
+              `SELECT count(*)::integer AS total
                  FROM ingredients i
                  LEFT JOIN food_reference_items f ON f.id=i.id
                  WHERE NOT i.archived
                    AND (i.title ILIKE $1 ESCAPE '\\' OR i.slug ILIKE $1 ESCAPE '\\' OR COALESCE(f.description,'') ILIKE $1 ESCAPE '\\')`,
-                [`%${escapeLike(term)}%`],
-              )
-            : query(
-                m,
-                `SELECT count(*)::integer AS total FROM ingredients i WHERE NOT i.archived`,
-              ),
-        ]);
+              [`%${escapeLike(term)}%`],
+            )
+          : await query(
+              m,
+              `SELECT count(*)::integer AS total FROM ingredients i WHERE NOT i.archived`,
+            );
         return { items: rows, total: count[0].total };
       },
     );

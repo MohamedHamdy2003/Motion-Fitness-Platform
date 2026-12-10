@@ -10,7 +10,8 @@ mkdir -p .local
 exec 8>.local/hostinger-update.lock
 flock -n 8 || { echo 'Another update is active'; exit 1; }
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo 'Tracked server edits must be committed or moved before deployment'; exit 1; }
-git fetch https://github.com/MohamedHamdy2003/Motion-Fitness-Platform.git main
+remote="${MOTION_GIT_REMOTE:-origin}"
+git fetch "$remote" main
 latest=$(git rev-parse FETCH_HEAD)
 if [[ "$latest" != "$revision" ]]; then
   echo 'Skipping outdated deployment: main has advanced.'

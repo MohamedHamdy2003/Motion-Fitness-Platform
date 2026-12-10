@@ -23,7 +23,7 @@ npm run dev
 ```
 
 - الـ API المحلي: `http://localhost:3100/api/v1` (Swagger: `/api/v1/docs`).
-- ترقية حساب مسجّل محلياً لصلاحية `ADMIN`: `npm run dev:grant-admin -- user@example.com` (أو في الإنتاج: `npm run admin:bootstrap`).
+- ترقية حساب مسجّل محلياً لصلاحية `ADMIN`: `npm run dev:grant-admin -- user@example.com` (أو في الإنتاج داخل حاوية الـ API: `node dist/infrastructure/database/bootstrap-admin.js user@example.com`).
 - الإعداد المحلي يضع `MAIL_MODE=capture`؛ لقراءة آخر كود OTP: `npx tsx scripts/read-mail.ts user@example.com`.
 
 ## الفحوصات والاختبارات
@@ -47,7 +47,7 @@ npm --prefix ai-service run typecheck && npm --prefix ai-service test && npm --p
 src/                NestJS API (Auth, Profile, Activity, Workouts, Nutrition, Matching, Fitting, Notifications/FCM, Media, Admin)
 admin-dashboard/    React + Vite Admin Portal SPA
 ai-service/         Private Mastra AI sidecar (Gemini — بلا اتصال بقاعدة البيانات)
-bruno/              مجموعة طلبات Bruno (163 مساراً + smoke tests)
+bruno/              مجموعة طلبات Bruno (172 مساراً مقسّمة إلى Customer وAdmin + smoke tests)
 deployment/         Hostinger Docker Compose, Caddyfile, deploy & backup scripts
 docs/               الأدلة المختصرة فقط
 test/               اختبارات الوحدة والتكامل
@@ -57,6 +57,7 @@ test/               اختبارات الوحدة والتكامل
 
 ## الوثائق
 
+- [دليل تسليم وتشغيل المشروع للعميل (Client Handoff)](docs/CLIENT_HANDOFF.md)
 - [دليل النشر على Hostinger](docs/DEPLOYMENT.md)
 - [مخطط قاعدة البيانات ERD (DBML)](docs/DATABASE_ERD.dbml) · [مرجع العلاقات (SQL)](docs/DATABASE_RELATIONSHIPS.sql)
 - [خريطة Customer Endpoints مقابل Figma](docs/FIGMA_CUSTOMER_ENDPOINTS_MAP.md)

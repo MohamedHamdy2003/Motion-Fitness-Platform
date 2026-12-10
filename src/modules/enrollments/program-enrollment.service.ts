@@ -647,7 +647,7 @@ export class ProgramEnrollmentService {
         );
         if (!day) throw new ApiError('NOT_FOUND', 404);
 
-        const mealsPromise = query(
+        const meals = await query(
           manager,
           `SELECT ms.id,ms.position,ms.meal_type AS "mealType",ms.local_time::text AS "localTime",
                   COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id) AS "mealVersionId",
@@ -662,8 +662,8 @@ export class ProgramEnrollmentService {
           [day.nutritionTemplateDayId, day.enrollmentId, date],
         );
 
-        const exercisesPromise = day.workoutRevisionId
-          ? query(
+        const exercises = day.workoutRevisionId
+          ? await query(
               manager,
               `SELECT we.id,we.exercise_revision_id AS "exerciseRevisionId",we.position,
                       we.set_count AS "setCount",we.reps_min AS "repsMin",we.reps_max AS "repsMax",
@@ -684,12 +684,7 @@ export class ProgramEnrollmentService {
                WHERE we.workout_revision_id=$1 ORDER BY we.position`,
               [day.workoutRevisionId],
             )
-          : Promise.resolve([]);
-
-        const [meals, exercises] = await Promise.all([
-          mealsPromise,
-          exercisesPromise,
-        ]);
+          : [];
         return { day, meals, exercises };
       },
     );

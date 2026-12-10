@@ -209,6 +209,7 @@ export async function uploadLibraryVideo(
     thumbnailMediaId = thumb.id;
   }
 
+  let createdIntentId = null;
   try {
     onStage?.('intent');
     const intentBody = {
@@ -227,6 +228,7 @@ export async function uploadLibraryVideo(
       method: 'POST',
       body: intentBody,
     });
+    createdIntentId = intent.id;
 
     onStage?.('upload');
     await putBlobWithProgress(intent.uploadUrl, file, 'video/mp4', onProgress);
@@ -238,6 +240,12 @@ export async function uploadLibraryVideo(
     });
     return finalized;
   } catch (err) {
+    if (createdIntentId) {
+      await api(`/admin/media/${createdIntentId}`, {
+        method: 'DELETE',
+        body: {},
+      }).catch(() => undefined);
+    }
     if (thumbnailMediaId) {
       await api(`/admin/media/${thumbnailMediaId}`, {
         method: 'DELETE',

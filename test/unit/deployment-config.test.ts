@@ -60,7 +60,21 @@ describe('Hostinger deployment configuration', () => {
     vi.stubEnv('S3_ACCESS_KEY_ID', '');
     vi.stubEnv('S3_SECRET_ACCESS_KEY', '');
     const service = new MediaService({} as DataSource);
-    expect(() => service.client()).toThrow('STORAGE_NOT_CONFIGURED');
+    expect(() => service.client()).toThrow(
+      expect.objectContaining({ code: 'STORAGE_NOT_CONFIGURED' }),
+    );
+  });
+
+  it('rejects placeholder AI_SERVICE_TOKEN in production when AI is enabled', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('DATABASE_SSL', 'false');
+    vi.stubEnv(
+      'DATABASE_URL',
+      'postgres://motion:strongpass@postgres:5432/motion',
+    );
+    vi.stubEnv('AI_RETENTION_APPROVED', 'true');
+    vi.stubEnv('AI_SERVICE_TOKEN', 'replace-with-at-least-32-random-hex-chars');
+    expect(() => environment()).toThrow('Unsafe production configuration');
   });
 
   it('allows DATABASE_SSL=false in production only for internal Docker/local DB hosts', () => {

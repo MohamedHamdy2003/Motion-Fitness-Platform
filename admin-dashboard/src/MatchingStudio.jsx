@@ -25,6 +25,30 @@ const DEFAULT_INSTRUCTIONS =
 
 const DEFAULT_MODEL = 'google/gemini-3.5-flash-lite';
 
+const MATCHING_CODE_LABELS = {
+  GOAL_MATCH: 'تطابق الهدف الأساسي',
+  LEVEL_MATCH: 'تطابق مستوى اللياقة',
+  SCHEDULE_MATCH: 'تطابق أيام التدريب الأسبوعية',
+  EXACT_ELIGIBILITY_MATCH: 'تطابق كامل مع شروط البرنامج',
+  HINT_ALIGNMENT: 'توافق مع تلميح البرنامج',
+  RULE_PREFERENCE: 'أولوية حسب قواعد المطابقة',
+  SINGLE_ELIGIBLE_CANDIDATE: 'البرنامج الوحيد المؤهل',
+  AI_MATCHING_NOT_CONFIGURED:
+    'خدمة المطابقة بالذكاء الاصطناعي غير مُعدّة حالياً',
+  AI_MATCHING_UNAVAILABLE: 'تعذر الوصول إلى خدمة المطابقة الذكية مؤقتاً',
+  MATCHING_INVALID_OUTPUT: 'أرجع محرك الذكاء الاصطناعي مخرجات غير صالحة',
+  MATCHING_CONTEXT_TOO_LARGE: 'سياق المطابقة يتجاوز الحد المسموح به',
+  NO_ELIGIBLE_PROGRAMS: 'لا توجد برامج منشورة مطابقة لبيانات المتدرب',
+  NO_ACTIVE_RULESET: 'لا توجد قواعد مطابقة منشورة ونشطة حالياً',
+};
+
+function matchingCodeLabel(code) {
+  const key = String(code || '')
+    .trim()
+    .toUpperCase();
+  return MATCHING_CODE_LABELS[key] || code;
+}
+
 function generateInstructionVersion() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
@@ -380,7 +404,7 @@ export function MatchingStudio({ api, onDirty, realtimeTick = 0 }) {
                 <div className="candidate-header">
                   <h3>
                     <Wand2 size={16} className="heading-icon" />
-                    معاينة الصياغة المقترحة (AiRewriter)
+                    معاينة الصياغة المقترحة بالذكاء الاصطناعي
                   </h3>
                   <Status
                     value={
@@ -684,15 +708,19 @@ export function MatchingStudio({ api, onDirty, realtimeTick = 0 }) {
                     {simResult.decision?.reasonCodes?.length > 0 && (
                       <p className="inline-help">
                         أسباب الاختيار:{' '}
-                        <code dir="ltr">
-                          {simResult.decision.reasonCodes.join(', ')}
-                        </code>
+                        <span>
+                          {simResult.decision.reasonCodes
+                            .map(matchingCodeLabel)
+                            .join(' · ')}
+                        </span>
                       </p>
                     )}
                     {simResult.failure_code && (
                       <p className="inline-help">
                         سبب التعذر:{' '}
-                        <code dir="ltr">{simResult.failure_code}</code>
+                        <strong>
+                          {matchingCodeLabel(simResult.failure_code)}
+                        </strong>
                       </p>
                     )}
                   </div>

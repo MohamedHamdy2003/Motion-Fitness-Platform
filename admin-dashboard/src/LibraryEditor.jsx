@@ -30,9 +30,21 @@ import {
   formatOldVersionsAr,
 } from './VersionDeleteDialog';
 
-const emptyMealItem = () => ({ memberId: '', exchangeUnits: 1 });
-const emptyFoodIngredient = () => ({ ingredientId: '', quantityG: 100 });
+let clientRowSeq = 0;
+const nextRowKey = () => `row-${++clientRowSeq}`;
+
+const emptyMealItem = () => ({
+  _uid: nextRowKey(),
+  memberId: '',
+  exchangeUnits: 1,
+});
+const emptyFoodIngredient = () => ({
+  _uid: nextRowKey(),
+  ingredientId: '',
+  quantityG: 100,
+});
 const emptySectionMember = () => ({
+  _uid: nextRowKey(),
   foodVersionId: '',
   portionGPerUnit: 100,
   displayPortion: '100 g',
@@ -66,6 +78,7 @@ function contentForm(kind, item) {
       slug: item?.slug || '',
       title: version?.title || '',
       members: version?.members?.map((m) => ({
+        _uid: m.id || nextRowKey(),
         foodVersionId: m.food_version_id,
         portionGPerUnit: Number(m.portion_g_per_unit),
         displayPortion: m.display_portion || '100 g',
@@ -114,7 +127,8 @@ function contentForm(kind, item) {
       sourceLicense:
         content?.nutrientSource?.licenseNotes || 'Public domain CC0 1.0',
       mediaId: content?.mediaId || '',
-      ingredients: content?.ingredients?.map((i) => ({
+      ingredients: content?.ingredients?.map((i, idx) => ({
+        _uid: `${i.ingredientId || 'ing'}-${idx}`,
         ingredientId: i.ingredientId,
         quantityG: Number(i.quantityG),
       })) || [emptyFoodIngredient()],
@@ -125,6 +139,7 @@ function contentForm(kind, item) {
     title: version?.title || '',
     sectionId: version?.section_id || '',
     items: version?.items.map((mealItem) => ({
+      _uid: mealItem.id || nextRowKey(),
       memberId: mealItem.default_exchange_member_id,
       exchangeUnits: Number(mealItem.exchange_units),
     })) || [emptyMealItem()],
@@ -272,7 +287,11 @@ function payload(kind, form, creating) {
     ...slug,
     title: form.title,
     sectionId: form.sectionId,
-    items: form.items.map((item, position) => ({ ...item, position })),
+    items: form.items.map((item, position) => ({
+      memberId: item.memberId,
+      exchangeUnits: Number(item.exchangeUnits),
+      position,
+    })),
   };
 }
 
@@ -331,8 +350,14 @@ async function loadMediaOptions(api, kindFilter) {
 }
 
 async function getOptions(api, kind, loadedItem) {
-  if (kind === 'meal-sections' || kind === 'ingredients') {
+  if (kind === 'meal-sections') {
     return {};
+  }
+  if (kind === 'ingredients') {
+    const allergensRes = await api('/references/allergens').catch(() => ({
+      items: [],
+    }));
+    return { allergens: allergensRes?.items || [] };
   }
   if (kind === 'food-sections') {
     const usedFoodIds = [
@@ -451,7 +476,14 @@ async function getOptions(api, kind, loadedItem) {
   };
 }
 
-export function LibraryEditor({ section, id, api, onBack, onDirty }) {
+export function LibraryEditor({
+  section,
+  id,
+  api,
+  onBack,
+  onDirty,
+  onCreated,
+}) {
   const { key: kind, label, singular } = section;
   const base = `/admin/${kind}`;
   const isUnversioned = kind === 'meal-sections' || kind === 'ingredients';
@@ -569,18 +601,27 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
         method: 'POST',
         body: { mime: prepared.mime, size: prepared.size },
       });
-      const uploadRes = await fetch(intent.uploadUrl, {
-        method: intent.method || 'PUT',
-        headers: { 'Content-Type': prepared.mime },
-        body: prepared.blob,
-      });
-      if (!uploadRes.ok) {
-        throw new Error('فشل رفع الصورة إلى مساحة التخزين السحابي.');
+      let finalized;
+      try {
+        const uploadRes = await fetch(intent.uploadUrl, {
+          method: intent.method || 'PUT',
+          headers: { 'Content-Type': prepared.mime },
+          body: prepared.blob,
+        });
+        if (!uploadRes.ok) {
+          throw new Error('فشل رفع الصورة إلى مساحة التخزين السحابي.');
+        }
+        finalized = await api(`/admin/media/${intent.id}/finalize`, {
+          method: 'POST',
+          body: {},
+        });
+      } catch (err) {
+        await api(`/admin/media/${intent.id}`, {
+          method: 'DELETE',
+          body: {},
+        }).catch(() => undefined);
+        throw err;
       }
-      const finalized = await api(`/admin/media/${intent.id}/finalize`, {
-        method: 'POST',
-        body: {},
-      });
       const option = mapMediaOption({
         id: finalized.id,
         mime: finalized.mime || prepared.mime,
@@ -671,14 +712,17 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       setItem(result);
       setForm(next);
       setInitial(JSON.stringify(next));
-      if (wasNew && itemId && typeof window !== 'undefined') {
-        const curPath = window.location.pathname;
-        if (curPath.endsWith(`/${kind}/new`)) {
-          window.history.replaceState(
-            null,
-            '',
-            curPath.replace(/\/new$/, `/${encodeURIComponent(itemId)}`),
-          );
+      if (wasNew && itemId) {
+        onCreated?.(itemId);
+        if (typeof window !== 'undefined') {
+          const curPath = window.location.pathname;
+          if (curPath.endsWith(`/${kind}/new`)) {
+            window.history.replaceState(
+              null,
+              '',
+              curPath.replace(/\/new$/, `/${encodeURIComponent(itemId)}`),
+            );
+          }
         }
       }
       setSuccess(
@@ -808,6 +852,13 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       />
     );
 
+  const isFeminine = singular === 'وجبة';
+  const newItemTitle = isFeminine
+    ? `إضافة ${singular} جديدة`
+    : `إضافة ${singular} جديد`;
+  const demonstrative = isFeminine ? `هذه ال${singular}` : `هذا ال${singular}`;
+  const isReadOnly = saving || Boolean(item?.archived);
+
   return (
     <>
       <button type="button" className="back-link" onClick={() => onBack()}>
@@ -816,7 +867,7 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
       <header className="page-heading editor-heading">
         <div>
           <div className="editor-title-row">
-            <h1>{item ? form.title : `إضافة ${singular} جديد`}</h1>
+            <h1>{item ? form.title : newItemTitle}</h1>
             {item && (
               <div className="editor-meta-line">
                 <Status
@@ -908,48 +959,65 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
         <p className="inline-help">احفظ التعديلات أولاً قبل النشر.</p>
       )}
       <section className="editor-panel">
-        <fieldset className="unframed" disabled={saving || item?.archived}>
-          <div className="editor-body field-grid">
-            <Field label="الاسم / العنوان" full>
-              <input name="title" value={form.title} onChange={change} />
-            </Field>
-            {kind === 'exercises' ? (
-              <ExerciseFields
-                api={api}
-                form={form}
-                change={change}
-                update={update}
-                initialVideo={options?.selectedVideo || null}
-              />
-            ) : kind === 'foods' ? (
-              <FoodFields
-                form={form}
-                change={change}
-                update={update}
-                options={options}
-                searchIngredients={searchIngredients}
-                onUploadImage={uploadLibraryImage}
-              />
-            ) : kind === 'food-sections' ? (
-              <FoodSectionFields
-                form={form}
-                update={update}
-                options={options}
-                searchFoods={searchFoods}
-              />
-            ) : kind === 'ingredients' ? (
-              <IngredientFields form={form} change={change} update={update} />
-            ) : kind === 'meal-sections' ? null : (
-              <MealFields
-                form={form}
-                update={update}
-                options={options}
-                searchMealSections={searchMealSections}
-                searchExchangeMembers={searchExchangeMembers}
-              />
-            )}
-          </div>
-        </fieldset>
+        <div className="editor-body field-grid">
+          <Field label="الاسم / العنوان" full>
+            <input
+              dir="auto"
+              name="title"
+              value={form.title}
+              disabled={isReadOnly}
+              onChange={change}
+            />
+          </Field>
+          {kind === 'exercises' ? (
+            <ExerciseFields
+              api={api}
+              form={form}
+              change={change}
+              update={update}
+              readOnly={isReadOnly}
+              initialVideo={options?.selectedVideo || null}
+            />
+          ) : (
+            <fieldset
+              className="unframed full field-grid"
+              disabled={isReadOnly}
+            >
+              {kind === 'foods' ? (
+                <FoodFields
+                  form={form}
+                  change={change}
+                  update={update}
+                  options={options}
+                  searchIngredients={searchIngredients}
+                  onUploadImage={uploadLibraryImage}
+                />
+              ) : kind === 'food-sections' ? (
+                <FoodSectionFields
+                  form={form}
+                  update={update}
+                  options={options}
+                  searchFoods={searchFoods}
+                />
+              ) : kind === 'ingredients' ? (
+                <IngredientFields
+                  form={form}
+                  change={change}
+                  update={update}
+                  allergenOptions={options?.allergens || []}
+                />
+              ) : kind === 'meal-sections' ? null : (
+                <MealFields
+                  form={form}
+                  update={update}
+                  options={options}
+                  searchMealSections={searchMealSections}
+                  searchExchangeMembers={searchExchangeMembers}
+                />
+              )}
+            </fieldset>
+          )}
+        </div>
       </section>
       {verify === 'delete' && item && !isUnversioned ? (
         <VersionDeleteDialog
@@ -970,8 +1038,8 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
           <ConfirmDialog
             title={
               verify === 'archive'
-                ? `أرشفة هذا الـ ${singular}؟`
-                : `نشر هذا الـ ${singular}؟`
+                ? `أرشفة ${demonstrative}؟`
+                : `نشر ${demonstrative}؟`
             }
             action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
             destructive={verify === 'archive'}
@@ -988,11 +1056,16 @@ export function LibraryEditor({ section, id, api, onBack, onDirty }) {
   );
 }
 
-function IngredientFields({ form, change, update }) {
+function IngredientFields({ form, change, update, allergenOptions = [] }) {
+  const selectedCodes = splitList(form.allergenCodes).map((c) =>
+    c.toUpperCase(),
+  );
+
   return (
     <>
       <Field label="الوصف" full>
         <textarea
+          dir="auto"
           name="description"
           rows="2"
           value={form.description}
@@ -1009,17 +1082,32 @@ function IngredientFields({ form, change, update }) {
           ]}
         />
       </Field>
-      <Field
-        label="رموز مسببات الحساسية"
-        hint="افصل بينها بفاصلة (مثل: MILK, EGG, WHEAT, PEANUT, FISH)."
-      >
-        <input
-          dir="ltr"
-          name="allergenCodes"
-          value={form.allergenCodes}
-          onChange={change}
+      {allergenOptions.length > 0 ? (
+        <TagChoiceGroup
+          legend="مسببات الحساسية"
+          options={allergenOptions.map((item) => ({
+            code: String(item.code).toUpperCase(),
+            label: item.label ? `${item.label} (${item.code})` : item.code,
+          }))}
+          selected={selectedCodes}
+          onChange={(nextCodes) =>
+            update({ allergenCodes: nextCodes.join(', ') })
+          }
+          hint="اختر من قائمة مسببات الحساسية المعتمدة في النظام."
         />
-      </Field>
+      ) : (
+        <Field
+          label="رموز مسببات الحساسية"
+          hint="افصل بينها بفاصلة (مثل: MILK, EGG, WHEAT, PEANUT, FISH)."
+        >
+          <input
+            dir="ltr"
+            name="allergenCodes"
+            value={form.allergenCodes}
+            onChange={change}
+          />
+        </Field>
+      )}
       <Field
         label="الوسوم الغذائية"
         hint="وسوم اختيارية مفصولة بفاصلة (مثل: high_protein, dairy)."
@@ -1057,7 +1145,7 @@ function FoodSectionFields({ form, update, options, searchFoods }) {
       </div>
       <div className="repeatable-list">
         {form.members.map((member, i) => (
-          <div className="repeatable-card" key={i}>
+          <div className="repeatable-card" key={member._uid || i}>
             <div className="repeatable-card-head">
               <span className="repeatable-card-title">بديل {i + 1}</span>
               <button
@@ -1208,7 +1296,14 @@ function MediaPickerField({ value, items, onChange, onUploadImage }) {
   );
 }
 
-function ExerciseFields({ api, form, change, update, initialVideo }) {
+function ExerciseFields({
+  api,
+  form,
+  change,
+  update,
+  readOnly = false,
+  initialVideo,
+}) {
   const [selectedVideo, setSelectedVideo] = useState(initialVideo);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -1249,22 +1344,26 @@ function ExerciseFields({ api, form, change, update, initialVideo }) {
 
   return (
     <>
-      <Field label="الوصف" full>
-        <textarea
-          name="description"
-          rows="3"
-          value={form.description}
-          onChange={change}
-        />
-      </Field>
-      <Field label="خطوات الأداء" hint="اكتب كل خطوة في سطر مستقل." full>
-        <textarea
-          name="instructions"
-          rows="4"
-          value={form.instructions}
-          onChange={change}
-        />
-      </Field>
+      <fieldset className="unframed full field-grid" disabled={readOnly}>
+        <Field label="الوصف" full>
+          <textarea
+            dir="auto"
+            name="description"
+            rows="3"
+            value={form.description}
+            onChange={change}
+          />
+        </Field>
+        <Field label="خطوات الأداء" hint="اكتب كل خطوة في سطر مستقل." full>
+          <textarea
+            dir="auto"
+            name="instructions"
+            rows="4"
+            value={form.instructions}
+            onChange={change}
+          />
+        </Field>
+      </fieldset>
 
       <div className="full exercise-video-box">
         <div className="exercise-video-head">
@@ -1275,28 +1374,30 @@ function ExerciseFields({ api, form, change, update, initialVideo }) {
               فيديو جديداً مباشرة ليظهر للمتدربين.
             </p>
           </div>
-          <div className="actions">
-            <button
-              type="button"
-              className="button secondary compact"
-              onClick={() => setPickerOpen(true)}
-            >
-              <Film size={15} aria-hidden="true" />
-              <span>
-                {form.mediaId
-                  ? 'تغيير من المكتبة'
-                  : 'اختيار من مكتبة الفيديوهات'}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="button primary compact"
-              onClick={() => setUploadOpen(true)}
-            >
-              <Upload size={15} aria-hidden="true" />
-              <span>رفع فيديو جديد</span>
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="actions">
+              <button
+                type="button"
+                className="button secondary compact"
+                onClick={() => setPickerOpen(true)}
+              >
+                <Film size={15} aria-hidden="true" />
+                <span>
+                  {form.mediaId
+                    ? 'تغيير من المكتبة'
+                    : 'اختيار من مكتبة الفيديوهات'}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="button primary compact"
+                onClick={() => setUploadOpen(true)}
+              >
+                <Upload size={15} aria-hidden="true" />
+                <span>رفع فيديو جديد</span>
+              </button>
+            </div>
+          )}
         </div>
 
         {form.mediaId ? (
@@ -1350,17 +1451,19 @@ function ExerciseFields({ api, form, change, update, initialVideo }) {
                   <Play size={14} aria-hidden="true" />
                   <span>معاينة الفيديو</span>
                 </button>
-                <button
-                  type="button"
-                  className="remove-btn"
-                  onClick={() => {
-                    setSelectedVideo(null);
-                    update({ mediaId: '' });
-                  }}
-                >
-                  <X size={14} aria-hidden="true" />
-                  <span>إزالة الربط</span>
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    className="remove-btn"
+                    onClick={() => {
+                      setSelectedVideo(null);
+                      update({ mediaId: '' });
+                    }}
+                  >
+                    <X size={14} aria-hidden="true" />
+                    <span>إزالة الربط</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -1375,49 +1478,51 @@ function ExerciseFields({ api, form, change, update, initialVideo }) {
         )}
       </div>
 
-      <TagChoiceGroup
-        legend="المجموعات العضلية المستهدفة"
-        options={MUSCLE_GROUP_OPTIONS}
-        selected={form.muscleGroups}
-        onChange={(muscleGroups) => update({ muscleGroups })}
-        hint="اختر مجموعة عضلية واحدة على الأقل يستهدفها هذا التمرين."
-      />
+      <fieldset className="unframed full field-grid" disabled={readOnly}>
+        <TagChoiceGroup
+          legend="المجموعات العضلية المستهدفة"
+          options={MUSCLE_GROUP_OPTIONS}
+          selected={form.muscleGroups}
+          onChange={(muscleGroups) => update({ muscleGroups })}
+          hint="اختر مجموعة عضلية واحدة على الأقل يستهدفها هذا التمرين."
+        />
 
-      <TagChoiceGroup
-        legend="أجهزة ومعدات الجيم"
-        options={GYM_EQUIPMENT_OPTIONS}
-        selected={form.equipment}
-        onChange={(equipment) => update({ equipment })}
-        hint="حدد الأجهزة أو الأوزان المستخدمة داخل الجيم فقط."
-      />
+        <TagChoiceGroup
+          legend="أجهزة ومعدات الجيم"
+          options={GYM_EQUIPMENT_OPTIONS}
+          selected={form.equipment}
+          onChange={(equipment) => update({ equipment })}
+          hint="حدد الأجهزة أو الأوزان المستخدمة داخل الجيم فقط."
+        />
 
-      <details className="advanced-box">
-        <summary>إعدادات متقدمة لمصدر التمرين (اختياري)</summary>
-        <div className="advanced-box-grid">
-          <Field label="اسم المصدر">
-            <input
-              name="sourceTitle"
-              value={form.sourceTitle}
-              onChange={change}
-            />
-          </Field>
-          <Field label="رابط / مرجع المصدر">
-            <input
-              dir="ltr"
-              name="sourceReference"
-              value={form.sourceReference}
-              onChange={change}
-            />
-          </Field>
-          <Field label="ملاحظات الترخيص" full>
-            <input
-              name="sourceLicense"
-              value={form.sourceLicense}
-              onChange={change}
-            />
-          </Field>
-        </div>
-      </details>
+        <details className="advanced-box">
+          <summary>إعدادات متقدمة لمصدر التمرين (اختياري)</summary>
+          <div className="advanced-box-grid">
+            <Field label="اسم المصدر">
+              <input
+                name="sourceTitle"
+                value={form.sourceTitle}
+                onChange={change}
+              />
+            </Field>
+            <Field label="رابط / مرجع المصدر">
+              <input
+                dir="ltr"
+                name="sourceReference"
+                value={form.sourceReference}
+                onChange={change}
+              />
+            </Field>
+            <Field label="ملاحظات الترخيص" full>
+              <input
+                name="sourceLicense"
+                value={form.sourceLicense}
+                onChange={change}
+              />
+            </Field>
+          </div>
+        </details>
+      </fieldset>
 
       {pickerOpen && (
         <VideoPickerModal
@@ -1467,8 +1572,20 @@ function FoodFields({
   }
   return (
     <>
+      <Field label="وصف مختصر (اختياري)" full>
+        <textarea
+          dir="auto"
+          name="description"
+          rows="2"
+          maxLength="1000"
+          placeholder="مثال: صدر دجاج مشوي خالٍ من الجلد — مصدر بروتين صافي"
+          value={form.description}
+          onChange={change}
+        />
+      </Field>
       <Field label="طريقة التحضير" full>
         <textarea
+          dir="auto"
           name="preparation"
           rows="2"
           value={form.preparation}
@@ -1491,6 +1608,7 @@ function FoodFields({
           type="number"
           min="0"
           max="10080"
+          step="1"
           name="prepMinutes"
           value={form.prepMinutes}
           onChange={change}
@@ -1500,6 +1618,7 @@ function FoodFields({
         <input
           type="number"
           min="0"
+          max="10000"
           step="any"
           name="energyKcal100g"
           value={form.energyKcal100g ?? ''}
@@ -1510,6 +1629,7 @@ function FoodFields({
         <input
           type="number"
           min="0"
+          max="10000"
           step="any"
           name="proteinG100g"
           value={form.proteinG100g ?? ''}
@@ -1520,6 +1640,7 @@ function FoodFields({
         <input
           type="number"
           min="0"
+          max="10000"
           step="any"
           name="carbohydrateG100g"
           value={form.carbohydrateG100g ?? ''}
@@ -1530,6 +1651,7 @@ function FoodFields({
         <input
           type="number"
           min="0"
+          max="10000"
           step="any"
           name="fatG100g"
           value={form.fatG100g ?? ''}
@@ -1540,6 +1662,7 @@ function FoodFields({
         <input
           type="number"
           min="0"
+          max="10000"
           step="any"
           name="fiberG100g"
           value={form.fiberG100g ?? ''}
@@ -1591,7 +1714,7 @@ function FoodFields({
         </div>
         <div className="repeatable-list">
           {form.ingredients.map((item, i) => (
-            <div className="repeatable-card" key={i}>
+            <div className="repeatable-card" key={item._uid || i}>
               <div className="repeatable-card-head">
                 <span className="repeatable-card-title">مكوّن {i + 1}</span>
                 <button
@@ -1701,7 +1824,7 @@ function MealFields({
         </div>
         <div className="repeatable-list">
           {form.items.map((item, i) => (
-            <div className="repeatable-card" key={i}>
+            <div className="repeatable-card" key={item._uid || i}>
               <div className="repeatable-card-head">
                 <span className="repeatable-card-title">عنصر {i + 1}</span>
                 <button

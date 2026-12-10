@@ -121,7 +121,7 @@ function formatRenewalBadge(renewal) {
       pill: '',
       label: 'حدّد موعد التجديد',
       title:
-        'أضف HOSTINGER_API_TOKEN أو HOSTINGER_BILLING_DAY أو HOSTINGER_RENEWAL_DATE في ملف .env.hostinger لإظهار العد التنازلي تلقائياً.',
+        'يمكن تفعيل العد التنازلي لتجديد الاستضافة تلقائياً عبر إعدادات الخادم.',
     };
   }
   const d = Number(renewal.daysRemaining);
@@ -248,7 +248,7 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
         if (!silent) setError(reason);
       })
       .finally(() => {
-        if (!controller.signal.aborted && !silent) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [api, days, realtimeTick, reload]);
@@ -373,7 +373,7 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
           key: 'email',
           name: 'البريد الإلكتروني (OTP)',
           status: uptime.integrations.email,
-          detail: uptime.integrations.email,
+          detail: integrationStatusMeta(uptime.integrations.email).label,
         },
         {
           key: 'fcm',
@@ -648,7 +648,8 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
                 {formatUsd(summary.estimatedCostUsd)}
               </div>
               <div className="rst-kpi-foot" dir="ltr">
-                {uptime.liveStatus.aiService.model || 'google/gemini-2.5-flash'}
+                {uptime.liveStatus.aiService.model ||
+                  'google/gemini-3.5-flash-lite'}
               </div>
             </article>
           </section>
@@ -725,7 +726,13 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
                   {
                     title: 'البريد الإلكتروني (OTP)',
                     Icon: Mail,
-                    meta: uptime.integrations.email,
+                    meta:
+                      uptime.integrations.email === 'CONFIGURED_SMTP'
+                        ? 'SMTP'
+                        : uptime.integrations.email === 'CONFIGURED_RESEND'
+                          ? 'Resend'
+                          : integrationStatusMeta(uptime.integrations.email)
+                              .label,
                     status: uptime.integrations.email,
                   },
                   {

@@ -365,20 +365,18 @@ export class AdminUsersService {
         );
       }
 
-      const [assets, identities] = await Promise.all([
-        query(
-          m,
-          `SELECT storage_key, upload_key FROM media_assets WHERE owner_user_id = $1`,
-          [userId],
-        ) as Promise<Array<{ storage_key: string; upload_key: string }>>,
-        query(
-          m,
-          `SELECT provider_refresh_token_encrypted
-           FROM auth_identities
-           WHERE user_id = $1 AND provider = 'APPLE' AND provider_refresh_token_encrypted IS NOT NULL`,
-          [userId],
-        ) as Promise<Array<{ provider_refresh_token_encrypted: string }>>,
-      ]);
+      const assets = (await query(
+        m,
+        `SELECT storage_key, upload_key FROM media_assets WHERE owner_user_id = $1`,
+        [userId],
+      )) as Array<{ storage_key: string; upload_key: string }>;
+      const identities = (await query(
+        m,
+        `SELECT provider_refresh_token_encrypted
+         FROM auth_identities
+         WHERE user_id = $1 AND provider = 'APPLE' AND provider_refresh_token_encrypted IS NOT NULL`,
+        [userId],
+      )) as Array<{ provider_refresh_token_encrypted: string }>;
 
       await query(
         m,
@@ -393,9 +391,23 @@ export class AdminUsersService {
 
     if (this.media && cleanup.assets.length > 0) {
       for (const asset of cleanup.assets) {
-        await this.media.erase(asset.storage_key).catch(() => undefined);
+        await this.media.erase(asset.storage_key).catch((err) => {
+          if (process.env.NODE_ENV !== 'test') {
+            console.warn(
+              `[admin-users] Failed to erase storage object for deleted trainee ${userId}:`,
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        });
         if (asset.upload_key && asset.upload_key !== asset.storage_key) {
-          await this.media.erase(asset.upload_key).catch(() => undefined);
+          await this.media.erase(asset.upload_key).catch((err) => {
+            if (process.env.NODE_ENV !== 'test') {
+              console.warn(
+                `[admin-users] Failed to erase upload object for deleted trainee ${userId}:`,
+                err instanceof Error ? err.message : String(err),
+              );
+            }
+          });
         }
       }
     }
@@ -403,7 +415,14 @@ export class AdminUsersService {
       for (const identity of cleanup.identities) {
         await this.social
           .revokeApple(identity.provider_refresh_token_encrypted)
-          .catch(() => undefined);
+          .catch((err) => {
+            if (process.env.NODE_ENV !== 'test') {
+              console.warn(
+                `[admin-users] Failed to revoke Apple token for deleted trainee ${userId}:`,
+                err instanceof Error ? err.message : String(err),
+              );
+            }
+          });
       }
     }
     return { deleted: true, id: userId };

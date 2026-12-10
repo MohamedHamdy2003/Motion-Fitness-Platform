@@ -288,6 +288,7 @@ export class WorkoutService {
     userId: string,
     sessionId: string,
     exerciseId: string,
+    overrideTimezone?: string,
   ) {
     const session = await this.session(manager, userId, sessionId);
     this.assertEditable(session);
@@ -301,6 +302,7 @@ export class WorkoutService {
       manager,
       userId,
       session.scheduledDayId,
+      overrideTimezone,
     );
     if (decisions.get(exerciseId) !== 'NO_IDENTIFIED_CONFLICT') {
       throw new ApiError(
@@ -331,6 +333,7 @@ export class WorkoutService {
     exerciseId: string,
     setNumber: number,
     input: WorkoutSetInput,
+    overrideTimezone?: string,
   ) {
     return this.withUser(userId, async (manager) => {
       const exercise = await this.editableExercise(
@@ -338,6 +341,7 @@ export class WorkoutService {
         userId,
         sessionId,
         exerciseId,
+        overrideTimezone,
       );
       if (setNumber > exercise.set_count) throw new ApiError('NOT_FOUND', 404);
       const values = input.status === 'COMPLETED' ? input : null;
@@ -366,9 +370,16 @@ export class WorkoutService {
     sessionId: string,
     exerciseId: string,
     completed: boolean,
+    overrideTimezone?: string,
   ) {
     return this.withUser(userId, async (manager) => {
-      await this.editableExercise(manager, userId, sessionId, exerciseId);
+      await this.editableExercise(
+        manager,
+        userId,
+        sessionId,
+        exerciseId,
+        overrideTimezone,
+      );
       await query(
         manager,
         completed
@@ -380,7 +391,7 @@ export class WorkoutService {
     });
   }
 
-  finish(userId: string, sessionId: string) {
+  finish(userId: string, sessionId: string, overrideTimezone?: string) {
     return this.withUser(userId, async (manager) => {
       const session = await this.session(manager, userId, sessionId);
       const result = await this.read(manager, userId, sessionId, session);
@@ -390,6 +401,7 @@ export class WorkoutService {
         manager,
         userId,
         session.scheduledDayId,
+        overrideTimezone,
       );
       const relevant = [];
       for (const exercise of result.exercises) {

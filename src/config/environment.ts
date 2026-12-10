@@ -101,6 +101,8 @@ export function environment(): Environment {
     env.NODE_ENV === 'production' &&
     (env.MAIL_MODE === 'capture' ||
       env.JWT_SECRET.includes('replace-with') ||
+      (env.AI_RETENTION_APPROVED === 'true' &&
+        env.AI_SERVICE_TOKEN.includes('replace-with')) ||
       (env.DATABASE_SSL !== 'true' &&
         !isInternalDatabaseHost(env.DATABASE_URL)))
   )

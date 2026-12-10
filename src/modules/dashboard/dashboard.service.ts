@@ -172,16 +172,22 @@ export class DashboardService {
     };
   }
 
-  async progress(userId: string, fromDate?: string, toDate?: string) {
+  async progress(
+    userId: string,
+    fromDate?: string,
+    toDate?: string,
+    overrideTimezone?: string,
+  ) {
     return this.db.transaction('REPEATABLE READ', async (manager) => {
       const [profileRow] = await query(
         manager,
         `SELECT height_cm AS "heightCm", weight_kg AS "weightKg",
-                target_weight_kg AS "targetWeightKg", timezone,
-                (now() AT TIME ZONE timezone)::date::text AS today,
-                ((now() AT TIME ZONE timezone)::date - 27)::text AS "defaultFrom"
+                target_weight_kg AS "targetWeightKg",
+                COALESCE($2::text, timezone) AS timezone,
+                (now() AT TIME ZONE COALESCE($2::text, timezone))::date::text AS today,
+                ((now() AT TIME ZONE COALESCE($2::text, timezone))::date - 27)::text AS "defaultFrom"
          FROM user_profiles WHERE user_id=$1`,
-        [userId],
+        [userId, overrideTimezone ?? null],
       );
       if (!profileRow) throw new ApiError('NOT_FOUND', 404);
       const to = toDate ?? profileRow.today;
@@ -318,15 +324,20 @@ export class DashboardService {
     });
   }
 
-  async weightHistory(userId: string, fromDate?: string, toDate?: string) {
+  async weightHistory(
+    userId: string,
+    fromDate?: string,
+    toDate?: string,
+    overrideTimezone?: string,
+  ) {
     return this.db.transaction('REPEATABLE READ', async (manager) => {
       const [profileRow] = await query(
         manager,
         `SELECT weight_kg AS "weightKg", target_weight_kg AS "targetWeightKg",
-                (now() AT TIME ZONE timezone)::date::text AS today,
-                ((now() AT TIME ZONE timezone)::date - 89)::text AS "defaultFrom"
+                (now() AT TIME ZONE COALESCE($2::text, timezone))::date::text AS today,
+                ((now() AT TIME ZONE COALESCE($2::text, timezone))::date - 89)::text AS "defaultFrom"
          FROM user_profiles WHERE user_id=$1`,
-        [userId],
+        [userId, overrideTimezone ?? null],
       );
       if (!profileRow) throw new ApiError('NOT_FOUND', 404);
       const to = toDate ?? profileRow.today;
@@ -409,13 +420,18 @@ export class DashboardService {
     };
   }
 
-  async listCheckIns(userId: string, limit: number, offset: number) {
+  async listCheckIns(
+    userId: string,
+    limit: number,
+    offset: number,
+    overrideTimezone?: string,
+  ) {
     return this.db.transaction('REPEATABLE READ', async (manager) => {
       const [profileRow] = await query(
         manager,
-        `SELECT (now() AT TIME ZONE timezone)::date::text AS today
+        `SELECT (now() AT TIME ZONE COALESCE($2::text, timezone))::date::text AS today
          FROM user_profiles WHERE user_id=$1`,
-        [userId],
+        [userId, overrideTimezone ?? null],
       );
       if (!profileRow) throw new ApiError('NOT_FOUND', 404);
       const status = await this.computeCheckInStatus(
@@ -450,7 +466,11 @@ export class DashboardService {
     });
   }
 
-  async submitCheckIn(userId: string, input: CheckInCreateInput) {
+  async submitCheckIn(
+    userId: string,
+    input: CheckInCreateInput,
+    overrideTimezone?: string,
+  ) {
     await this.rateLimit.take('check-in', userId, 10, 900);
     let pendingNotification: PushNotificationPayload | null = null;
     const result = await this.db.transaction(async (manager) => {
@@ -464,12 +484,13 @@ export class DashboardService {
       const [profileRow] = await query(
         manager,
         `SELECT weight_kg AS "previousWeightKg", target_weight_kg AS "targetWeightKg",
-                primary_goal AS "primaryGoal", timezone,
-                (now() AT TIME ZONE timezone)::date::text AS today,
-                ((now() AT TIME ZONE timezone)::date + 3)::text AS "nextCheckInDate",
-                ((now() AT TIME ZONE timezone)::date - 2)::text AS "windowStart"
+                primary_goal AS "primaryGoal",
+                COALESCE($2::text, timezone) AS timezone,
+                (now() AT TIME ZONE COALESCE($2::text, timezone))::date::text AS today,
+                ((now() AT TIME ZONE COALESCE($2::text, timezone))::date + 3)::text AS "nextCheckInDate",
+                ((now() AT TIME ZONE COALESCE($2::text, timezone))::date - 2)::text AS "windowStart"
          FROM user_profiles WHERE user_id=$1 FOR UPDATE`,
-        [userId],
+        [userId, overrideTimezone ?? null],
       );
       if (!profileRow) throw new ApiError('NOT_FOUND', 404);
 

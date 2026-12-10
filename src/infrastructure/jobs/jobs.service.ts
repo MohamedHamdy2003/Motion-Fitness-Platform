@@ -20,6 +20,7 @@ export class JobsService
 {
   private timer?: NodeJS.Timeout;
   private running = false;
+  private inFlight: Promise<void> | null = null;
   constructor(
     @Inject(DataSource) private db: DataSource,
     @Inject(SocialService) private social: SocialService,
@@ -34,21 +35,32 @@ export class JobsService
       }, 5000).unref();
     }
   }
-  onApplicationShutdown() {
+  async onApplicationShutdown() {
     if (this.timer) clearInterval(this.timer);
+    if (this.inFlight) {
+      await Promise.race([
+        this.inFlight,
+        new Promise<void>((r) => setTimeout(r, 8000).unref()),
+      ]);
+    }
   }
   async tick() {
     if (this.running) return;
     this.running = true;
-    try {
-      for (let i = 0; i < 20; i += 1) {
-        if (!(await this.processOne())) break;
+    const run = (async () => {
+      try {
+        for (let i = 0; i < 20; i += 1) {
+          if (!(await this.processOne())) break;
+        }
+      } catch {
+        /* No raw error, request body or provider payload logging. Durable job records contain codes only. */
+      } finally {
+        this.running = false;
+        this.inFlight = null;
       }
-    } catch {
-      /* No raw error, request body or provider payload logging. Durable job records contain codes only. */
-    } finally {
-      this.running = false;
-    }
+    })();
+    this.inFlight = run;
+    await run;
   }
   async processOne() {
     const lease = randomUUID();

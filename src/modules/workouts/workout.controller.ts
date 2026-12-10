@@ -59,6 +59,7 @@ export class WorkoutController {
       parse(uuid, exerciseId),
       parse(workoutSetNumber, setNumber),
       parse(workoutSetInput, body),
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 
@@ -74,12 +75,17 @@ export class WorkoutController {
       parse(uuid, sessionId),
       parse(uuid, exerciseId),
       parse(exerciseCompletionInput, body).completed,
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 
   @Post(':sessionId/complete')
   finish(@Req() req: ApiRequest, @Param('sessionId') sessionId: string) {
-    return this.workouts.finish(req.principal.userId, parse(uuid, sessionId));
+    return this.workouts.finish(
+      req.principal.userId,
+      parse(uuid, sessionId),
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Post(':sessionId/abandon')

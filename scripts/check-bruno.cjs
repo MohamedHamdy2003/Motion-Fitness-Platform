@@ -56,6 +56,17 @@ const requests = files(path.join(root, 'bruno'))
     )?.[1];
     const url = text.match(/^\s*url:\s*\{\{baseUrl\}\}([^\s?]*)/m)?.[1];
     if (method && url) {
+      const metaBlock = text.match(/^meta\s*\{([\s\S]*?)^\}/m)?.[1];
+      if (
+        !metaBlock ||
+        !/^\s*name:\s*\S+/m.test(metaBlock) ||
+        !/^\s*type:\s*http\b/m.test(metaBlock) ||
+        !/^\s*seq:\s*\d+\b/m.test(metaBlock)
+      ) {
+        boundaryErrors.push(
+          `Malformed meta block in Bruno request (expected name, type: http, seq): ${path.relative(root, file).replace(/\\/g, '/')}`,
+        );
+      }
       const rel = path.relative(referenceDir, file).replace(/\\/g, '/');
       if (rel.startsWith('Customer/') && url.startsWith('/admin')) {
         boundaryErrors.push(

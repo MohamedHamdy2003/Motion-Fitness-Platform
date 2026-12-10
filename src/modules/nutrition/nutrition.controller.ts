@@ -12,6 +12,7 @@ import {
 import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
+import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
 import {
   completionInput,
   mealItemSubstitutionInput,
@@ -29,7 +30,10 @@ export class UserNutritionController {
 
   @Get('nutrition/assignment')
   assignment(@Req() req: ApiRequest) {
-    return this.nutrition.assignment(req.principal.userId);
+    return this.nutrition.assignment(
+      req.principal.userId,
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Get('nutrition/days/:date')

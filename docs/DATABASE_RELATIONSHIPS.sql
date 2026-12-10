@@ -99,9 +99,9 @@ program_enrollments(recommendation_run_id) -> recommendation_runs(id)
 program_enrollments(user_id) -> users(id) [ON DELETE CASCADE]
 recommendation_runs(ruleset_id) -> matching_rulesets(id)
 recommendation_runs(user_id) -> users(id) [ON DELETE CASCADE]
-scheduled_days(completion_fitting_run_id) -> daily_fitting_runs(id)
+scheduled_days(completion_fitting_run_id) -> daily_fitting_runs(id) [ON DELETE SET NULL]
 scheduled_days(enrollment_id) -> program_enrollments(id) [ON DELETE CASCADE]
-scheduled_days(exemption_fitting_run_id) -> daily_fitting_runs(id)
+scheduled_days(exemption_fitting_run_id) -> daily_fitting_runs(id) [ON DELETE SET NULL]
 scheduled_days(nutrition_template_day_id) -> nutrition_template_days(id)
 scheduled_days(plan_day_id) -> plan_days(id)
 

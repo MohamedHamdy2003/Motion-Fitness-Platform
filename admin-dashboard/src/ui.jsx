@@ -37,7 +37,7 @@ const THEME_STAGES = [
     title: 'موشن الفسفوري (فاتح)',
     Icon: Zap,
   },
-  { key: 'dark', label: 'داكن', title: 'الوضع الداكن (Figma)', Icon: Moon },
+  { key: 'dark', label: 'داكن', title: 'الوضع الداكن', Icon: Moon },
 ];
 
 export function ThemeToggle({ theme, onSelectTheme, collapsed = false }) {

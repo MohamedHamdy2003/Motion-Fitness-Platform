@@ -144,7 +144,7 @@ export class RewriterService {
     let failure: string | null = null;
     let output: z.infer<typeof rewriteOutput> | null = null;
     let tokenUsage = {
-      model: process.env.AI_MODEL || 'google/gemini-2.5-flash',
+      model: process.env.AI_MODEL || 'google/gemini-3.5-flash-lite',
       inputTokens: 0,
       outputTokens: 0,
       totalTokens: 0,
@@ -169,6 +169,9 @@ export class RewriterService {
         const errorBody = (await response.json().catch(() => null)) as {
           code?: string;
         } | null;
+        if (response.status === 502) {
+          throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+        }
         const diagnostic =
           typeof errorBody?.code === 'string' && errorBody.code.length <= 64
             ? errorBody.code
@@ -185,8 +188,7 @@ export class RewriterService {
         throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
       }
       const r = rewriteOutput.safeParse(json);
-      if (!r.success || r.data.description === input.description)
-        throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+      if (!r.success) throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
       output = r.data;
     } catch (error) {
       failure =
@@ -235,7 +237,7 @@ export class RewriterService {
     let failure: string | null = null;
     let output: z.infer<typeof programHintsRewriteOutput> | null = null;
     let tokenUsage = {
-      model: process.env.AI_MODEL || 'google/gemini-2.5-flash',
+      model: process.env.AI_MODEL || 'google/gemini-3.5-flash-lite',
       inputTokens: 0,
       outputTokens: 0,
       totalTokens: 0,
@@ -258,6 +260,9 @@ export class RewriterService {
         const errorBody = (await response.json().catch(() => null)) as {
           code?: string;
         } | null;
+        if (response.status === 502) {
+          throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+        }
         const diagnostic =
           typeof errorBody?.code === 'string' && errorBody.code.length <= 64
             ? errorBody.code
@@ -328,7 +333,7 @@ export class RewriterService {
     let failure: string | null = null;
     let output: z.infer<typeof matchingRulesRewriteOutput> | null = null;
     let tokenUsage = {
-      model: process.env.AI_MODEL || 'google/gemini-2.5-flash',
+      model: process.env.AI_MODEL || 'google/gemini-3.5-flash-lite',
       inputTokens: 0,
       outputTokens: 0,
       totalTokens: 0,
@@ -351,6 +356,9 @@ export class RewriterService {
         const errorBody = (await response.json().catch(() => null)) as {
           code?: string;
         } | null;
+        if (response.status === 502) {
+          throw new ApiError('AI_REWRITE_INVALID_OUTPUT', 502);
+        }
         const diagnostic =
           typeof errorBody?.code === 'string' && errorBody.code.length <= 64
             ? errorBody.code
