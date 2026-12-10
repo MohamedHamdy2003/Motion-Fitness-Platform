@@ -38,12 +38,22 @@ function readSingleUsageObject(raw: unknown): AiTokenUsage {
     toPositiveInt(nestedIn?.total) ||
     toPositiveInt(providerRaw?.promptTokenCount);
 
-  const outputTokens =
+  const baseOutputTokens =
     toPositiveInt(u.outputTokens) ||
     toPositiveInt(u.completionTokens) ||
     toPositiveInt(u.candidatesTokenCount) ||
     toPositiveInt(nestedOut?.total) ||
     toPositiveInt(providerRaw?.candidatesTokenCount);
+  const thoughtsTokens =
+    toPositiveInt(providerRaw?.thoughtsTokenCount) ||
+    toPositiveInt(u.thoughtsTokenCount);
+  const outputTokens =
+    toPositiveInt(nestedOut?.total) > 0 || toPositiveInt(u.outputTokens) > 0
+      ? Math.max(
+          baseOutputTokens,
+          toPositiveInt(providerRaw?.candidatesTokenCount) + thoughtsTokens,
+        )
+      : baseOutputTokens + thoughtsTokens;
 
   const totalRaw =
     toPositiveInt(u.totalTokens) ||

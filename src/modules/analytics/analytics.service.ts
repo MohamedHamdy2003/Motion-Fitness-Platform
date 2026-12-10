@@ -74,6 +74,7 @@ export class AnalyticsService
   implements OnApplicationBootstrap, OnApplicationShutdown
 {
   private timer?: NodeJS.Timeout;
+  private inFlight: Promise<unknown> | null = null;
   private lastAiModel: string | null = null;
   private lastAiUptimeSeconds: number | null = null;
   private hostingerRenewalCache: {
@@ -95,15 +96,30 @@ export class AnalyticsService
 
   onApplicationBootstrap() {
     if (environment().NODE_ENV !== 'test') {
-      void this.runAndRecordUptimeCheck().catch(() => undefined);
-      this.timer = setInterval(() => {
-        void this.runAndRecordUptimeCheck().catch(() => undefined);
-      }, 60_000).unref();
+      const runTick = () => {
+        if (this.inFlight) return;
+        this.inFlight = this.runAndRecordUptimeCheck()
+          .catch(() => undefined)
+          .finally(() => {
+            this.inFlight = null;
+          });
+      };
+      runTick();
+      this.timer = setInterval(runTick, 60_000).unref();
     }
   }
 
-  onApplicationShutdown() {
-    if (this.timer) clearInterval(this.timer);
+  async onApplicationShutdown() {
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = undefined;
+    }
+    if (this.inFlight) {
+      await Promise.race([
+        this.inFlight,
+        new Promise((resolve) => setTimeout(resolve, 4000).unref()),
+      ]);
+    }
   }
 
   private resolveAiHealthUrl(): string | null {

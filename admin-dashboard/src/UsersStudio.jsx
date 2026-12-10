@@ -570,6 +570,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
               ['', 'الكل'],
               ['ACTIVE', 'نشط'],
               ['SUSPENDED', 'موقوف'],
+              ['DELETION_PENDING', 'قيد الحذف'],
             ].map(([val, label]) => (
               <button
                 key={val}
@@ -603,7 +604,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
           <div className="loading-list" role="status">
             <span className="spinner" /> جارٍ تحميل قائمة المتدربين…
           </div>
-        ) : !error && users.length === 0 ? (
+        ) : error && users.length === 0 ? null : users.length === 0 ? (
           <div className="empty-state">
             <Users size={24} aria-hidden="true" />
             <h2>
@@ -666,9 +667,11 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
                         </td>
                         <td>
                           <div>
-                            {user.primaryGoal
-                              ? readableCode(user.primaryGoal)
-                              : 'لم يُكمل التعريف'}
+                            {!user.onboardedAt
+                              ? 'لم يُكمل التعريف'
+                              : user.primaryGoal
+                                ? readableCode(user.primaryGoal)
+                                : '—'}
                           </div>
                           {user.fitnessLevel && (
                             <div className="muted-meta">
@@ -689,7 +692,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
                           {user.completedWorkouts} تمرين · {user.completedMeals}{' '}
                           وجبة
                         </td>
-                        <td dir="ltr">
+                        <td className="numeric">
                           {new Date(user.createdAt).toLocaleDateString('ar-EG')}
                         </td>
                         <td>

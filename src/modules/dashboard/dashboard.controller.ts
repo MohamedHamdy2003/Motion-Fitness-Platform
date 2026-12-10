@@ -64,7 +64,12 @@ export class DashboardController {
   @Get('progress')
   progress(@Req() req: ApiRequest, @Query() rawQuery: unknown) {
     const q = parse(progressQuery, rawQuery);
-    return this.dashboardService.progress(req.principal.userId, q.from, q.to);
+    return this.dashboardService.progress(
+      req.principal.userId,
+      q.from,
+      q.to,
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 
   @Get('weight-history')
@@ -74,6 +79,7 @@ export class DashboardController {
       req.principal.userId,
       q.from,
       q.to,
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 
@@ -84,12 +90,17 @@ export class DashboardController {
       req.principal.userId,
       q.limit,
       q.offset,
+      parseOptionalTimezoneHeader(req.headers),
     );
   }
 
   @Post('check-ins')
   submitCheckIn(@Req() req: ApiRequest, @Body() body: unknown) {
     const input = parse(checkInCreateBody, body);
-    return this.dashboardService.submitCheckIn(req.principal.userId, input);
+    return this.dashboardService.submitCheckIn(
+      req.principal.userId,
+      input,
+      parseOptionalTimezoneHeader(req.headers),
+    );
   }
 }

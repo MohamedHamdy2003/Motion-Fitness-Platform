@@ -713,7 +713,7 @@ const RULESET_EXAMPLE = {
   instruction_version: 'matching-rules-v1',
   instructions:
     'Match users by primary_goal, fitness_level, and training_days_per_week.',
-  model: 'google/gemini-2.5-flash',
+  model: 'google/gemini-3.5-flash-lite',
   policy_version: 'program-matching-v1',
   schema_version: 'program-matching-output-v1',
   evaluation_reference: 'eval-2026-12',
@@ -1404,7 +1404,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       expiresIn: 2592000,
       subscriptionCancellation: 'NOT_INTEGRATED',
       message:
-        'Account deletion has been queued and sessions have been revoked.',
+        'Deleting Motion data does not cancel App Store or Google Play subscriptions.',
     },
     errors: {
       '403': {
@@ -2046,12 +2046,19 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     },
   },
   'POST /me/workouts/days/:dayId/fitting/retry': {
-    description: 'Fitting evaluation retried',
+    description: 'Fitting evaluation completed synchronously',
     schema: { $ref: '#/components/schemas/FittingAssessmentResponse' },
     example: {
-      status: 'PENDING',
+      status: 'READY',
       runId: UUID_3,
-      decisions: [],
+      decisions: [
+        {
+          workoutExerciseId: UUID_2,
+          status: 'NO_IDENTIFIED_CONFLICT',
+          reason:
+            'No identified conflict with the user’s reported left knee injury.',
+        },
+      ],
       failureCode: null,
     },
     additionalResponses: {
@@ -2859,7 +2866,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           {
             id: UUID_1,
             operation: 'PROGRAM_MATCHING',
-            model: 'google/gemini-2.5-flash',
+            model: 'google/gemini-3.5-flash-lite',
             status: 'SUCCEEDED',
             inputTokens: 1200,
             outputTokens: 240,
@@ -2896,7 +2903,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           aiService: {
             status: 'UP',
             latencyMs: 42,
-            model: 'google/gemini-2.5-flash',
+            model: 'google/gemini-3.5-flash-lite',
             uptimeSeconds: 84190,
           },
           apiUptimeSeconds: 84210,
@@ -2942,7 +2949,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       aiService: {
         status: 'UP',
         latencyMs: 41,
-        model: 'google/gemini-2.5-flash',
+        model: 'google/gemini-3.5-flash-lite',
         uptimeSeconds: 84200,
       },
       apiUptimeSeconds: 84215,
@@ -2978,7 +2985,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         },
       ],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
     },
   },
@@ -3120,7 +3127,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       },
       conflicts: [],
       improvements: ['Clarified goal alignment'],
-      modelVersion: 'google/gemini-2.5-flash',
+      modelVersion: 'google/gemini-3.5-flash-lite',
       instructionVersion: 'program-hints-rewrite-v1',
       previewOnly: true,
     },
@@ -3155,7 +3162,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         },
       ],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
       summary: { totalActive: 1, withVideo: 1, withoutVideo: 0 },
     },
@@ -3278,7 +3285,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         },
       ],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
     },
   },
@@ -3357,7 +3364,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         },
       ],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
     },
   },
@@ -3506,7 +3513,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         },
       ],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
     },
   },
@@ -3560,7 +3567,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         },
       ],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
     },
   },
@@ -3819,7 +3826,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       ],
       conflicts: [],
       improvements: ['Structured rules into explicit priority order'],
-      modelVersion: 'google/gemini-2.5-flash',
+      modelVersion: 'google/gemini-3.5-flash-lite',
       instructionVersion: 'matching-rules-rewrite-v1',
       previewOnly: true,
     },
@@ -3959,7 +3966,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     example: {
       items: [LEGAL_ADMIN_ITEM_EXAMPLE],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
     },
   },
@@ -4000,7 +4007,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         },
       ],
       total: 1,
-      limit: 20,
+      limit: 10,
       offset: 0,
       summary: { total: 120, active: 118, suspended: 2, onboarded: 96 },
       analytics: {

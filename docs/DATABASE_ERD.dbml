@@ -1,6 +1,6 @@
 Project Motion_Fitness_Platform {
   database_type: 'PostgreSQL'
-  Note: 'Complete schema ERD generated from PostgreSQL 17 after all repository migrations (82 tables, 1 view, 112 foreign keys). TypeORM manages the migrations ledger separately.'
+  Note: 'Complete schema ERD generated from PostgreSQL 17 after all repository migrations (82 tables, 1 view, 113 foreign keys). TypeORM manages the migrations ledger separately.'
 }
 
 // ===== ACCOUNTS, AUTHENTICATION AND SECURITY =====
@@ -287,8 +287,9 @@ Table user_check_ins {
 
 Table exercises {
   id uuid [pk]
-  slug text [unique, not null]
+  slug text [not null, note: 'Unique when deleted_at IS NULL']
   archived bool [not null]
+  deleted_at timestamptz
 }
 
 Table exercise_revisions {
@@ -299,6 +300,7 @@ Table exercise_revisions {
   status text [not null]
   content jsonb [not null]
   media_id uuid
+  deleted_at timestamptz
 
   indexes {
     (exercise_id, version) [unique]
@@ -326,8 +328,9 @@ Table ingredient_allergens {
 
 Table foods {
   id uuid [pk]
-  slug text [unique, not null]
+  slug text [not null, note: 'Unique when deleted_at IS NULL']
   archived bool [not null]
+  deleted_at timestamptz
 }
 
 Table food_versions {
@@ -338,6 +341,7 @@ Table food_versions {
   status text [not null]
   content jsonb [not null]
   media_id uuid
+  deleted_at timestamptz
 
   indexes {
     (food_id, version) [unique]
@@ -356,8 +360,9 @@ Table food_ingredients {
 
 Table food_exchange_groups {
   id uuid [pk]
-  slug text [unique, not null]
+  slug text [not null, note: 'Unique when deleted_at IS NULL']
   archived bool [not null]
+  deleted_at timestamptz
 }
 
 Table food_exchange_group_versions {
@@ -367,6 +372,7 @@ Table food_exchange_group_versions {
   revision integer [not null]
   title text [not null]
   status text [not null]
+  deleted_at timestamptz
 
   indexes {
     (group_id, version) [unique]
@@ -394,8 +400,9 @@ Table meal_sections {
 
 Table meals {
   id uuid [pk]
-  slug text [unique, not null]
+  slug text [not null, note: 'Unique when deleted_at IS NULL']
   archived bool [not null]
+  deleted_at timestamptz
 }
 
 Table meal_versions {
@@ -407,6 +414,7 @@ Table meal_versions {
   title text [not null]
   status text [not null]
   availability_status text [not null]
+  deleted_at timestamptz
 
   indexes {
     (meal_id, version) [unique]
@@ -438,9 +446,10 @@ Table content_seed_imports {
 
 Table programs {
   id uuid [pk]
-  slug text [unique, not null]
+  slug text [not null, note: 'Unique when deleted_at IS NULL']
   archived bool [not null]
   created_at timestamptz [not null]
+  deleted_at timestamptz
 }
 
 Table program_versions {
@@ -458,6 +467,7 @@ Table program_versions {
   nutrition_plan_version_id uuid [unique, not null]
   approved_hint_version_id uuid
   created_at timestamptz [not null]
+  deleted_at timestamptz
 
   indexes {
     (id, program_id) [unique]
@@ -1146,9 +1156,9 @@ Ref: program_versions.primary_goal > primary_goals.code
 Ref: program_versions.program_id > programs.id
 Ref: recommendation_runs.ruleset_id > matching_rulesets.id
 Ref: recommendation_runs.user_id > users.id [delete: cascade]
-Ref: scheduled_days.completion_fitting_run_id > daily_fitting_runs.id
+Ref: scheduled_days.completion_fitting_run_id > daily_fitting_runs.id [delete: set null]
 Ref: scheduled_days.enrollment_id > program_enrollments.id [delete: cascade]
-Ref: scheduled_days.exemption_fitting_run_id > daily_fitting_runs.id
+Ref: scheduled_days.exemption_fitting_run_id > daily_fitting_runs.id [delete: set null]
 Ref: scheduled_days.nutrition_template_day_id > nutrition_template_days.id
 Ref: scheduled_days.plan_day_id > plan_days.id
 Ref: scheduled_meal_items.original_exchange_member_id > food_exchange_members.id

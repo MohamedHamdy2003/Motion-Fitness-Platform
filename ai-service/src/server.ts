@@ -62,21 +62,47 @@ async function runWithModelFallback<T>(
       throw new Error('AI_REQUEST_ABORTED');
     }
     const candidate = candidates[i]!;
-    try {
-      const result = await runner(candidate);
-      activeModel = candidate;
-      return { result, modelUsed: candidate };
-    } catch (error) {
-      lastError = error;
-      if (signal?.aborted) throw error;
-      const code = classifyAiErrorCode(error);
-      if (code === 'MODEL_NOT_FOUND' && i < candidates.length - 1) {
-        console.warn(
-          `[ai-service] model ${candidate} returned MODEL_NOT_FOUND; trying fallback`,
-        );
-        continue;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const result = await runner(candidate);
+        // Only update the process-wide activeModel when not pinned by a per-request ruleset override.
+        if (!preferredModel || candidate !== preferredModel) {
+          activeModel = candidate;
+        }
+        return { result, modelUsed: candidate };
+      } catch (error) {
+        lastError = error;
+        if (signal?.aborted) throw error;
+        const code = classifyAiErrorCode(error);
+        const errStatus = (error as { statusCode?: number })?.statusCode;
+        const isTransient =
+          code === 'GEMINI_RATE_LIMITED' ||
+          (typeof errStatus === 'number' &&
+            errStatus >= 500 &&
+            errStatus < 600);
+        if (isTransient && attempt === 0) {
+          await new Promise<void>((resolve) => {
+            const t = setTimeout(resolve, 600);
+            signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(t);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          if (signal?.aborted) throw error;
+          continue;
+        }
+        if (code === 'MODEL_NOT_FOUND' && i < candidates.length - 1) {
+          console.warn(
+            `[ai-service] model ${candidate} returned MODEL_NOT_FOUND; trying fallback`,
+          );
+          break;
+        }
+        throw error;
       }
-      throw error;
     }
   }
   throw lastError;
@@ -156,7 +182,8 @@ function recordUsageHeaders(
 const server = createServer(async (req, res) => {
   res.setHeader('content-type', 'application/json');
   res.setHeader('cache-control', 'no-store');
-  if (req.method === 'GET' && req.url === '/health') {
+  const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  if (req.method === 'GET' && pathname === '/health') {
     res.writeHead(200).end(
       JSON.stringify({
         status: 'ok',
@@ -188,7 +215,7 @@ const server = createServer(async (req, res) => {
       '/internal/v1/rewrite',
       '/internal/v1/match',
       '/internal/v1/fit',
-    ].includes(req.url || '')
+    ].includes(pathname)
   ) {
     res.writeHead(404).end(JSON.stringify({ code: 'NOT_FOUND' }));
     return;
@@ -201,9 +228,9 @@ const server = createServer(async (req, res) => {
   stats.requestsTotal += 1;
   try {
     const limit =
-      req.url === '/internal/v1/match'
+      pathname === '/internal/v1/match'
         ? 1000000
-        : req.url === '/internal/v1/fit'
+        : pathname === '/internal/v1/fit'
           ? 256000
           : 64000;
     const chunks: Buffer[] = [];
@@ -233,7 +260,7 @@ const server = createServer(async (req, res) => {
       outputTokens: 0,
       totalTokens: 0,
     };
-    if (req.url === '/internal/v1/match') {
+    if (pathname === '/internal/v1/match') {
       const parsed = matchingInput.safeParse(body);
       if (!parsed.success) {
         stats.requestsFailed += 1;
@@ -257,7 +284,7 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify(result));
       return;
     }
-    if (req.url === '/internal/v1/fit') {
+    if (pathname === '/internal/v1/fit') {
       const parsed = exerciseFittingInput.safeParse(body);
       if (!parsed.success) {
         stats.requestsFailed += 1;
@@ -304,20 +331,28 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(output));
   } catch (error) {
     stats.requestsFailed += 1;
-    const code = classifyAiErrorCode(error, req.url);
+    const code = classifyAiErrorCode(error, pathname);
     const err = error as {
       name?: string;
       statusCode?: number;
       message?: string;
     };
     console.error(
-      `[ai-service] ${req.url} failed (${code}): ${err?.name || 'Error'}${err?.statusCode ? ` [${err.statusCode}]` : ''} ${String(err?.message || '').slice(0, 200)}`,
+      `[ai-service] ${pathname} failed (${code}): ${err?.name || 'Error'}${err?.statusCode ? ` [${err.statusCode}]` : ''}`,
     );
     if (res.headersSent || res.writableEnded) return;
     if (error instanceof InvalidFittingOutput) {
       res
         .writeHead(502)
         .end(JSON.stringify({ code: 'FITTING_INVALID_OUTPUT' }));
+      return;
+    }
+    const isInvalidModelOutput =
+      err?.name === 'ZodError' ||
+      code === 'INVALID_SELECTION' ||
+      err?.message === 'INVALID_REWRITTEN_RULES_LENGTH';
+    if (isInvalidModelOutput) {
+      res.writeHead(502).end(JSON.stringify({ code }));
       return;
     }
     res.writeHead(503).end(JSON.stringify({ code }));
@@ -334,6 +369,6 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.on(signal, () => {
     server.closeIdleConnections?.();
     server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 5000).unref();
+    setTimeout(() => process.exit(0), 14000).unref();
   });
 }

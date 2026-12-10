@@ -121,6 +121,38 @@ const apiErrorMessages: Record<string, string> = {
   PROGRAM_CHANGE_STALE:
     'The proposed program recommendation is no longer current. Please retry matching.',
   PROGRAM_HINT_NOT_FOUND: 'The draft program hint was not found.',
+  INVALID_AVATAR:
+    'The selected avatar media asset does not exist or is not ready.',
+  WORKOUT_DAY_NOT_DUE:
+    'This scheduled day is in the future and is not due yet.',
+  WORKOUT_DAY_UNAVAILABLE: 'This workout day is unavailable.',
+  WORKOUT_NOT_IN_PROGRESS: 'This workout session is no longer in progress.',
+  WORKOUT_INCOMPLETE: 'Complete all available exercises before finishing.',
+  WORKOUT_EXERCISE_UNAVAILABLE:
+    'This exercise is unavailable or restricted for this workout.',
+  AGE_NOT_ELIGIBLE:
+    'You must be older than 18 years old to use Motion Fitness Platform.',
+  INJURY_NOT_ACTIVE: 'This injury has already been removed.',
+  ENROLLMENT_INACTIVE: 'Your program enrollment is no longer active.',
+  NUTRITION_PLAN_COMPLETED: 'This nutrition plan has already completed.',
+  MEAL_ALREADY_STARTED:
+    'Whole-meal replacement is only available before any item in the meal has been consumed.',
+  MEAL_ITEM_SUPERSEDED:
+    'This meal item was replaced when the meal changed. Refresh the meal and try again.',
+  STORAGE_NOT_CONFIGURED: 'Object storage is not configured on this server.',
+  UPLOAD_METADATA_MISMATCH:
+    'The uploaded file size or content type does not match the upload intent.',
+  UPLOAD_TOO_LARGE: 'The uploaded file exceeds the maximum allowed size.',
+  UPLOAD_CONTENT_TYPE_MISMATCH:
+    'The uploaded file content does not match the declared media type.',
+  AI_FITTING_NOT_CONFIGURED:
+    'Exercise safety fitting requires the private AI service and approved data settings.',
+  FITTING_CONTEXT_TOO_LARGE:
+    'The exercise fitting request exceeds the maximum supported context size.',
+  AI_FITTING_UNAVAILABLE:
+    'Exercise safety fitting is temporarily unavailable. Try again later.',
+  FITTING_INVALID_OUTPUT:
+    'The exercise safety fitting service returned an invalid response. Please retry.',
 };
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const r = schema.safeParse(value);

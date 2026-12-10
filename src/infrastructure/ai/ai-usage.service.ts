@@ -22,9 +22,11 @@ export interface AiUsageRecord {
   failureCode?: string | null;
 }
 
+export const DEFAULT_GEMINI_MODEL = 'google/gemini-3.5-flash-lite';
+
 export function extractUsageFromHeaders(
   headers: Headers,
-  fallbackModel = 'google/gemini-2.5-flash',
+  fallbackModel = DEFAULT_GEMINI_MODEL,
 ) {
   const inputTokens = Math.max(
     0,
@@ -52,13 +54,16 @@ export function estimateGeminiCostUsd(
   if (normalized.includes('pro')) {
     inputPerMillion = 1.25;
     outputPerMillion = 10.0;
-  } else if (normalized.includes('3.8-flash')) {
+  } else if (
+    normalized.includes('3.8-flash') ||
+    normalized.includes('3.6-flash')
+  ) {
     inputPerMillion = 0.75;
     outputPerMillion = 3.75;
-  } else if (normalized.includes('3.6-flash')) {
-    inputPerMillion = 1.5;
-    outputPerMillion = 7.5;
-  } else if (normalized.includes('3.5-flash-lite')) {
+  } else if (
+    normalized.includes('3.5-flash-lite') ||
+    normalized.includes('2.5-flash')
+  ) {
     inputPerMillion = 0.3;
     outputPerMillion = 2.5;
   } else if (
@@ -67,9 +72,6 @@ export function estimateGeminiCostUsd(
   ) {
     inputPerMillion = 0.1;
     outputPerMillion = 0.4;
-  } else if (normalized.includes('2.5-flash')) {
-    inputPerMillion = 0.15;
-    outputPerMillion = 0.6;
   }
   const cost =
     (Math.max(0, inputTokens) / 1_000_000) * inputPerMillion +
@@ -93,7 +95,7 @@ export class AiUsageService {
       inputTokens + outputTokens,
       Math.round(entry.totalTokens ?? inputTokens + outputTokens),
     );
-    const model = entry.model || 'google/gemini-2.5-flash';
+    const model = entry.model || DEFAULT_GEMINI_MODEL;
     const estimatedCostUsd = estimateGeminiCostUsd(
       model,
       inputTokens,

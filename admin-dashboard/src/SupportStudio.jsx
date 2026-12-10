@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Eye,
   FileText,
   HelpCircle,
   Pencil,
@@ -53,6 +54,83 @@ function nextLegalVersion(items, type, locale) {
     }
   }
   return maxMinor < 0 ? '1.0.0' : `${maxMajor}.${maxMinor + 1}.0`;
+}
+
+const DEFAULT_LEGAL_TITLES = new Set([
+  'الشروط والأحكام لتطبيق Motion',
+  'سياسة الخصوصية لتطبيق Motion',
+  'Motion Terms & Conditions',
+  'Motion Privacy Policy',
+]);
+
+function defaultLegalTitle(type, locale) {
+  return locale === 'ar'
+    ? type === 'TERMS'
+      ? 'الشروط والأحكام لتطبيق Motion'
+      : 'سياسة الخصوصية لتطبيق Motion'
+    : type === 'TERMS'
+      ? 'Motion Terms & Conditions'
+      : 'Motion Privacy Policy';
+}
+
+function LegalPreviewDialog({ doc, onClose }) {
+  const dialogRef = useRef(null);
+  useEffect(() => {
+    const node = dialogRef.current;
+    node?.showModal();
+    return () => node?.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="confirm modal-wide"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>{doc.title}</h2>
+          <p className="inline-help">
+            {doc.type === 'TERMS' ? 'الشروط والأحكام' : 'سياسة الخصوصية'} ·{' '}
+            {doc.locale === 'ar' ? 'العربية' : 'الإنجليزية'} ·{' '}
+            <span dir="ltr">v{doc.version}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="إغلاق المعاينة"
+          onClick={onClose}
+        >
+          <X size={19} />
+        </button>
+      </div>
+      <div
+        dir={doc.locale === 'en' ? 'ltr' : 'rtl'}
+        style={{
+          whiteSpace: 'pre-wrap',
+          maxHeight: '55vh',
+          overflowY: 'auto',
+          padding: '14px 16px',
+          borderRadius: '10px',
+          border: '1px solid var(--brand-border)',
+          background: 'var(--surface-muted, transparent)',
+          lineHeight: 1.75,
+          marginTop: 12,
+        }}
+      >
+        {doc.content || 'لا يوجد نص مسجّل لهذه النسخة.'}
+      </div>
+      <div className="actions panel-spaced-sm">
+        <button type="button" className="button secondary" onClick={onClose}>
+          إغلاق
+        </button>
+      </div>
+    </dialog>
+  );
 }
 
 function FaqEditDialog({ item, onClose, onSaved, api }) {
@@ -144,13 +222,26 @@ function FaqEditDialog({ item, onClose, onSaved, api }) {
           <input
             type="number"
             min="0"
+            max="10000"
+            step="1"
             value={form.displayOrder}
             onChange={(e) => setForm({ ...form, displayOrder: e.target.value })}
+          />
+        </Field>
+        <Field label="حالة العرض في التطبيق" full>
+          <CustomSelect
+            value={form.active ? 'true' : 'false'}
+            onChange={(value) => setForm({ ...form, active: value === 'true' })}
+            options={[
+              { value: 'true', label: 'نشط (يظهر في التطبيق)' },
+              { value: 'false', label: 'موقوف (مخفي عن المستخدمين)' },
+            ]}
           />
         </Field>
 
         <Field label="السؤال (بالعربية)" full>
           <input
+            maxLength="500"
             value={form.questionAr}
             onChange={(e) => setForm({ ...form, questionAr: e.target.value })}
             required
@@ -159,6 +250,7 @@ function FaqEditDialog({ item, onClose, onSaved, api }) {
         <Field label="الإجابة (بالعربية)" full>
           <textarea
             rows="3"
+            maxLength="5000"
             value={form.answerAr}
             onChange={(e) => setForm({ ...form, answerAr: e.target.value })}
             required
@@ -168,6 +260,7 @@ function FaqEditDialog({ item, onClose, onSaved, api }) {
         <Field label="السؤال (بالإنجليزية)" full>
           <input
             dir="ltr"
+            maxLength="500"
             value={form.questionEn}
             onChange={(e) => setForm({ ...form, questionEn: e.target.value })}
             required
@@ -177,6 +270,7 @@ function FaqEditDialog({ item, onClose, onSaved, api }) {
           <textarea
             dir="ltr"
             rows="3"
+            maxLength="5000"
             value={form.answerEn}
             onChange={(e) => setForm({ ...form, answerEn: e.target.value })}
             required
@@ -221,12 +315,14 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
   const [legalLoading, setLegalLoading] = useState(true);
   const [legalFetching, setLegalFetching] = useState(false);
 
-  const [error, setError] = useState(null);
+  const [faqError, setFaqError] = useState(null);
+  const [legalError, setLegalError] = useState(null);
   const [notice, setNotice] = useState('');
   const [savingFaq, setSavingFaq] = useState(false);
   const [savingLegal, setSavingLegal] = useState(false);
   const [editingFaq, setEditingFaq] = useState(null);
   const [deletingFaq, setDeletingFaq] = useState(null);
+  const [previewLegal, setPreviewLegal] = useState(null);
   const [faqReload, setFaqReload] = useState(0);
   const [legalReload, setLegalReload] = useState(0);
 
@@ -282,7 +378,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
     async (signal) => {
       if (faqLoadedRef.current) setFaqFetching(true);
       else setFaqLoading(true);
-      setError(null);
+      setFaqError(null);
       try {
         const res = await fetchPage(api, '/admin/faq', {
           limit: PAGE_SIZE,
@@ -309,7 +405,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
         }
       } catch (reason) {
         if (reason?.name === 'AbortError') return;
-        setError(reason);
+        setFaqError(reason);
       } finally {
         if (!signal?.aborted) {
           setFaqLoading(false);
@@ -324,7 +420,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
     async (signal) => {
       if (legalLoadedRef.current) setLegalFetching(true);
       else setLegalLoading(true);
-      setError(null);
+      setLegalError(null);
       try {
         const [res, allVersions] = await Promise.all([
           fetchPage(api, '/admin/legal', {
@@ -345,7 +441,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
         if (allVersions?.items) setLegalVersionSource(allVersions.items);
       } catch (reason) {
         if (reason?.name === 'AbortError') return;
-        setError(reason);
+        setLegalError(reason);
       } finally {
         if (!signal?.aborted) {
           setLegalLoading(false);
@@ -371,7 +467,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
   async function createFaq(event) {
     event.preventDefault();
     setSavingFaq(true);
-    setError(null);
+    setFaqError(null);
     setNotice('');
     try {
       await api('/admin/faq', {
@@ -398,14 +494,14 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
       setNotice('تمت إضافة السؤال الشائع باللغتين بنجاح.');
       setFaqReload((n) => n + 1);
     } catch (reason) {
-      setError(reason);
+      setFaqError(reason);
     } finally {
       setSavingFaq(false);
     }
   }
 
   async function toggleFaqActive(item) {
-    setError(null);
+    setFaqError(null);
     setNotice('');
     try {
       await api(`/admin/faq/${item.id}`, {
@@ -419,7 +515,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
       );
       setFaqReload((n) => n + 1);
     } catch (reason) {
-      setError(reason);
+      setFaqError(reason);
     }
   }
 
@@ -427,7 +523,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
     if (!deletingFaq) return;
     const target = deletingFaq;
     setDeletingFaq(null);
-    setError(null);
+    setFaqError(null);
     setNotice('');
     try {
       await api(`/admin/faq/${target.id}`, { method: 'DELETE' });
@@ -435,14 +531,14 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
       if (faqItems.length === 1 && faqPage > 0) setFaqPage((p) => p - 1);
       else setFaqReload((n) => n + 1);
     } catch (reason) {
-      setError(reason);
+      setFaqError(reason);
     }
   }
 
   async function publishLegal(event) {
     event.preventDefault();
     setSavingLegal(true);
-    setError(null);
+    setLegalError(null);
     setNotice('');
     try {
       const created = await api('/admin/legal', {
@@ -462,7 +558,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
       setLegalPage(0);
       setLegalReload((n) => n + 1);
     } catch (reason) {
-      setError(reason);
+      setLegalError(reason);
     } finally {
       setSavingLegal(false);
     }
@@ -480,8 +576,15 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
         </div>
       </header>
 
-      <ErrorNotice error={error} />
       <Notice text={notice} />
+      <ErrorNotice
+        error={faqError}
+        onRetry={() => setFaqReload((n) => n + 1)}
+      />
+      <ErrorNotice
+        error={legalError}
+        onRetry={() => setLegalReload((n) => n + 1)}
+      />
 
       <div className="field-grid">
         <section className="editor-panel">
@@ -515,6 +618,8 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
                 <input
                   type="number"
                   min="0"
+                  max="10000"
+                  step="1"
                   value={faqForm.displayOrder}
                   onChange={(e) =>
                     setFaqForm({ ...faqForm, displayOrder: e.target.value })
@@ -523,6 +628,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
               </Field>
               <Field label="السؤال (بالعربية)" full>
                 <input
+                  maxLength="500"
                   placeholder="مثال: كيف يتم اختيار برنامجي التدريبي؟"
                   value={faqForm.questionAr}
                   onChange={(e) =>
@@ -534,6 +640,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
               <Field label="الإجابة (بالعربية)" full>
                 <textarea
                   rows="3"
+                  maxLength="5000"
                   placeholder="اكتب الإجابة الواضحة للمستخدم بالعربية…"
                   value={faqForm.answerAr}
                   onChange={(e) =>
@@ -545,6 +652,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
               <Field label="السؤال (بالإنجليزية)" full>
                 <input
                   dir="ltr"
+                  maxLength="500"
                   placeholder="e.g. How is my training program selected?"
                   value={faqForm.questionEn}
                   onChange={(e) =>
@@ -557,6 +665,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
                 <textarea
                   dir="ltr"
                   rows="3"
+                  maxLength="5000"
                   placeholder="Write the clear English answer..."
                   value={faqForm.answerEn}
                   onChange={(e) =>
@@ -603,17 +712,15 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
                 <CustomSelect
                   value={legalForm.type}
                   onChange={(nextType) => {
+                    const keepCustom =
+                      legalForm.title.trim() &&
+                      !DEFAULT_LEGAL_TITLES.has(legalForm.title.trim());
                     setLegalForm({
                       ...legalForm,
                       type: nextType,
-                      title:
-                        legalForm.locale === 'ar'
-                          ? nextType === 'TERMS'
-                            ? 'الشروط والأحكام لتطبيق Motion'
-                            : 'سياسة الخصوصية لتطبيق Motion'
-                          : nextType === 'TERMS'
-                            ? 'Motion Terms & Conditions'
-                            : 'Motion Privacy Policy',
+                      title: keepCustom
+                        ? legalForm.title
+                        : defaultLegalTitle(nextType, legalForm.locale),
                     });
                   }}
                   options={[
@@ -626,17 +733,15 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
                 <CustomSelect
                   value={legalForm.locale}
                   onChange={(nextLocale) => {
+                    const keepCustom =
+                      legalForm.title.trim() &&
+                      !DEFAULT_LEGAL_TITLES.has(legalForm.title.trim());
                     setLegalForm({
                       ...legalForm,
                       locale: nextLocale,
-                      title:
-                        nextLocale === 'ar'
-                          ? legalForm.type === 'TERMS'
-                            ? 'الشروط والأحكام لتطبيق Motion'
-                            : 'سياسة الخصوصية لتطبيق Motion'
-                          : legalForm.type === 'TERMS'
-                            ? 'Motion Terms & Conditions'
-                            : 'Motion Privacy Policy',
+                      title: keepCustom
+                        ? legalForm.title
+                        : defaultLegalTitle(legalForm.type, nextLocale),
                     });
                   }}
                   options={[
@@ -648,6 +753,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
               <Field label="عنوان الوثيقة" full>
                 <input
                   dir={legalForm.locale === 'en' ? 'ltr' : 'rtl'}
+                  maxLength="200"
                   value={legalForm.title}
                   onChange={(e) =>
                     setLegalForm({ ...legalForm, title: e.target.value })
@@ -659,6 +765,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
                 <textarea
                   dir={legalForm.locale === 'en' ? 'ltr' : 'rtl'}
                   rows="7"
+                  maxLength="100000"
                   value={legalForm.content}
                   onChange={(e) =>
                     setLegalForm({ ...legalForm, content: e.target.value })
@@ -870,6 +977,7 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
                     <th>الإصدار</th>
                     <th>اللغة</th>
                     <th>الحالة</th>
+                    <th>المعاينة</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -890,6 +998,16 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
                           value={doc.active ? 'PUBLISHED' : 'ARCHIVED'}
                           customLabel={doc.active ? 'نشط' : 'أرشيف'}
                         />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="button secondary compact"
+                          onClick={() => setPreviewLegal(doc)}
+                        >
+                          <Eye size={14} aria-hidden="true" />
+                          <span>عرض النص</span>
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -918,6 +1036,13 @@ export function SupportStudio({ api, realtimeTick = 0 }) {
             setNotice(msg);
             setFaqReload((n) => n + 1);
           }}
+        />
+      )}
+
+      {previewLegal && (
+        <LegalPreviewDialog
+          doc={previewLegal}
+          onClose={() => setPreviewLegal(null)}
         />
       )}
 

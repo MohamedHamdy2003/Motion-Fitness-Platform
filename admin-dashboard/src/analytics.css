@@ -189,7 +189,6 @@
 }
 
 .rst-status-hover-wrap:hover .rst-health-popover,
-.rst-status-hover-wrap:focus-within .rst-health-popover,
 .rst-status-hover-wrap[data-open='true'] .rst-health-popover {
   opacity: 1;
   visibility: visible;

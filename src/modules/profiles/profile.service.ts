@@ -1,6 +1,7 @@
 import { ProgramMatchingService } from '../matching/program-matching.service';
+import { MediaService } from '../media/media.service';
 import { query } from '../../infrastructure/database/query';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -26,6 +27,7 @@ export class ProfileService {
   constructor(
     @Inject(DataSource) public db: DataSource,
     @Inject(ProgramMatchingService) private matching: ProgramMatchingService,
+    @Optional() @Inject(MediaService) private readonly media?: MediaService,
   ) {}
   private profileResponse(row: Record<string, any>): Record<string, any> {
     const { training_weekdays, ...profile } = row;
@@ -90,6 +92,7 @@ export class ProfileService {
     id: string,
     input: Record<string, unknown>,
     weightSource: 'ONBOARDING' | 'PROFILE' = 'PROFILE',
+    obsoleteMediaKeys?: string[],
   ) {
     if (input.gender) {
       const [gender] = await query(
@@ -146,13 +149,31 @@ export class ProfileService {
           String(input.timezone || current.timezone),
         );
     }
-    if (input.avatar_media_id) {
-      const [asset] = await query(
+    let previousAvatar: {
+      id: string;
+      storage_key: string;
+      upload_key: string;
+    } | null = null;
+    if (input.avatar_media_id !== undefined) {
+      if (input.avatar_media_id) {
+        const [asset] = await query(
+          m,
+          `SELECT id FROM media_assets WHERE id=$1 AND owner_user_id=$2 AND status='READY' AND NOT library_asset`,
+          [input.avatar_media_id, id],
+        );
+        if (!asset) throw new ApiError('INVALID_AVATAR');
+      }
+      const [existingAvatar] = await query(
         m,
-        `SELECT id FROM media_assets WHERE id=$1 AND owner_user_id=$2 AND status='READY' AND NOT library_asset`,
-        [input.avatar_media_id, id],
+        `SELECT ma.id, ma.storage_key, ma.upload_key
+         FROM user_profiles up
+         JOIN media_assets ma ON ma.id = up.avatar_media_id
+         WHERE up.user_id = $1 AND ma.owner_user_id = $1 AND NOT ma.library_asset`,
+        [id],
       );
-      if (!asset) throw new ApiError('INVALID_AVATAR');
+      if (existingAvatar && existingAvatar.id !== input.avatar_media_id) {
+        previousAvatar = existingAvatar;
+      }
     }
     const allowed = Object.keys(dto.profileFields);
     const pairs: [string, unknown][] = [];
@@ -172,11 +193,44 @@ export class ProfileService {
       [id, ...values],
     );
     if (!p) throw new ApiError('NOT_FOUND', 404);
+    if (previousAvatar) {
+      await query(
+        m,
+        `DELETE FROM media_assets WHERE id=$1 AND owner_user_id=$2 AND NOT library_asset`,
+        [previousAvatar.id, id],
+      );
+      if (obsoleteMediaKeys) {
+        if (previousAvatar.storage_key)
+          obsoleteMediaKeys.push(previousAvatar.storage_key);
+        if (
+          previousAvatar.upload_key &&
+          previousAvatar.upload_key !== previousAvatar.storage_key
+        ) {
+          obsoleteMediaKeys.push(previousAvatar.upload_key);
+        }
+      }
+    }
     if (input.timezone) {
       await query(
         m,
         `UPDATE program_enrollments SET timezone=$2 WHERE user_id=$1 AND ended_at IS NULL`,
         [id, p.timezone],
+      );
+    }
+    if (
+      Array.isArray(input.training_days_per_week) &&
+      input.training_days_per_week.length > 0
+    ) {
+      await query(
+        m,
+        `UPDATE program_enrollments e
+         SET training_weekdays = $2
+         FROM program_versions pv
+         WHERE e.program_version_id = pv.id
+           AND e.user_id = $1
+           AND e.ended_at IS NULL
+           AND pv.training_days_per_week = cardinality($2::text[])`,
+        [id, input.training_days_per_week],
       );
     }
     if (input.weight_kg !== undefined && p.weight_kg !== null) {
@@ -192,22 +246,38 @@ export class ProfileService {
     await this.event(m, id, 'PROFILE_UPDATED', p.profile_revision);
     return this.profileResponse(p);
   }
+  private async eraseObsoleteMedia(keys: string[]) {
+    if (!this.media || !keys.length) return;
+    for (const key of keys) {
+      await this.media.erase(key).catch(() => undefined);
+    }
+  }
   async patch(id: string, input: z.infer<typeof dto.profilePatch>) {
-    return this.db.transaction(async (m) => {
+    const obsoleteMediaKeys: string[] = [];
+    const profile = await this.db.transaction(async (m) => {
       await this.lock(m, id);
-      const profile = await this.updateProfile(m, id, input, 'PROFILE');
+      const updated = await this.updateProfile(
+        m,
+        id,
+        input,
+        'PROFILE',
+        obsoleteMediaKeys,
+      );
       if (matchingProfileFields.some((field) => input[field] !== undefined)) {
         await this.matching.triggerUser(id, false, m);
       }
-      return profile;
+      return updated;
     });
+    await this.eraseObsoleteMedia(obsoleteMediaKeys);
+    return profile;
   }
   async onboard(id: string, input: z.infer<typeof dto.onboarding>) {
     assertAgeEligible(input.date_of_birth, input.timezone);
-    return this.db.transaction(async (m) => {
+    const obsoleteMediaKeys: string[] = [];
+    const result = await this.db.transaction(async (m) => {
       await this.lock(m, id);
       const { food_preferences, ...profile } = input;
-      await this.updateProfile(m, id, profile, 'ONBOARDING');
+      await this.updateProfile(m, id, profile, 'ONBOARDING', obsoleteMediaKeys);
       await this.savePreferences(m, id, food_preferences);
       await query(
         m,
@@ -219,6 +289,8 @@ export class ProfileService {
         matching: await this.matching.triggerUser(id, false, m),
       };
     });
+    await this.eraseObsoleteMedia(obsoleteMediaKeys);
+    return result;
   }
   async getSettings(id: string) {
     const [s] = await query(
@@ -293,18 +365,16 @@ export class ProfileService {
     if (!p) throw new ApiError('NOT_FOUND', 404);
     const allergenCodes = [...new Set(input.allergen_codes)];
     if (allergenCodes.length) {
-      const [validAllergens, existingAllergens] = await Promise.all([
-        query(
-          m,
-          `SELECT code FROM allergens WHERE code = ANY($1::text[]) AND active`,
-          [allergenCodes],
-        ),
-        query(
-          m,
-          `SELECT allergen_code AS code FROM user_allergies WHERE user_id = $1`,
-          [id],
-        ),
-      ]);
+      const validAllergens = await query(
+        m,
+        `SELECT code FROM allergens WHERE code = ANY($1::text[]) AND active`,
+        [allergenCodes],
+      );
+      const existingAllergens = await query(
+        m,
+        `SELECT allergen_code AS code FROM user_allergies WHERE user_id = $1`,
+        [id],
+      );
       const knownAllergens = new Set([
         ...validAllergens.map((row: { code: string }) => row.code),
         ...existingAllergens.map((row: { code: string }) => row.code),
@@ -328,18 +398,16 @@ export class ProfileService {
         `SELECT id FROM food_reference_items WHERE id = ANY($1::uuid[]) FOR SHARE`,
         [all],
       );
-      const [rows, existingDisliked] = await Promise.all([
-        query(
-          m,
-          `SELECT id FROM available_food_references WHERE id=ANY($1::uuid[])`,
-          [all],
-        ),
-        query(
-          m,
-          `SELECT food_id AS id FROM user_disliked_foods WHERE user_id = $1`,
-          [id],
-        ),
-      ]);
+      const rows = await query(
+        m,
+        `SELECT id FROM available_food_references WHERE id=ANY($1::uuid[])`,
+        [all],
+      );
+      const existingDisliked = await query(
+        m,
+        `SELECT food_id AS id FROM user_disliked_foods WHERE user_id = $1`,
+        [id],
+      );
       const knownIds = new Set([
         ...rows.map((row: { id: string }) => row.id),
         ...existingDisliked.map((row: { id: string }) => row.id),

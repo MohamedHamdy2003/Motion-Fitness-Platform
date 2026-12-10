@@ -99,7 +99,7 @@ async function initialChoices(api, path, getTitle, selectedIds = []) {
   );
 }
 
-export function ProgramEditor({ id, api, onBack, onDirty }) {
+export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
   const [loaded, setLoaded] = useState(null);
   const [form, setForm] = useState(emptyProgram);
   const [dirtyState, setDirtyState] = useState(false);
@@ -290,14 +290,17 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
       setLoaded(data);
       setForm(next);
       setDirtyState(false);
-      if (wasNew && data?.id && typeof window !== 'undefined') {
-        const curPath = window.location.pathname;
-        if (curPath.endsWith('/programs/new')) {
-          window.history.replaceState(
-            null,
-            '',
-            curPath.replace(/\/new$/, `/${encodeURIComponent(data.id)}`),
-          );
+      if (wasNew && data?.id) {
+        onCreated?.(data.id);
+        if (typeof window !== 'undefined') {
+          const curPath = window.location.pathname;
+          if (curPath.endsWith('/programs/new')) {
+            window.history.replaceState(
+              null,
+              '',
+              curPath.replace(/\/new$/, `/${encodeURIComponent(data.id)}`),
+            );
+          }
         }
       }
       setSuccess(
@@ -631,23 +634,29 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
             )}
           </div>
         </div>
-        <fieldset className="unframed" disabled={saving || loaded?.archived}>
-          {tab === 'details' && (
+        {tab === 'details' && (
+          <fieldset className="unframed" disabled={saving || loaded?.archived}>
             <ProgramDetails form={form} update={update} options={options} />
-          )}
-          {tab === 'schedule' && (
-            <Schedule
-              form={form}
-              update={update}
-              options={options}
-              searchExercises={searchExercises}
-              searchMeals={searchMeals}
-              location={location}
-              setLocation={setLocation}
-            />
-          )}
-          {loaded && (
-            <div hidden={tab !== 'hints'}>
+          </fieldset>
+        )}
+        {tab === 'schedule' && (
+          <Schedule
+            form={form}
+            update={update}
+            options={options}
+            searchExercises={searchExercises}
+            searchMeals={searchMeals}
+            location={location}
+            setLocation={setLocation}
+            readOnly={saving || Boolean(loaded?.archived)}
+          />
+        )}
+        {loaded && (
+          <div hidden={tab !== 'hints'}>
+            <fieldset
+              className="unframed"
+              disabled={saving || loaded?.archived}
+            >
               <ProgramHints
                 loaded={loaded}
                 api={api}
@@ -656,9 +665,9 @@ export function ProgramEditor({ id, api, onBack, onDirty }) {
                 onError={setError}
                 onDirtyChange={setHintDirty}
               />
-            </div>
-          )}
-        </fieldset>
+            </fieldset>
+          </div>
+        )}
       </section>
       {verify === 'delete' && loaded ? (
         <VersionDeleteDialog
@@ -892,9 +901,7 @@ function ProgramHints({
         ...(audienceText.trim()
           ? { intendedAudience: audienceText.trim() }
           : {}),
-        suitabilityNotes: suitabilityNotes.length
-          ? suitabilityNotes
-          : [trimmedOriginal],
+        ...(suitabilityNotes.length ? { suitabilityNotes } : {}),
       };
       await api(`/admin/programs/${loaded.id}/hint`, {
         method: 'PUT',
@@ -1082,7 +1089,7 @@ function ProgramHints({
           <div className="candidate-header">
             <h3>
               <Wand2 size={16} className="heading-icon" />
-              معاينة الصياغة المقترحة (AiRewriter)
+              معاينة الصياغة المقترحة بالذكاء الاصطناعي
             </h3>
             <Status
               value={previewConflicts.length > 0 ? 'DRAFT' : 'PUBLISHED'}
@@ -1467,6 +1474,7 @@ function Schedule({
   searchMeals,
   location,
   setLocation,
+  readOnly = false,
 }) {
   const [copyDialog, setCopyDialog] = useState(false);
   const [monthDeleteDialog, setMonthDeleteDialog] = useState(false);
@@ -1523,21 +1531,7 @@ function Schedule({
   }
 
   function setDayKind(nextKind) {
-    if (dayData.kind === nextKind) return;
-    if (nextKind === 'REST') {
-      const hasWorkoutContent = Boolean(
-        dayData.workout &&
-        (dayData.workout.exercises?.length > 0 ||
-          dayData.workout.title?.trim() ||
-          dayData.workout.description?.trim()),
-      );
-      if (hasWorkoutContent) {
-        setRestConfirmDialog(true);
-        return;
-      }
-      applyRestDay();
-      return;
-    }
+    if (readOnly || dayData.kind === nextKind) return;
     if (nextKind === 'REST') {
       const hasWorkoutContent = Boolean(
         dayData.workout &&
@@ -1647,30 +1641,34 @@ function Schedule({
 
         <div className="schedule-month-heading">
           <h2 className="schedule-month-title">{displayMonthTitle}</h2>
-          <button
-            type="button"
-            className="month-edit-btn"
-            title="تعديل عنوان الشهر"
-            aria-label="تعديل عنوان الشهر"
-            onClick={() => setMonthModal({ mode: 'edit', index: month })}
-          >
-            <Pencil size={14} aria-hidden="true" />
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              className="month-edit-btn"
+              title="تعديل عنوان الشهر"
+              aria-label="تعديل عنوان الشهر"
+              onClick={() => setMonthModal({ mode: 'edit', index: month })}
+            >
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         <div className="schedule-month-actions">
-          <button
-            className="button secondary compact"
-            type="button"
-            disabled={form.months.length >= 12}
-            onClick={() =>
-              setMonthModal({ mode: 'add', index: form.months.length })
-            }
-          >
-            <Plus size={16} aria-hidden="true" />
-            <span>إضافة شهر</span>
-          </button>
-          {form.months.length > 1 && (
+          {!readOnly && (
+            <button
+              className="button secondary compact"
+              type="button"
+              disabled={form.months.length >= 12}
+              onClick={() =>
+                setMonthModal({ mode: 'add', index: form.months.length })
+              }
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>إضافة شهر</span>
+            </button>
+          )}
+          {!readOnly && form.months.length > 1 && (
             <button
               className="month-delete-btn"
               title="حذف الشهر الحالي"
@@ -1709,14 +1707,16 @@ function Schedule({
             >
               {scheduledTrainingDays} / {form.trainingDaysPerWeek} أيام تدريب
             </span>
-            <button
-              className="button secondary compact"
-              type="button"
-              onClick={() => setCopyDialog(true)}
-            >
-              <Copy size={15} aria-hidden="true" />
-              <span>نسخ لباقي أسابيع الشهر</span>
-            </button>
+            {!readOnly && (
+              <button
+                className="button secondary compact"
+                type="button"
+                onClick={() => setCopyDialog(true)}
+              >
+                <Copy size={15} aria-hidden="true" />
+                <span>نسخ لباقي أسابيع الشهر</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1753,6 +1753,7 @@ function Schedule({
           <div className="day-kind-segment" role="group" aria-label="نوع اليوم">
             <button
               type="button"
+              disabled={readOnly}
               aria-pressed={dayData.kind === 'TRAINING'}
               onClick={() => setDayKind('TRAINING')}
             >
@@ -1761,6 +1762,7 @@ function Schedule({
             </button>
             <button
               type="button"
+              disabled={readOnly}
               aria-pressed={dayData.kind === 'REST'}
               onClick={() => setDayKind('REST')}
             >
@@ -1802,7 +1804,7 @@ function Schedule({
             </button>
           </div>
 
-          {dayTab === 'workout' && dayData.workout && (
+          {!readOnly && dayTab === 'workout' && dayData.workout && (
             <button
               className="button secondary compact"
               type="button"
@@ -1817,7 +1819,7 @@ function Schedule({
               <span>إضافة تمرين</span>
             </button>
           )}
-          {dayTab === 'meals' && dayData.meals.length > 0 && (
+          {!readOnly && dayTab === 'meals' && dayData.meals.length > 0 && (
             <button
               className="button secondary compact"
               type="button"
@@ -1834,10 +1836,15 @@ function Schedule({
 
         {dayTab === 'workout' ? (
           dayData.workout ? (
-            <div className="day-tab-panel" role="tabpanel">
+            <fieldset
+              className="unframed day-tab-panel"
+              disabled={readOnly}
+              role="tabpanel"
+            >
               <div className="field-grid">
                 <Field label="عنوان الحصة التدريبية">
                   <input
+                    dir="auto"
                     value={dayData.workout.title}
                     maxLength="160"
                     placeholder="مثال: الجزء العلوي — قوة وتوازن"
@@ -1848,9 +1855,10 @@ function Schedule({
                     }
                   />
                 </Field>
-                <Field label="تعليمات التمرين">
-                  <input
-                    type="text"
+                <Field label="تعليمات التمرين" full>
+                  <textarea
+                    dir="auto"
+                    rows="2"
                     maxLength="4000"
                     placeholder="مثال: إحماء 10 دقائق والتركيز على التحكم في الحركة"
                     value={dayData.workout.description}
@@ -1866,7 +1874,7 @@ function Schedule({
                 <div className="repeatable-list">
                   {dayData.workout.exercises.map((item, i) => (
                     <ExercisePrescription
-                      key={i}
+                      key={`${item.exerciseRevisionId || 'new'}-${i}`}
                       index={i}
                       total={dayData.workout.exercises.length}
                       item={item}
@@ -1921,7 +1929,7 @@ function Schedule({
                   </button>
                 </div>
               )}
-            </div>
+            </fieldset>
           ) : (
             <div className="day-tab-panel" role="tabpanel">
               <div className="day-empty-state">
@@ -1934,14 +1942,16 @@ function Schedule({
                   تدريب أو الانتقال لتبويب الوجبات.
                 </p>
                 <div className="actions">
-                  <button
-                    type="button"
-                    className="button secondary compact"
-                    onClick={() => setDayKind('TRAINING')}
-                  >
-                    <Dumbbell size={15} aria-hidden="true" />
-                    <span>تحويل إلى يوم تدريب</span>
-                  </button>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="button secondary compact"
+                      onClick={() => setDayKind('TRAINING')}
+                    >
+                      <Dumbbell size={15} aria-hidden="true" />
+                      <span>تحويل إلى يوم تدريب</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="button secondary compact"
@@ -1955,7 +1965,11 @@ function Schedule({
             </div>
           )
         ) : (
-          <div className="day-tab-panel" role="tabpanel">
+          <fieldset
+            className="unframed day-tab-panel"
+            disabled={readOnly}
+            role="tabpanel"
+          >
             {dayData.meals.length > 0 ? (
               <>
                 <div className="repeatable-list">
@@ -2092,7 +2106,7 @@ function Schedule({
                 </button>
               </div>
             )}
-          </div>
+          </fieldset>
         )}
       </div>
 
