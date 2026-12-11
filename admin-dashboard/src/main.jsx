@@ -64,25 +64,68 @@ import {
 } from './ui';
 import { VersionCell } from './VersionDeleteDialog';
 
-const AnalyticsStudio = lazy(() =>
+const CHUNK_RELOAD_KEY = 'motion.admin.chunk_reload_at';
+
+function isChunkLoadError(error) {
+  const msg = String(error?.message || error || '');
+  return (
+    error?.name === 'ChunkLoadError' ||
+    /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk .* failed|Unable to preload CSS/i.test(
+      msg,
+    )
+  );
+}
+
+function reloadOnceForNewDeploy() {
+  try {
+    const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+    if (Date.now() - last < 30_000) return false;
+    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
+  } catch {
+    // Proceed with reload even if sessionStorage is unavailable.
+  }
+  window.location.reload();
+  return true;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    if (reloadOnceForNewDeploy()) {
+      event.preventDefault();
+    }
+  });
+}
+
+function lazyWithReload(factory) {
+  return lazy(() =>
+    factory().catch((error) => {
+      if (isChunkLoadError(error) && reloadOnceForNewDeploy()) {
+        return new Promise(() => {});
+      }
+      throw error;
+    }),
+  );
+}
+
+const AnalyticsStudio = lazyWithReload(() =>
   import('./AnalyticsStudio').then((m) => ({ default: m.AnalyticsStudio })),
 );
-const LibraryEditor = lazy(() =>
+const LibraryEditor = lazyWithReload(() =>
   import('./LibraryEditor').then((m) => ({ default: m.LibraryEditor })),
 );
-const MatchingStudio = lazy(() =>
+const MatchingStudio = lazyWithReload(() =>
   import('./MatchingStudio').then((m) => ({ default: m.MatchingStudio })),
 );
-const ProgramEditor = lazy(() =>
+const ProgramEditor = lazyWithReload(() =>
   import('./ProgramEditor').then((m) => ({ default: m.ProgramEditor })),
 );
-const SupportStudio = lazy(() =>
+const SupportStudio = lazyWithReload(() =>
   import('./SupportStudio').then((m) => ({ default: m.SupportStudio })),
 );
-const UsersStudio = lazy(() =>
+const UsersStudio = lazyWithReload(() =>
   import('./UsersStudio').then((m) => ({ default: m.UsersStudio })),
 );
-const VideosStudio = lazy(() =>
+const VideosStudio = lazyWithReload(() =>
   import('./VideosStudio').then((m) => ({ default: m.VideosStudio })),
 );
 
@@ -930,18 +973,33 @@ function App() {
 class WorkspaceErrorBoundary extends Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false };
+    this.state = { hasError: false, isChunkError: false };
   }
-  static getDerivedStateFromError() {
-    return { hasError: true };
+  static getDerivedStateFromError(error) {
+    return { hasError: true, isChunkError: isChunkLoadError(error) };
   }
   componentDidUpdate(prevProps) {
     if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
-      this.setState({ hasError: false });
+      this.setState({ hasError: false, isChunkError: false });
     }
   }
   render() {
     if (this.state.hasError) {
+      if (this.state.isChunkError) {
+        return (
+          <div className="empty-state" role="alert">
+            <h3>تم تحديث لوحة التحكم بنسخة جديدة</h3>
+            <p>حدّث الصفحة لتحميل أحدث ملفات البوابة ومتابعة العمل بسلاسة.</p>
+            <button
+              type="button"
+              className="button primary"
+              onClick={() => window.location.reload()}
+            >
+              تحديث الصفحة الآن
+            </button>
+          </div>
+        );
+      }
       return (
         <div className="empty-state" role="alert">
           <h3>حدث خطأ غير متوقع في عرض هذه الصفحة</h3>
@@ -949,7 +1007,9 @@ class WorkspaceErrorBoundary extends Component {
           <button
             type="button"
             className="button primary"
-            onClick={() => this.setState({ hasError: false })}
+            onClick={() =>
+              this.setState({ hasError: false, isChunkError: false })
+            }
           >
             إعادة المحاولة
           </button>
