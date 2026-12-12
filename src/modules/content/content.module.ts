@@ -14,8 +14,8 @@ import { RewriterService } from '../../infrastructure/ai/rewriter.service';
   controllers: [
     ContentMediaController,
     ProgramController,
-    ContentController,
     LookupAdminController,
+    ContentController,
   ],
   providers: [
     ContentService,
