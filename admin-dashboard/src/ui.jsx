@@ -558,6 +558,7 @@ export function SideNav({
         'food-sections',
         'foods',
         'ingredients',
+        'allergens',
       ],
     },
   ];

@@ -1,0 +1,24 @@
+meta {
+  name: List lookup values
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/admin/lookups/{{lookupTable}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+tests {
+  test("Expected HTTP status", function () { expect(res.getStatus()).to.equal(200); });
+  test("Server request ID", function () { expect(res.getHeader("x-request-id")).to.be.a("string"); });
+}
+
+docs {
+  Admin only. Lists all lookup values (including inactive entries) for roles, genders, primary-goals, fitness-levels, allergens, or body-areas-injuries. When lookupTable is allergens, each item also includes ingredient_count, ingredient_ids, and linked non-archived ingredients.
+}

@@ -19,6 +19,7 @@ export type AdminRealtimeTopic =
   | 'food-sections'
   | 'foods'
   | 'ingredients'
+  | 'allergens'
   | 'matching'
   | 'support';
 
@@ -74,7 +75,10 @@ export function routeToRealtimeTopics(
     return ['foods', 'food-sections', 'meals'];
   }
   if (path.startsWith('/api/v1/admin/ingredients')) {
-    return ['ingredients'];
+    return ['ingredients', 'allergens'];
+  }
+  if (path.startsWith('/api/v1/admin/lookups/allergens')) {
+    return ['allergens', 'ingredients'];
   }
   if (path.startsWith('/api/v1/admin/users')) {
     return ['users', 'analytics'];

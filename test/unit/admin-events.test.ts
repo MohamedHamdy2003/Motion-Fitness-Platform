@@ -29,7 +29,10 @@ describe('routeToRealtimeTopics', () => {
     ).toEqual(['support']);
     expect(
       routeToRealtimeTopics('DELETE', '/api/v1/admin/ingredients/abc'),
-    ).toEqual(['ingredients']);
+    ).toEqual(['ingredients', 'allergens']);
+    expect(
+      routeToRealtimeTopics('POST', '/api/v1/admin/lookups/allergens'),
+    ).toEqual(['allergens', 'ingredients']);
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/matching/rulesets'),
     ).toEqual(['matching', 'analytics']);

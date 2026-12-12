@@ -150,6 +150,13 @@ export class ApiError extends Error {
       INGREDIENT_UNAVAILABLE:
         'أحد المكوّنات المختارة غير موجود أو مؤرشف. اختر مكوّناً متاحاً.',
       ALLERGEN_CODE_NOT_FOUND: 'أحد رموز الحساسية المختارة غير متاح أو معطّل.',
+      LOOKUP_VALUE_EXISTS: 'يوجد مسبب حساسية بنفس الكود المرجعي بالفعل.',
+      LOOKUP_DISPLAY_ORDER_EXISTS:
+        'رقم ترتيب العرض مستخدم بالفعل، اختر رقماً آخر.',
+      LOOKUP_LAST_ACTIVE_VALUE: 'لا يمكن تعطيل آخر مسبب حساسية نشط في النظام.',
+      LOOKUP_VALUE_IN_USE: 'هذه القيمة مستخدمة حالياً ولا يمكن تعطيلها.',
+      LOOKUP_VALUE_PROTECTED: 'لا يمكن تعديل هذه القائمة المحمية.',
+      INVALID_LOOKUP_FIELD: 'الحقل المرسل غير مدعوم لهذه القائمة.',
       FOOD_VERSION_NOT_FOUND: 'إصدار الطعام المحدد غير موجود أو تم حذفه.',
       FOOD_SECTION_NEEDS_ALTERNATIVES:
         'لا يمكن نشر قسم التبادل قبل إضافة بديلين غذائيين على الأقل.',
