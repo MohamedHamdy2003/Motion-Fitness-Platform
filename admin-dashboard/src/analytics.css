@@ -787,18 +787,6 @@ button.rst-kpi:hover {
   gap: 20px;
 }
 
-.rst-split-stack {
-  display: grid;
-  gap: 18px;
-}
-
-.rst-subhead {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--brand-muted);
-}
-
 .rst-empty-inline {
   margin: 0;
   padding: 12px 14px;

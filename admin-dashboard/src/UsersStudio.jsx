@@ -9,7 +9,6 @@ import {
   Search,
   Target,
   Trash2,
-  TrendingUp,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -175,49 +174,10 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
     }
   }
 
-  const verifiedPct = pctOf(analytics.verified, summary.total);
   const onboardingPct = pctOf(summary.onboarded, summary.total);
   const enrollmentPct = pctOf(analytics.activeEnrollments, summary.onboarded);
   const engagementPct = pctOf(analytics.engagedUsers, summary.active);
   const pushPct = pctOf(analytics.pushEnabledUsers, summary.active);
-
-  const funnelRows = [
-    {
-      key: 'total',
-      label: 'إجمالي المسجّلين',
-      sub: `+${formatNumber(analytics.newSignups)} متدرب جديد خلال آخر ${days} يوماً`,
-      value: summary.total,
-      pct: summary.total > 0 ? 100 : 0,
-    },
-    {
-      key: 'verified',
-      label: 'مفعّلو البريد الإلكتروني',
-      sub: `${verifiedPct}% من المسجّلين أكملوا التفعيل`,
-      value: analytics.verified,
-      pct: verifiedPct,
-    },
-    {
-      key: 'onboarded',
-      label: 'مكتملو ملف التعريف (Onboarding)',
-      sub: `${onboardingPct}% جاهزون للمطابقة الذكية`,
-      value: summary.onboarded,
-      pct: onboardingPct,
-    },
-    {
-      key: 'enrolled',
-      label: 'مشتركون حالياً في برامج تدريبية',
-      sub: `${enrollmentPct}% من مكتملـي التعريف · ${formatNumber(analytics.publishedPrograms)} برنامج منشور`,
-      value: analytics.activeEnrollments,
-      pct: pctOf(analytics.activeEnrollments, summary.total),
-    },
-    {
-      key: 'engaged',
-      label: `متفاعلون فعلياً (${days} يوماً)`,
-      sub: `${formatNumber(analytics.completedWorkouts)} تمرين · ${formatNumber(analytics.completedMeals)} وجبة · ${formatNumber(analytics.checkIns)} متابعة وزن`,
-      value: analytics.engagedUsers,
-      pct: pctOf(analytics.engagedUsers, summary.total),
-    },
-  ];
 
   const maxGoalCount = Math.max(
     1,
@@ -236,8 +196,8 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
         <div className="rst-hero-brand">
           <h1 className="rst-hero-title">المتدربون والتحليلات</h1>
           <p className="rst-hero-sub">
-            تحليلات النمو والتحويل والالتزام بالبرامج، مع إدارة حسابات المتدربين
-            المسجّلين (حسابات الإدارة محمية ولا تظهر هنا).
+            تحليلات النمو والأهداف والبرامج الأكثر طلباً، مع إدارة حسابات
+            المتدربين المسجّلين (حسابات الإدارة محمية ولا تظهر هنا).
           </p>
         </div>
 
@@ -413,149 +373,108 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
           <div className="rst-card-head">
             <div>
               <h2>
-                <TrendingUp size={17} className="heading-icon" />
-                قمع التحويل والالتزام
+                <Target size={17} className="heading-icon" />
+                توزيع أهداف المتدربين
               </h2>
               <p className="rst-card-sub">
-                تتبع انتقال المتدربين من التسجيل حتى الاشتراك والالتزام الفعلي
+                الأهداف التدريبية المسجّلة للمتدربين لتوجيه بناء المحتوى
               </p>
             </div>
           </div>
 
-          <ol className="rst-rank-list">
-            {funnelRows.map((row, idx) => (
-              <li key={row.key} className="rst-rank-row">
-                <span
-                  className={
-                    'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
-                  }
-                >
-                  {idx + 1}
-                </span>
-                <div className="rst-rank-main">
-                  <span className="rst-rank-title">{row.label}</span>
-                  <span className="rst-rank-sub">{row.sub}</span>
-                  <div className="rst-share-bar" aria-hidden="true">
+          {(analytics.byGoal || []).length === 0 ? (
+            <p className="rst-empty-inline">
+              لا توجد أهداف مسجّلة للمتدربين بعد.
+            </p>
+          ) : (
+            <ol className="rst-rank-list">
+              {analytics.byGoal.map((goal, idx) => {
+                const pct = Math.max(
+                  8,
+                  Math.round((Number(goal.count) / maxGoalCount) * 100),
+                );
+                return (
+                  <li key={goal.code} className="rst-rank-row">
                     <span
-                      style={{
-                        width: `${row.value > 0 ? Math.max(6, row.pct) : 0}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-                <div className="rst-rank-end numeric" dir="ltr">
-                  <strong>{formatNumber(row.value)}</strong>
-                  <small>{row.pct}%</small>
-                </div>
-              </li>
-            ))}
-          </ol>
+                      className={
+                        'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
+                      }
+                    >
+                      {idx + 1}
+                    </span>
+                    <div className="rst-rank-main">
+                      <span className="rst-rank-title">
+                        {readableCode(goal.code)}
+                      </span>
+                      <div className="rst-share-bar" aria-hidden="true">
+                        <span style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                    <div className="rst-rank-end numeric" dir="ltr">
+                      <strong>{formatNumber(goal.count)}</strong>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </section>
 
         <section className="panel rst-card">
           <div className="rst-card-head">
             <div>
               <h2>
-                <Target size={17} className="heading-icon" />
-                الأهداف التدريبية وأكثر البرامج طلباً
+                <Layers3 size={17} className="heading-icon" />
+                أكثر البرامج اشتراكاً حالياً
               </h2>
               <p className="rst-card-sub">
-                توزيع أهداف المتدربين والبرامج الأعلى اشتراكاً لتوجيه المحتوى
+                البرامج التدريبية الأعلى طلباً بين المتدربين النشطين
               </p>
             </div>
           </div>
 
-          <div className="rst-split-stack">
-            <div>
-              <h3 className="rst-subhead">توزيع أهداف المتدربين</h3>
-              {(analytics.byGoal || []).length === 0 ? (
-                <p className="rst-empty-inline">
-                  لا توجد أهداف مسجّلة للمتدربين بعد.
-                </p>
-              ) : (
-                <ol className="rst-rank-list">
-                  {analytics.byGoal.map((goal, idx) => {
-                    const pct = Math.max(
-                      8,
-                      Math.round((Number(goal.count) / maxGoalCount) * 100),
-                    );
-                    return (
-                      <li key={goal.code} className="rst-rank-row">
+          {(analytics.topPrograms || []).length === 0 ? (
+            <p className="rst-empty-inline">
+              لا توجد اشتراكات نشطة في البرامج حتى الآن.
+            </p>
+          ) : (
+            <ol className="rst-rank-list">
+              {analytics.topPrograms.map((prog, idx) => {
+                const pct = Math.max(
+                  8,
+                  Math.round(
+                    (Number(prog.activeSubscribers) / maxProgramSubs) * 100,
+                  ),
+                );
+                return (
+                  <li key={prog.programId} className="rst-rank-row">
+                    <span
+                      className={
+                        'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
+                      }
+                    >
+                      {idx + 1}
+                    </span>
+                    <div className="rst-rank-main">
+                      <span className="rst-rank-title">{prog.title}</span>
+                      <div className="rst-share-bar" aria-hidden="true">
                         <span
-                          className={
-                            'rst-rank-num numeric' +
-                            (idx === 0 ? ' is-top' : '')
-                          }
-                        >
-                          {idx + 1}
-                        </span>
-                        <div className="rst-rank-main">
-                          <span className="rst-rank-title">
-                            {readableCode(goal.code)}
-                          </span>
-                          <div className="rst-share-bar" aria-hidden="true">
-                            <span style={{ width: `${pct}%` }} />
-                          </div>
-                        </div>
-                        <div className="rst-rank-end numeric" dir="ltr">
-                          <strong>{formatNumber(goal.count)}</strong>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </div>
-
-            <div>
-              <h3 className="rst-subhead">أكثر البرامج اشتراكاً حالياً</h3>
-              {(analytics.topPrograms || []).length === 0 ? (
-                <p className="rst-empty-inline">
-                  لا توجد اشتراكات نشطة في البرامج حتى الآن.
-                </p>
-              ) : (
-                <ol className="rst-rank-list">
-                  {analytics.topPrograms.map((prog, idx) => {
-                    const pct = Math.max(
-                      8,
-                      Math.round(
-                        (Number(prog.activeSubscribers) / maxProgramSubs) * 100,
-                      ),
-                    );
-                    return (
-                      <li key={prog.programId} className="rst-rank-row">
-                        <span
-                          className={
-                            'rst-rank-num numeric' +
-                            (idx === 0 ? ' is-top' : '')
-                          }
-                        >
-                          {idx + 1}
-                        </span>
-                        <div className="rst-rank-main">
-                          <span className="rst-rank-title">{prog.title}</span>
-                          <div className="rst-share-bar" aria-hidden="true">
-                            <span
-                              style={{
-                                width: `${pct}%`,
-                                background: 'var(--chart-accent)',
-                              }}
-                            />
-                          </div>
-                        </div>
-                        <div className="rst-rank-end numeric" dir="ltr">
-                          <strong>
-                            {formatNumber(prog.activeSubscribers)}
-                          </strong>
-                          <small>مشترك</small>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </div>
-          </div>
+                          style={{
+                            width: `${pct}%`,
+                            background: 'var(--chart-accent)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div className="rst-rank-end numeric" dir="ltr">
+                      <strong>{formatNumber(prog.activeSubscribers)}</strong>
+                      <small>مشترك</small>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </section>
       </div>
 

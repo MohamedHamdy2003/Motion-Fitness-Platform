@@ -5,9 +5,6 @@
     if (saved === 'dark') {
       document.documentElement.dataset.theme = 'dark';
       if (meta) meta.setAttribute('content', '#0f1019');
-    } else if (saved === 'classic') {
-      delete document.documentElement.dataset.theme;
-      if (meta) meta.setAttribute('content', '#008657');
     } else {
       document.documentElement.dataset.theme = 'lime';
       if (meta) meta.setAttribute('content', '#f6f8f7');
