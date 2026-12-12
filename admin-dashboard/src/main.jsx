@@ -34,6 +34,7 @@ import {
   Menu,
   Minimize2,
   Plus,
+  ShieldAlert,
   Sparkles,
   Users,
   Utensils,
@@ -107,6 +108,9 @@ function lazyWithReload(factory) {
   );
 }
 
+const AllergensStudio = lazyWithReload(() =>
+  import('./AllergensStudio').then((m) => ({ default: m.AllergensStudio })),
+);
 const AnalyticsStudio = lazyWithReload(() =>
   import('./AnalyticsStudio').then((m) => ({ default: m.AnalyticsStudio })),
 );
@@ -205,6 +209,14 @@ const sections = [
     Icon: Wheat,
     intro:
       'إدارة المكونات الموثقة ومسببات الحساسية لفحص أمان الوجبات تلقائياً.',
+  },
+  {
+    key: 'allergens',
+    label: 'مسببات الحساسية',
+    singular: 'مسبب حساسية',
+    Icon: ShieldAlert,
+    intro:
+      'إدارة مسببات الحساسية المتاحة للمتدربين وربطها مباشرةً بالمكونات الغذائية.',
   },
   {
     key: 'matching',
@@ -335,6 +347,7 @@ const studioOnlySections = new Set([
   'analytics',
   'users',
   'videos',
+  'allergens',
   'matching',
   'support',
 ]);
@@ -910,6 +923,11 @@ function App() {
                 <VideosStudio
                   api={session.api}
                   realtimeTick={revisions.videos || 0}
+                />
+              ) : section.key === 'allergens' ? (
+                <AllergensStudio
+                  api={session.api}
+                  realtimeTick={revisions.allergens || 0}
                 />
               ) : section.key === 'matching' ? (
                 <MatchingStudio

@@ -383,8 +383,11 @@ const SCHEDULED_MEAL_ITEM_EXAMPLE = {
   groupVersionId: UUID_2,
   foodId: UUID_4,
   foodVersionId: UUID_4,
-  foodTitle: 'Grilled Chicken Breast',
-  preparation: 'Grilled',
+  foodTitle: 'Roasted Chicken Breast',
+  foodDescription:
+    'Skinless roasted chicken breast meat, lean and rich in high-quality protein.',
+  preparation:
+    'Trim fat and skin, then roast in the oven until cooked through.',
   preparationState: 'COOKED',
   prepMinutes: 15,
   exchangeUnits: 2,
@@ -1627,7 +1630,9 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
             food_version_id: UUID_3,
             portion_g_per_unit: '75.00',
             display_portion: '150 g cooked',
-            food_title: 'Grilled Chicken Breast',
+            food_title: 'Roasted Chicken Breast',
+            food_description:
+              'Skinless roasted chicken breast meat, lean and rich in high-quality protein.',
           },
         ],
       },
@@ -2278,7 +2283,9 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
               memberId: UUID_1,
               foodId: UUID_2,
               foodVersionId: UUID_2,
-              foodTitle: 'Grilled Salmon Fillet',
+              foodTitle: 'Cooked Wild Atlantic Salmon',
+              foodDescription:
+                'Wild Atlantic salmon cooked with dry heat, rich in protein and omega-3 fatty acids.',
               exchangeUnits: 2,
               portionG: 140,
               displayPortion: '140 g cooked',
@@ -2337,10 +2344,13 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           groupVersionId: UUID_2,
           foodId: UUID_1,
           foodVersionId: UUID_1,
-          foodTitle: 'Lean Beef Tenderloin',
-          preparation: 'Grilled',
-          preparationState: 'COOKED',
-          prepMinutes: 15,
+          foodTitle: 'Canned Light Tuna',
+          foodDescription:
+            'Light tuna packed in water without added salt, drained and ready to eat.',
+          preparation:
+            'Open the can and drain the water thoroughly before serving.',
+          preparationState: 'READY_TO_EAT',
+          prepMinutes: 0,
           exchangeUnits: 2,
           portionGPerUnit: 70,
           portionG: 140,
@@ -3898,13 +3908,54 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
   },
 
   // ADMIN LOOKUPS
-  'POST /admin/lookups/:table': {
-    description: 'Lookup value created',
+  'GET /admin/lookups/:table': {
+    description:
+      'All lookup values (active and inactive); allergens also include linked non-archived ingredient counts and details',
     example: {
-      code: 'ADVANCED_PLUS',
-      label: 'Advanced Plus',
-      display_order: 4,
+      items: [
+        {
+          code: 'FISH',
+          label: 'Fish',
+          display_order: 7,
+          active: true,
+          ingredient_count: 2,
+          ingredient_ids: [UUID_1, UUID_2],
+          ingredients: [
+            {
+              id: UUID_1,
+              slug: 'tuna',
+              title: 'Light Tuna',
+              verification_status: 'VERIFIED',
+            },
+            {
+              id: UUID_2,
+              slug: 'salmon',
+              title: 'Wild Atlantic Salmon',
+              verification_status: 'VERIFIED',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  'POST /admin/lookups/:table': {
+    description:
+      'Lookup value created (allergens also return linked ingredient_count, ingredient_ids, and ingredients)',
+    example: {
+      code: 'GLUTEN',
+      label: 'Gluten',
+      display_order: 10,
       active: true,
+      ingredient_count: 1,
+      ingredient_ids: [UUID_1],
+      ingredients: [
+        {
+          id: UUID_1,
+          slug: 'oats',
+          title: 'Rolled Oats',
+          verification_status: 'VERIFIED',
+        },
+      ],
     },
     errors: {
       '409': {
@@ -3914,15 +3965,34 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           'A lookup value with this code already exists.',
         ),
       },
+      '422': {
+        description:
+          'One or more linked ingredients are unavailable or archived',
+        example: apiErrorExample(
+          'INGREDIENT_UNAVAILABLE',
+          'One or more selected ingredients do not exist or are archived.',
+        ),
+      },
     },
   },
   'PATCH /admin/lookups/:table/:code': {
-    description: 'Lookup value updated',
+    description:
+      'Lookup value updated (allergens also sync optional ingredient_ids and return linked ingredients)',
     example: {
-      code: 'ADVANCED_PLUS',
-      label: 'Elite / Advanced Plus',
-      display_order: 4,
+      code: 'GLUTEN',
+      label: 'Gluten (Grains)',
+      display_order: 10,
       active: true,
+      ingredient_count: 1,
+      ingredient_ids: [UUID_1],
+      ingredients: [
+        {
+          id: UUID_1,
+          slug: 'oats',
+          title: 'Rolled Oats',
+          verification_status: 'VERIFIED',
+        },
+      ],
     },
   },
   'DELETE /admin/lookups/:table/:code': {
