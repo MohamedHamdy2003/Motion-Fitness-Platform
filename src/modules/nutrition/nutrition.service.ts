@@ -17,6 +17,7 @@ type RawFoodMetadata = {
   foodId: string;
   foodVersionId: string;
   foodTitle: string;
+  foodDescription: string | null;
   preparation: string | null;
   preparationState: string | null;
   prepMinutes: number | null;
@@ -187,6 +188,7 @@ export class UserNutritionService {
       `SELECT fv.id AS "foodVersionId",
               fv.food_id AS "foodId",
               fv.content->>'title' AS "foodTitle",
+              NULLIF(btrim(COALESCE(fv.content->>'description', '')), '') AS "foodDescription",
               fv.content->>'preparation' AS preparation,
               fv.content->>'preparationState' AS "preparationState",
               (fv.content->>'prepMinutes')::numeric AS "prepMinutes",
@@ -755,6 +757,7 @@ export class UserNutritionService {
           foodId: food.foodId,
           foodVersionId: row.foodVersionId,
           foodTitle: food.foodTitle,
+          foodDescription: food.foodDescription,
           preparation: food.preparation,
           preparationState: food.preparationState,
           prepMinutes: food.prepMinutes,
@@ -1052,6 +1055,7 @@ export class UserNutritionService {
         foodId: food.foodId,
         foodVersionId: member.foodVersionId,
         foodTitle: food.foodTitle,
+        foodDescription: food.foodDescription,
         preparation: food.preparation,
         preparationState: food.preparationState,
         prepMinutes: food.prepMinutes,
@@ -1294,6 +1298,7 @@ export class UserNutritionService {
           foodId: food.foodId,
           foodVersionId: row.foodVersionId,
           foodTitle: food.foodTitle,
+          foodDescription: food.foodDescription,
           exchangeUnits: Number(row.exchangeUnits),
           portionG,
           displayPortion: row.displayPortion,

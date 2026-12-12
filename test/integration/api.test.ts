@@ -3915,6 +3915,8 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       (i: { isBlocked: boolean }) => i.isBlocked,
     );
     expect(yogurtItem).toBeDefined();
+    expect(yogurtItem.foodTitle).toBe('Plain Nonfat Greek Yogurt');
+    expect(yogurtItem.foodDescription).toBeTruthy();
     expect(yogurtItem.matchedAllergens).toEqual(['MILK']);
     expect(breakfast.status).toBe('PENDING');
 
@@ -3925,6 +3927,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(itemAlts.body.status).toBe('AVAILABLE');
     expect(itemAlts.body.items.length).toBeGreaterThan(0);
+    expect(itemAlts.body.items[0].foodDescription).toBeTruthy();
 
     // Swap the yogurt item with the first safe alternative
     const swappedMeal = await api
@@ -3945,6 +3948,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(mealAlts.body.status).toBe('AVAILABLE');
     expect(mealAlts.body.items.length).toBeGreaterThan(0);
+    expect(mealAlts.body.items[0].items[0].foodDescription).toBeTruthy();
 
     // Swap whole breakfast meal before any item is completed
     const wholeSwapped = await api
@@ -5121,5 +5125,125 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .send({ token: sharedToken });
     expect(del2.status, del2.text).toBe(200);
     expect(del2.body).toEqual({ removed: false });
+  });
+
+  it('manages admin allergens with linked ingredients multi-select sync and soft deactivation', async () => {
+    const admin = await register('allergens-admin@example.test');
+    const headers = bearer(admin.accessToken);
+    await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [
+      admin.user.id,
+    ]);
+
+    const ingA = await api
+      .post(prefix + '/admin/ingredients')
+      .set(headers)
+      .send({
+        slug: 'allergen-test-oats',
+        content: {
+          title: 'Test Oats',
+          dietaryTags: ['CARBOHYDRATE'],
+          allergenCodes: [],
+          verificationStatus: 'VERIFIED',
+        },
+      })
+      .expect(201);
+    const ingB = await api
+      .post(prefix + '/admin/ingredients')
+      .set(headers)
+      .send({
+        slug: 'allergen-test-barley',
+        content: {
+          title: 'Test Barley',
+          dietaryTags: ['CARBOHYDRATE'],
+          allergenCodes: [],
+          verificationStatus: 'VERIFIED',
+        },
+      })
+      .expect(201);
+
+    // Reject ingredient_ids on non-allergens lookup table
+    await api
+      .post(prefix + '/admin/lookups/fitness-levels')
+      .set(headers)
+      .send({
+        code: 'PRO_LEVEL',
+        label: 'Pro',
+        display_order: 99,
+        ingredient_ids: [ingA.body.id],
+      })
+      .expect(400);
+
+    // Create allergen with linked ingredient
+    const created = await api
+      .post(prefix + '/admin/lookups/allergens')
+      .set(headers)
+      .send({
+        code: 'GLUTEN',
+        label: 'Gluten',
+        display_order: 50,
+        ingredient_ids: [ingA.body.id],
+      })
+      .expect(201);
+    expect(created.body.code).toBe('GLUTEN');
+    expect(created.body.ingredient_count).toBe(1);
+    expect(created.body.ingredient_ids).toEqual([ingA.body.id]);
+
+    // Ingredient endpoint reflects the linked allergen immediately
+    const fetchedIngA = await api
+      .get(prefix + '/admin/ingredients/' + ingA.body.id)
+      .set(headers)
+      .expect(200);
+    expect(fetchedIngA.body.allergen_codes).toContain('GLUTEN');
+    expect(fetchedIngA.body.metadata_version).toBe(2);
+
+    // Update allergen: swap linked ingredients from ingA to ingB
+    const updated = await api
+      .patch(prefix + '/admin/lookups/allergens/GLUTEN')
+      .set(headers)
+      .send({
+        label: 'Gluten Grains',
+        ingredient_ids: [ingB.body.id],
+      })
+      .expect(200);
+    expect(updated.body.label).toBe('Gluten Grains');
+    expect(updated.body.ingredient_ids).toEqual([ingB.body.id]);
+    expect(updated.body.ingredient_count).toBe(1);
+
+    // Also allow PATCH with only ingredient_ids (unlink all)
+    const cleared = await api
+      .patch(prefix + '/admin/lookups/allergens/GLUTEN')
+      .set(headers)
+      .send({ ingredient_ids: [] })
+      .expect(200);
+    expect(cleared.body.ingredient_count).toBe(0);
+    expect(cleared.body.ingredient_ids).toEqual([]);
+
+    // Soft-deactivate allergen -> hidden from public /references/allergens, still visible in /admin/lookups/allergens
+    await api
+      .delete(prefix + '/admin/lookups/allergens/GLUTEN')
+      .set(headers)
+      .expect(200);
+    const pubList = await api.get(prefix + '/references/allergens').expect(200);
+    expect(
+      pubList.body.items.some((a: { code: string }) => a.code === 'GLUTEN'),
+    ).toBe(false);
+
+    const adminList = await api
+      .get(prefix + '/admin/lookups/allergens')
+      .set(headers)
+      .expect(200);
+    const glutenAdmin = adminList.body.items.find(
+      (a: { code: string }) => a.code === 'GLUTEN',
+    );
+    expect(glutenAdmin).toBeDefined();
+    expect(glutenAdmin.active).toBe(false);
+
+    // Re-activate
+    const reactivated = await api
+      .patch(prefix + '/admin/lookups/allergens/GLUTEN')
+      .set(headers)
+      .send({ active: true })
+      .expect(200);
+    expect(reactivated.body.active).toBe(true);
   });
 });

@@ -2141,11 +2141,40 @@ const ROUTES: RouteDoc[] = [
 
   // 10. Admin — Reference Lookups
   {
+    method: 'get',
+    path: '/admin/lookups/:table',
+    audience: 'admin',
+    tag: '10. Admin — Reference Lookups',
+    summary:
+      'List all entries (active and inactive) in a reference lookup table; for allergens also includes linked non-archived ingredients',
+    auth: 'bearer',
+    params: [
+      {
+        name: 'table',
+        in: 'path',
+        required: true,
+        description: 'Lookup table key',
+        schema: {
+          type: 'string',
+          enum: [
+            'roles',
+            'genders',
+            'primary-goals',
+            'fitness-levels',
+            'allergens',
+            'body-areas-injuries',
+          ],
+        },
+      },
+    ],
+  },
+  {
     method: 'post',
     path: '/admin/lookups/:table',
     audience: 'admin',
     tag: '10. Admin — Reference Lookups',
-    summary: 'Add an entry to a configurable reference lookup table',
+    summary:
+      'Add an entry to a configurable reference lookup table (allergens optionally accept ingredient_ids to link immediately)',
     auth: 'bearer',
     successStatus: 201,
     params: [
@@ -2172,7 +2201,8 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/lookups/:table/:code',
     audience: 'admin',
     tag: '10. Admin — Reference Lookups',
-    summary: 'Update a reference lookup entry',
+    summary:
+      'Update a reference lookup entry (allergens optionally accept ingredient_ids to sync linked ingredients)',
     auth: 'bearer',
     params: [
       {

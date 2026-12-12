@@ -6,7 +6,8 @@
       "id": "1e38aee8-a1ba-5e71-8ff4-ece25de7a5ef",
       "slug": "chicken",
       "content": {
-        "title": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
+        "title": "Chicken Breast",
+        "description": "Skinless chicken breast meat, a lean high-protein staple.",
         "dietaryTags": ["LEAN_PROTEIN"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -16,7 +17,8 @@
       "id": "e817a90f-150d-58cf-a6f3-91f92a491a74",
       "slug": "tuna",
       "content": {
-        "title": "Fish, tuna, light, canned in water, without salt, drained solids",
+        "title": "Light Tuna",
+        "description": "Lean light tuna fish rich in protein and low in fat.",
         "dietaryTags": ["LEAN_PROTEIN"],
         "allergenCodes": ["FISH"],
         "verificationStatus": "UNKNOWN"
@@ -26,7 +28,8 @@
       "id": "c61c6a51-9984-55c1-b59d-d271c5b39dee",
       "slug": "egg",
       "content": {
-        "title": "Egg, whole, cooked, hard-boiled",
+        "title": "Whole Egg",
+        "description": "Whole chicken egg providing complete protein and healthy fats.",
         "dietaryTags": ["PROTEIN"],
         "allergenCodes": ["EGG"],
         "verificationStatus": "UNKNOWN"
@@ -36,7 +39,8 @@
       "id": "4b70ee7c-1fbb-53d2-963f-2c6afb28b87c",
       "slug": "greek-yogurt",
       "content": {
-        "title": "Yogurt, Greek, plain, nonfat (Includes foods for USDA's Food Distribution Program)",
+        "title": "Nonfat Greek Yogurt",
+        "description": "Plain, fat-free strained Greek yogurt high in protein.",
         "dietaryTags": ["LEAN_PROTEIN"],
         "allergenCodes": ["MILK"],
         "verificationStatus": "UNKNOWN"
@@ -46,7 +50,8 @@
       "id": "ce67c119-4b38-54bc-91ba-9766f9517d3e",
       "slug": "tofu",
       "content": {
-        "title": "Tofu, firm, prepared with calcium sulfate and magnesium chloride (nigari)",
+        "title": "Firm Tofu",
+        "description": "Plant-based firm soy curd set with calcium sulfate and nigari.",
         "dietaryTags": ["PLANT_PROTEIN"],
         "allergenCodes": ["SOY"],
         "verificationStatus": "UNKNOWN"
@@ -56,7 +61,8 @@
       "id": "8ac7d5d9-2004-5dc8-9f0f-bdcc50c73ffc",
       "slug": "salmon",
       "content": {
-        "title": "Fish, salmon, Atlantic, wild, cooked, dry heat",
+        "title": "Wild Atlantic Salmon",
+        "description": "Wild-caught Atlantic salmon naturally rich in protein and omega-3 fats.",
         "dietaryTags": ["PROTEIN"],
         "allergenCodes": ["FISH"],
         "verificationStatus": "UNKNOWN"
@@ -66,7 +72,8 @@
       "id": "ea8d080c-4f5b-5c7b-9ffd-07ca3abfcc17",
       "slug": "brown-rice",
       "content": {
-        "title": "Rice, brown, long-grain, cooked (Includes foods for USDA's Food Distribution Program)",
+        "title": "Brown Rice",
+        "description": "Whole long-grain brown rice providing complex carbohydrates.",
         "dietaryTags": ["CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -76,7 +83,8 @@
       "id": "4e6e5ef7-6609-550f-a8fa-da5ec9501e6f",
       "slug": "quinoa",
       "content": {
-        "title": "Quinoa, cooked",
+        "title": "Quinoa",
+        "description": "Whole-grain quinoa seed containing complex carbs and plant protein.",
         "dietaryTags": ["CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -86,7 +94,8 @@
       "id": "b78dca8b-70dd-5850-921a-fa9952bbcc84",
       "slug": "oats",
       "content": {
-        "title": "Cereals, oats, regular and quick, not fortified, dry",
+        "title": "Rolled Oats",
+        "description": "Unfortified regular or quick whole rolled oats.",
         "dietaryTags": ["CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -96,7 +105,8 @@
       "id": "edaaad93-74c6-55c2-bb97-f609a79efb05",
       "slug": "sweet-potato",
       "content": {
-        "title": "Sweet potato, cooked, baked in skin, flesh, with salt",
+        "title": "Sweet Potato",
+        "description": "Nutrient-dense sweet potato rich in complex carbohydrates and fiber.",
         "dietaryTags": ["CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -106,7 +116,8 @@
       "id": "8db85e70-d886-5b5f-9cc9-ebc1c168570a",
       "slug": "potato",
       "content": {
-        "title": "Potatoes, baked, flesh and skin, without salt",
+        "title": "Potato",
+        "description": "Whole white potato providing clean complex carbohydrates and potassium.",
         "dietaryTags": ["CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -116,7 +127,8 @@
       "id": "cc77d959-aa0b-5e03-835d-a24f8758e42d",
       "slug": "banana",
       "content": {
-        "title": "Bananas, raw",
+        "title": "Banana",
+        "description": "Fresh raw banana providing quick natural carbohydrates and potassium.",
         "dietaryTags": ["CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -126,7 +138,8 @@
       "id": "f2f4ad10-4f45-57a6-b049-1dc93908ab4e",
       "slug": "lentils",
       "content": {
-        "title": "Lentils, mature seeds, cooked, boiled, without salt",
+        "title": "Lentils",
+        "description": "Mature lentil seeds high in plant protein and dietary fiber.",
         "dietaryTags": ["PROTEIN", "CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -136,7 +149,8 @@
       "id": "7c3fb5c4-aa81-5439-a077-691e8c577855",
       "slug": "black-beans",
       "content": {
-        "title": "Beans, black, mature seeds, cooked, boiled, without salt",
+        "title": "Black Beans",
+        "description": "Mature black bean seeds rich in fiber and plant-based protein.",
         "dietaryTags": ["PROTEIN", "CARBOHYDRATE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -146,7 +160,8 @@
       "id": "51504294-d82f-5bef-8036-2c6350f16103",
       "slug": "broccoli",
       "content": {
-        "title": "Broccoli, cooked, boiled, drained, without salt",
+        "title": "Broccoli",
+        "description": "Green cruciferous vegetable low in calories and rich in micronutrients.",
         "dietaryTags": ["VEGETABLE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -156,7 +171,8 @@
       "id": "f0202520-98bb-58c9-a48c-0eae9f2a326b",
       "slug": "spinach",
       "content": {
-        "title": "Spinach, cooked, boiled, drained, without salt",
+        "title": "Spinach",
+        "description": "Leafy green spinach rich in iron, fiber, and micronutrients.",
         "dietaryTags": ["VEGETABLE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -166,7 +182,8 @@
       "id": "b1c07307-10e2-5da9-985d-8c0c7bfd0213",
       "slug": "carrots",
       "content": {
-        "title": "Carrots, cooked, boiled, drained, without salt",
+        "title": "Carrots",
+        "description": "Root vegetable naturally sweet and rich in beta-carotene and fiber.",
         "dietaryTags": ["VEGETABLE"],
         "allergenCodes": [],
         "verificationStatus": "UNKNOWN"
@@ -179,8 +196,9 @@
       "id": "89fb3cbe-1ee0-586d-a1b3-efd277f870f5",
       "slug": "chicken-breast-roasted",
       "content": {
-        "title": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
-        "preparation": "Chicken, broilers or fryers, breast, meat only, cooked, roasted",
+        "title": "Roasted Chicken Breast",
+        "description": "Skinless roasted chicken breast meat, lean and rich in high-quality protein.",
+        "preparation": "Trim fat and skin, then roast in the oven until cooked through.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 165,
@@ -206,8 +224,9 @@
       "id": "324b6bf4-4781-5a40-9631-dc7a7922dfd7",
       "slug": "canned-light-tuna",
       "content": {
-        "title": "Fish, tuna, light, canned in water, without salt, drained solids",
-        "preparation": "Fish, tuna, light, canned in water, without salt, drained solids",
+        "title": "Canned Light Tuna",
+        "description": "Light tuna packed in water without added salt, drained and ready to eat.",
+        "preparation": "Open the can and drain the water thoroughly before serving.",
         "preparationState": "READY_TO_EAT",
         "prepMinutes": 0,
         "energyKcal100g": 116,
@@ -233,8 +252,9 @@
       "id": "a1ba2e9f-d4ac-5494-8840-d3224185bf04",
       "slug": "hard-boiled-egg",
       "content": {
-        "title": "Egg, whole, cooked, hard-boiled",
-        "preparation": "Egg, whole, cooked, hard-boiled",
+        "title": "Hard-Boiled Egg",
+        "description": "Whole hard-boiled egg offering complete protein and essential micronutrients.",
+        "preparation": "Boil whole eggs in water for 9 to 10 minutes, then cool and peel.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 155,
@@ -260,8 +280,9 @@
       "id": "666c6a69-f8c6-5084-99d0-17979f3dc24f",
       "slug": "plain-nonfat-greek-yogurt",
       "content": {
-        "title": "Yogurt, Greek, plain, nonfat (Includes foods for USDA's Food Distribution Program)",
-        "preparation": "Yogurt, Greek, plain, nonfat (Includes foods for USDA's Food Distribution Program)",
+        "title": "Plain Nonfat Greek Yogurt",
+        "description": "Unsweetened fat-free Greek yogurt with a thick texture and high protein content.",
+        "preparation": "Serve chilled straight from the container as a ready-to-eat dairy option.",
         "preparationState": "READY_TO_EAT",
         "prepMinutes": 0,
         "energyKcal100g": 59.0,
@@ -287,8 +308,9 @@
       "id": "b8d2f2dc-bcfa-542f-8b6d-0195eaf2176b",
       "slug": "firm-tofu",
       "content": {
-        "title": "Tofu, firm, prepared with calcium sulfate and magnesium chloride (nigari)",
-        "preparation": "Tofu, firm, prepared with calcium sulfate and magnesium chloride (nigari)",
+        "title": "Firm Tofu",
+        "description": "Firm soy tofu set with calcium sulfate and nigari, rich in plant protein.",
+        "preparation": "Drain excess liquid, press lightly, and slice or cube as ready-to-eat.",
         "preparationState": "READY_TO_EAT",
         "prepMinutes": 0,
         "energyKcal100g": 78.0,
@@ -314,8 +336,9 @@
       "id": "1546593a-04a8-5ad7-b451-94305ccaef57",
       "slug": "wild-atlantic-salmon-cooked",
       "content": {
-        "title": "Fish, salmon, Atlantic, wild, cooked, dry heat",
-        "preparation": "Fish, salmon, Atlantic, wild, cooked, dry heat",
+        "title": "Cooked Wild Atlantic Salmon",
+        "description": "Wild Atlantic salmon cooked with dry heat, rich in protein and omega-3 fatty acids.",
+        "preparation": "Bake or broil with dry heat until the fish flakes easily with a fork.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 182,
@@ -341,8 +364,9 @@
       "id": "9a946491-5451-5d4b-b48e-e9008df2a9bc",
       "slug": "brown-rice-cooked",
       "content": {
-        "title": "Rice, brown, long-grain, cooked (Includes foods for USDA's Food Distribution Program)",
-        "preparation": "Rice, brown, long-grain, cooked (Includes foods for USDA's Food Distribution Program)",
+        "title": "Cooked Brown Rice",
+        "description": "Cooked long-grain brown rice providing steady complex carbohydrates and fiber.",
+        "preparation": "Rinse well and simmer in water until tender and all liquid is absorbed.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 123,
@@ -368,8 +392,9 @@
       "id": "46980197-6e9b-5d10-8b18-1e5dd86365cf",
       "slug": "quinoa-cooked",
       "content": {
-        "title": "Quinoa, cooked",
-        "preparation": "Quinoa, cooked",
+        "title": "Cooked Quinoa",
+        "description": "Fluffy cooked quinoa offering complex carbohydrates, fiber, and complete plant protein.",
+        "preparation": "Rinse thoroughly and simmer in water for 15 minutes until fluffy.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 120,
@@ -395,8 +420,9 @@
       "id": "ee6a8748-5bb6-5f27-b6b4-084237e1a8ce",
       "slug": "rolled-oats-dry",
       "content": {
-        "title": "Cereals, oats, regular and quick, not fortified, dry",
-        "preparation": "Cereals, oats, regular and quick, not fortified, dry",
+        "title": "Dry Rolled Oats",
+        "description": "Unfortified dry regular or quick rolled oats rich in soluble fiber and complex carbs.",
+        "preparation": "Measure dry oats before soaking overnight or cooking with water or milk.",
         "preparationState": "RAW",
         "prepMinutes": 0,
         "energyKcal100g": 379,
@@ -422,8 +448,9 @@
       "id": "ef7d0bc0-2140-51c9-9cda-176758c93ded",
       "slug": "sweet-potato-baked",
       "content": {
-        "title": "Sweet potato, cooked, baked in skin, flesh, with salt",
-        "preparation": "Sweet potato, cooked, baked in skin, flesh, with salt",
+        "title": "Baked Sweet Potato",
+        "description": "Tender sweet potato flesh baked in its skin with a light pinch of salt.",
+        "preparation": "Wash, pierce the skin, bake until soft, and serve the cooked flesh with a pinch of salt.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 90.0,
@@ -449,8 +476,9 @@
       "id": "26075c9f-740d-59c3-8f63-bc287c9c57d9",
       "slug": "potato-baked",
       "content": {
-        "title": "Potatoes, baked, flesh and skin, without salt",
-        "preparation": "Potatoes, baked, flesh and skin, without salt",
+        "title": "Baked Potato",
+        "description": "Whole potato baked with flesh and skin intact, prepared without added salt.",
+        "preparation": "Scrub clean, pierce the skin, and bake whole without salt until fork-tender.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 93.0,
@@ -476,8 +504,9 @@
       "id": "475441e5-e0d2-5a36-b1a8-53e604ff46d2",
       "slug": "banana-raw",
       "content": {
-        "title": "Bananas, raw",
-        "preparation": "Bananas, raw",
+        "title": "Banana",
+        "description": "Fresh raw banana offering quick-digesting natural carbohydrates and potassium.",
+        "preparation": "Peel and eat fresh as a raw, ready-to-eat fruit.",
         "preparationState": "RAW",
         "prepMinutes": 0,
         "energyKcal100g": 89.0,
@@ -503,8 +532,9 @@
       "id": "d1c9dd5f-3b8b-528e-92d4-22d11c85a02f",
       "slug": "lentils-cooked",
       "content": {
-        "title": "Lentils, mature seeds, cooked, boiled, without salt",
-        "preparation": "Lentils, mature seeds, cooked, boiled, without salt",
+        "title": "Cooked Lentils",
+        "description": "Mature lentils boiled without added salt, high in plant protein and dietary fiber.",
+        "preparation": "Rinse well and boil in unsalted water for 20 to 25 minutes until tender.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 116,
@@ -530,8 +560,9 @@
       "id": "54d158a7-b3c9-5557-9130-a184dbb8b094",
       "slug": "black-beans-cooked",
       "content": {
-        "title": "Beans, black, mature seeds, cooked, boiled, without salt",
-        "preparation": "Beans, black, mature seeds, cooked, boiled, without salt",
+        "title": "Cooked Black Beans",
+        "description": "Mature black beans boiled without added salt, packed with fiber and plant protein.",
+        "preparation": "Soak if dry, then boil in unsalted water until soft and drain before serving.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 132,
@@ -557,8 +588,9 @@
       "id": "84fad51a-8666-5330-9250-c629010b521b",
       "slug": "broccoli-cooked",
       "content": {
-        "title": "Broccoli, cooked, boiled, drained, without salt",
-        "preparation": "Broccoli, cooked, boiled, drained, without salt",
+        "title": "Cooked Broccoli",
+        "description": "Boiled and drained broccoli florets prepared without added salt, low in calories.",
+        "preparation": "Boil florets in unsalted water for 4 to 5 minutes until tender-crisp, then drain.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 35.0,
@@ -584,8 +616,9 @@
       "id": "98dccdb9-f0aa-5503-ba30-d9ebb6db25bb",
       "slug": "spinach-cooked",
       "content": {
-        "title": "Spinach, cooked, boiled, drained, without salt",
-        "preparation": "Spinach, cooked, boiled, drained, without salt",
+        "title": "Cooked Spinach",
+        "description": "Boiled and drained leafy spinach prepared without added salt, low in calories and nutrient-dense.",
+        "preparation": "Boil washed spinach briefly in unsalted water until wilted, then drain well.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 23.0,
@@ -611,8 +644,9 @@
       "id": "0a43f62d-df6b-5770-b1d2-925c59ccd518",
       "slug": "carrots-cooked",
       "content": {
-        "title": "Carrots, cooked, boiled, drained, without salt",
-        "preparation": "Carrots, cooked, boiled, drained, without salt",
+        "title": "Cooked Carrots",
+        "description": "Boiled and drained carrots prepared without added salt, light and rich in fiber.",
+        "preparation": "Slice and boil in unsalted water for 6 to 8 minutes until tender, then drain.",
         "preparationState": "COOKED",
         "prepMinutes": 0,
         "energyKcal100g": 35.0,
