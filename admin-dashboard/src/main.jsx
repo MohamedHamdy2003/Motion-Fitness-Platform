@@ -27,7 +27,6 @@ import {
   Dumbbell,
   Film,
   FolderKanban,
-  HelpCircle,
   KeyRound,
   Layers3,
   Maximize2,
@@ -123,9 +122,6 @@ const MatchingStudio = lazyWithReload(() =>
 const ProgramEditor = lazyWithReload(() =>
   import('./ProgramEditor').then((m) => ({ default: m.ProgramEditor })),
 );
-const SupportStudio = lazyWithReload(() =>
-  import('./SupportStudio').then((m) => ({ default: m.SupportStudio })),
-);
 const UsersStudio = lazyWithReload(() =>
   import('./UsersStudio').then((m) => ({ default: m.UsersStudio })),
 );
@@ -148,7 +144,7 @@ const sections = [
     singular: 'متدرب',
     Icon: Users,
     intro:
-      'تحليلات المتدربين، قمع التحويل والالتزام، وإدارة حسابات المتدربين المسجّلين وبرامجهم النشطة.',
+      'تحليلات المتدربين والأهداف والبرامج الأكثر طلباً، وإدارة حسابات المتدربين المسجّلين.',
   },
   {
     key: 'programs',
@@ -225,14 +221,6 @@ const sections = [
     Icon: Sparkles,
     intro:
       'ضبط قواعد المطابقة ومراجعتها بالذكاء الاصطناعي واختبار اختيار البرامج عبر المحاكي التفاعلي.',
-  },
-  {
-    key: 'support',
-    label: 'الأسئلة الشائعة والوثائق',
-    singular: 'وثيقة',
-    Icon: HelpCircle,
-    intro:
-      'إدارة الأسئلة الشائعة ونسخ الشروط والأحكام وسياسة الخصوصية باللغتين.',
   },
 ];
 
@@ -349,7 +337,6 @@ const studioOnlySections = new Set([
   'videos',
   'allergens',
   'matching',
-  'support',
 ]);
 
 function formatTodayCairo() {
@@ -419,8 +406,7 @@ function clearRoutePath() {
 const THEME_STORAGE_KEY = 'motion.admin.theme.v2';
 
 function normalizeTheme(value) {
-  if (value === 'dark' || value === 'lime' || value === 'classic') return value;
-  return 'lime';
+  return value === 'dark' ? 'dark' : 'lime';
 }
 
 function readInitialTheme() {
@@ -433,17 +419,10 @@ function readInitialTheme() {
 
 function applyTheme(theme) {
   const safe = normalizeTheme(theme);
-  if (safe === 'classic') {
-    delete document.documentElement.dataset.theme;
-  } else {
-    document.documentElement.dataset.theme = safe;
-  }
+  document.documentElement.dataset.theme = safe;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute(
-      'content',
-      safe === 'dark' ? '#0f1019' : safe === 'lime' ? '#f6f8f7' : '#008657',
-    );
+    meta.setAttribute('content', safe === 'dark' ? '#0f1019' : '#f6f8f7');
   }
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, safe);
@@ -934,11 +913,6 @@ function App() {
                   api={session.api}
                   onDirty={setDirty}
                   realtimeTick={revisions.matching || 0}
-                />
-              ) : section.key === 'support' ? (
-                <SupportStudio
-                  api={session.api}
-                  realtimeTick={revisions.support || 0}
                 />
               ) : navigatingEditor ? (
                 section.key === 'programs' ? (

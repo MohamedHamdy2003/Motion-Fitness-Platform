@@ -173,7 +173,7 @@ fieldset,
 .text-button,
 .back-link,
 .logout,
-.theme-toggle,
+.theme-orb,
 .sidebar nav button {
   transition:
     background-color var(--motion-fast) var(--ease-out),
@@ -607,92 +607,90 @@ fieldset,
 }
 
 /* =========================================================
-   3-STAGE ANIMATED THEME SWITCHER (CLASSIC / MOTION LIME / FIGMA DARK)
+   ICON-ONLY THEME TOGGLE (MOTION LIGHT / MOTION DARK)
    ========================================================= */
-.theme-switcher {
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: center;
-  padding: 4px;
-  border-radius: 13px;
-  background: var(--surface-seg);
-  border: 1px solid var(--brand-border);
-  direction: ltr;
-  isolation: isolate;
+.theme-toggle-wrap {
+  display: flex;
+  justify-content: center;
 }
 
-.theme-switcher-thumb {
+.theme-toggle-pill {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--brand-border);
+  background: var(--surface-seg);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
+  direction: ltr;
+  isolation: isolate;
+  cursor: pointer;
+  transition:
+    border-color 200ms var(--ease-out),
+    background-color 200ms var(--ease-out),
+    box-shadow 200ms var(--ease-out);
+}
+
+.theme-toggle-pill:hover {
+  border-color: var(--brand-border-accent);
+}
+
+.theme-toggle-pill:focus-visible {
+  outline: none;
+  border-color: var(--brand-focus);
+  box-shadow: var(--focus-ring);
+}
+
+.theme-toggle-thumb {
   position: absolute;
   top: 4px;
   bottom: 4px;
   left: 4px;
-  width: calc((100% - 8px) / 3);
-  border-radius: 9px;
+  width: calc((100% - 8px) / 2);
+  border-radius: 999px;
   background: var(--brand-primary);
   box-shadow: var(--primary-shadow);
   z-index: 0;
   transition:
-    transform 360ms var(--ease-spring),
-    background-color 240ms var(--ease-out),
-    box-shadow 240ms var(--ease-out);
+    transform 340ms var(--ease-spring),
+    background-color 220ms var(--ease-out),
+    box-shadow 220ms var(--ease-out);
 }
 
-.theme-switcher[data-stage='0'] .theme-switcher-thumb {
-  transform: translateX(0%);
-}
-
-.theme-switcher[data-stage='1'] .theme-switcher-thumb {
+.theme-toggle-pill.is-dark .theme-toggle-thumb {
   transform: translateX(100%);
 }
 
-.theme-switcher[data-stage='2'] .theme-switcher-thumb {
-  transform: translateX(200%);
-}
-
-.theme-stage-btn {
+.theme-toggle-slot {
   position: relative;
   z-index: 1;
-  min-height: 36px;
-  padding: 5px 4px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--brand-muted);
+  height: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
+  color: var(--brand-muted);
   transition:
     color 200ms var(--ease-out),
-    transform 180ms var(--ease-out);
+    transform 320ms var(--ease-spring);
 }
 
-.theme-stage-btn:hover:not([aria-checked='true']) {
-  color: var(--brand-text);
-}
-
-.theme-stage-btn[aria-checked='true'] {
+.theme-toggle-slot.is-active {
   color: var(--on-primary);
-  font-weight: 700;
 }
 
-.theme-stage-btn svg {
-  transition: transform 340ms var(--ease-spring);
+.theme-toggle-slot.is-active svg {
+  transform: scale(1.1) rotate(-10deg);
+  transition: transform 320ms var(--ease-spring);
 }
 
-.theme-stage-btn[aria-checked='true'] svg {
-  transform: scale(1.12) rotate(-8deg);
-}
-
-/* Compact cycling orb when sidebar is collapsed */
+/* Compact toggling orb when sidebar is collapsed */
 .theme-orb {
   min-height: 44px;
   width: 100%;
-  border-radius: 11px;
+  border-radius: 999px;
   border: 1px solid var(--brand-border);
   background: var(--surface-seg);
   color: var(--brand-primary-ink);
@@ -701,6 +699,7 @@ fieldset,
   justify-content: center;
   position: relative;
   overflow: hidden;
+  cursor: pointer;
   transition:
     background-color 200ms var(--ease-out),
     border-color 200ms var(--ease-out),
@@ -719,8 +718,8 @@ fieldset,
 .theme-orb-icon {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 999px;
   background: var(--brand-primary);
   color: var(--on-primary);
@@ -4873,7 +4872,7 @@ tbody tr:hover {
   .icon-button:active:not(:disabled),
   .text-button:active:not(:disabled),
   .sidebar nav button:active:not(:disabled),
-  .theme-toggle:active {
+  .theme-orb:active {
     scale: none;
   }
   .button.primary::after,
