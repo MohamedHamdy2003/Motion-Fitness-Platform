@@ -24,6 +24,7 @@ import { ProgramSoftDeleteColumns1793448039000 } from './migrations/179344803900
 import { LibraryVersionSoftDeleteAndGuards1793448040000 } from './migrations/1793448040000-LibraryVersionSoftDeleteAndGuards';
 import { RelationIndexesAndConstraints1793448041000 } from './migrations/1793448041000-RelationIndexesAndConstraints';
 import { CleanSeededFoodAndIngredientMetadata1793448042000 } from './migrations/1793448042000-CleanSeededFoodAndIngredientMetadata';
+import { UpgradeStoreCompliantLegalAndFaq1793448043000 } from './migrations/1793448043000-UpgradeStoreCompliantLegalAndFaq';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -116,6 +117,7 @@ export function databaseOptions(): DataSourceOptions {
       LibraryVersionSoftDeleteAndGuards1793448040000,
       RelationIndexesAndConstraints1793448041000,
       CleanSeededFoodAndIngredientMetadata1793448042000,
+      UpgradeStoreCompliantLegalAndFaq1793448043000,
     ],
     synchronize: false,
     migrationsRun: false,

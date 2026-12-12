@@ -13,7 +13,6 @@ import {
   Search,
   Sun,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   useCallback,
@@ -24,41 +23,24 @@ import {
   useState,
 } from 'react';
 
-const THEME_STAGES = [
-  {
-    key: 'classic',
-    label: 'أساسي',
-    title: 'الهوية الأساسية (فاتح)',
-    Icon: Sun,
-  },
-  {
-    key: 'lime',
-    label: 'موشن',
-    title: 'موشن الفسفوري (فاتح)',
-    Icon: Zap,
-  },
-  { key: 'dark', label: 'داكن', title: 'الوضع الداكن', Icon: Moon },
-];
-
 export function ThemeToggle({ theme, onSelectTheme, collapsed = false }) {
-  const stageIndex = Math.max(
-    0,
-    THEME_STAGES.findIndex((stage) => stage.key === theme),
-  );
-  const activeStage = THEME_STAGES[stageIndex] || THEME_STAGES[0];
-  const nextStage = THEME_STAGES[(stageIndex + 1) % THEME_STAGES.length];
+  const isDark = theme === 'dark';
+  const nextTheme = isDark ? 'lime' : 'dark';
+  const toggleLabel = isDark
+    ? 'التبديل إلى مظهر موشن الفاتح'
+    : 'التبديل إلى الوضع الداكن';
 
   if (collapsed) {
-    const ActiveIcon = activeStage.Icon;
+    const ActiveIcon = isDark ? Moon : Sun;
     return (
       <button
         type="button"
         className="theme-orb"
-        aria-label={`الثيم الحالي: ${activeStage.title}. اضغط للتبديل إلى ${nextStage.title}`}
-        title={`الثيم: ${activeStage.title} (اضغط للتبديل)`}
-        onClick={() => onSelectTheme(nextStage.key)}
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        onClick={() => onSelectTheme(nextTheme)}
       >
-        <span className="theme-orb-icon" key={activeStage.key}>
+        <span className="theme-orb-icon" key={theme}>
           <ActiveIcon size={15} strokeWidth={2.3} aria-hidden="true" />
         </span>
       </button>
@@ -66,31 +48,30 @@ export function ThemeToggle({ theme, onSelectTheme, collapsed = false }) {
   }
 
   return (
-    <div
-      className="theme-switcher"
-      role="radiogroup"
-      aria-label="اختيار مظهر لوحة التحكم"
-      data-stage={stageIndex}
-    >
-      <span className="theme-switcher-thumb" aria-hidden="true" />
-      {THEME_STAGES.map(({ key, label, title, Icon }) => {
-        const active = activeStage.key === key;
-        return (
-          <button
-            key={key}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            aria-label={title}
-            title={title}
-            className="theme-stage-btn"
-            onClick={() => onSelectTheme(key)}
-          >
-            <Icon size={14} strokeWidth={2.3} aria-hidden="true" />
-            <span>{label}</span>
-          </button>
-        );
-      })}
+    <div className="theme-toggle-wrap">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={isDark}
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        className={`theme-toggle-pill${isDark ? ' is-dark' : ''}`}
+        onClick={() => onSelectTheme(nextTheme)}
+      >
+        <span className="theme-toggle-thumb" aria-hidden="true" />
+        <span
+          className={`theme-toggle-slot${!isDark ? ' is-active' : ''}`}
+          aria-hidden="true"
+        >
+          <Sun size={16} strokeWidth={2.25} />
+        </span>
+        <span
+          className={`theme-toggle-slot${isDark ? ' is-active' : ''}`}
+          aria-hidden="true"
+        >
+          <Moon size={16} strokeWidth={2.25} />
+        </span>
+      </button>
     </div>
   );
 }
@@ -545,7 +526,7 @@ export function SideNav({
   const groups = [
     {
       title: 'المتابعة والعمليات',
-      keys: ['analytics', 'users', 'matching', 'support'],
+      keys: ['analytics', 'users', 'matching'],
     },
     {
       title: 'مكتبة التدريب والتغذية',
