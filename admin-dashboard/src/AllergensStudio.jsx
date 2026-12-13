@@ -3,35 +3,40 @@ import {
   Check,
   Pencil,
   Plus,
-  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
-  ShieldOff,
+  Trash2,
   Wheat,
   X,
 } from 'lucide-react';
 import { fetchPage } from './api';
 import { ButtonContent, ConfirmDialog, ErrorNotice, Field, Notice } from './ui';
 
-const CODE_REGEX = /^[A-Z][A-Z0-9_]{1,49}$/;
+function hashLabelHex(text) {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).toUpperCase().padStart(8, '0');
+}
 
-function suggestAllergenCode(label) {
-  const cleaned = String(label || '')
+function deriveAllergenCode(label) {
+  const trimmed = String(label || '').trim();
+  const latin = trimmed
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .replace(/_+/g, '_');
-  if (!cleaned) return '';
-  return /^[A-Z]/.test(cleaned) ? cleaned.slice(0, 50) : '';
-}
-
-function normalizeCodeInput(raw) {
-  return String(raw || '')
-    .toUpperCase()
-    .replace(/[\s-]+/g, '_')
-    .replace(/[^A-Z0-9_]/g, '')
-    .slice(0, 50);
+  if (/^[A-Z][A-Z0-9_]{1,49}$/.test(latin)) {
+    return latin;
+  }
+  if (/^[A-Z0-9_]+$/.test(latin) && latin.length > 0) {
+    return `ALLERGEN_${latin}`.slice(0, 50);
+  }
+  const normalized = trimmed.toLowerCase().replace(/\s+/g, ' ');
+  return `ALLERGEN_${hashLabelHex(normalized)}`;
 }
 
 function formatIngredientsCount(count) {
@@ -46,6 +51,7 @@ function formatIngredientsCount(count) {
 function IngredientMultiSelect({
   ingredients,
   initialLinkedIngredients = [],
+  allergenLabelsByCode,
   loading,
   selectedIds,
   onChange,
@@ -217,7 +223,6 @@ function IngredientMultiSelect({
               const otherAllergens = (item.allergen_codes || []).filter(
                 (code) => code !== currentAllergenCode,
               );
-              const verified = item.verification_status === 'VERIFIED';
               return (
                 <button
                   key={item.id}
@@ -241,27 +246,24 @@ function IngredientMultiSelect({
                         {item.slug}
                       </code>
                     </span>
-                    <span className="ing-option-meta">
-                      <span
-                        className={`ing-verify-pill ${verified ? 'is-verified' : 'is-unverified'}`}
-                      >
-                        {verified ? 'موثّق' : 'غير موثّق'}
+                    {otherAllergens.length > 0 && (
+                      <span className="ing-option-meta">
+                        {otherAllergens.slice(0, 3).map((code) => (
+                          <span
+                            key={code}
+                            className="ing-allergen-mini"
+                            dir="auto"
+                          >
+                            {allergenLabelsByCode?.get(code) || code}
+                          </span>
+                        ))}
+                        {otherAllergens.length > 3 && (
+                          <span className="ing-allergen-mini">
+                            +{otherAllergens.length - 3}
+                          </span>
+                        )}
                       </span>
-                      {otherAllergens.slice(0, 3).map((code) => (
-                        <span
-                          key={code}
-                          className="ing-allergen-mini"
-                          dir="ltr"
-                        >
-                          {code}
-                        </span>
-                      ))}
-                      {otherAllergens.length > 3 && (
-                        <span className="ing-allergen-mini">
-                          +{otherAllergens.length - 3}
-                        </span>
-                      )}
-                    </span>
+                    )}
                   </span>
                 </button>
               );
@@ -279,14 +281,13 @@ function AllergenEditorDialog({
   defaultOrder,
   ingredients,
   ingredientsLoading,
+  allergenLabelsByCode,
   onClose,
   onSaved,
 }) {
   const isEditing = Boolean(item);
   const dialogRef = useRef(null);
   const [label, setLabel] = useState(item?.label || '');
-  const [code, setCode] = useState(item?.code || '');
-  const [codeTouched, setCodeTouched] = useState(isEditing);
   const [displayOrder, setDisplayOrder] = useState(
     String(item?.display_order ?? defaultOrder),
   );
@@ -302,38 +303,16 @@ function AllergenEditorDialog({
     return () => node?.close();
   }, []);
 
-  function handleLabelChange(event) {
-    const nextLabel = event.target.value;
-    setLabel(nextLabel);
-    if (!isEditing && !codeTouched) {
-      setCode(suggestAllergenCode(nextLabel));
-    }
-  }
-
-  function handleCodeChange(event) {
-    setCodeTouched(true);
-    setCode(normalizeCodeInput(event.target.value));
-  }
-
   async function handleSubmit(event) {
     event.preventDefault();
     if (saving) return;
     setError(null);
 
     const trimmedLabel = label.trim();
-    const normalizedCode = normalizeCodeInput(code);
     const parsedOrder = Number(displayOrder);
 
     if (!trimmedLabel) {
       setError(new Error('يرجى إدخال اسم مسبب الحساسية.'));
-      return;
-    }
-    if (!isEditing && !CODE_REGEX.test(normalizedCode)) {
-      setError(
-        new Error(
-          'الكود المرجعي يجب أن يبدأ بحرف إنجليزي كبير ويتكون من 2 إلى 50 حرفاً (A-Z و 0-9 و _ فقط).',
-        ),
-      );
       return;
     }
     if (
@@ -364,7 +343,7 @@ function AllergenEditorDialog({
         saved = await api('/admin/lookups/allergens', {
           method: 'POST',
           body: {
-            code: normalizedCode,
+            code: deriveAllergenCode(trimmedLabel),
             label: trimmedLabel,
             display_order: parsedOrder,
             ingredient_ids: selectedIngredientIds,
@@ -396,7 +375,7 @@ function AllergenEditorDialog({
             </h2>
             <p className="inline-help">
               {isEditing
-                ? 'عدّل اسم العرض أو الترتيب أو المكونات المرتبطة بهذا المسبب.'
+                ? 'عدّل اسم مسبب الحساسية أو الترتيب أو المكونات المرتبطة به.'
                 : 'أضف مسبب حساسية جديداً ليظهر للمتدربين وفي مكتبة المكونات فوراً.'}
             </p>
           </div>
@@ -425,27 +404,8 @@ function AllergenEditorDialog({
               placeholder="مثال: Gluten"
               value={label}
               disabled={saving}
-              onChange={handleLabelChange}
+              onChange={(event) => setLabel(event.target.value)}
               autoFocus
-            />
-          </Field>
-
-          <Field
-            label="الكود المرجعي (Code)"
-            hint={
-              isEditing
-                ? 'ثابت بعد الإنشاء لضمان عدم كسر فحص الحساسية للمتدربين.'
-                : 'يُستخدم داخلياً في المطابقة (أحرف إنجليزية كبيرة وشرطة سفلية مثل TREE_NUT).'
-            }
-          >
-            <input
-              dir="ltr"
-              name="code"
-              maxLength={50}
-              placeholder="GLUTEN"
-              value={code}
-              disabled={saving || isEditing}
-              onChange={handleCodeChange}
             />
           </Field>
 
@@ -469,10 +429,11 @@ function AllergenEditorDialog({
         <IngredientMultiSelect
           ingredients={ingredients}
           initialLinkedIngredients={item?.ingredients || []}
+          allergenLabelsByCode={allergenLabelsByCode}
           loading={ingredientsLoading}
           selectedIds={selectedIngredientIds}
           onChange={setSelectedIngredientIds}
-          currentAllergenCode={isEditing ? item.code : normalizeCodeInput(code)}
+          currentAllergenCode={isEditing ? item.code : ''}
           disabled={saving}
         />
 
@@ -506,9 +467,8 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
   const [editorState, setEditorState] = useState(null);
-  const [deactivating, setDeactivating] = useState(null);
+  const [deleting, setDeleting] = useState(null);
   const [busyCode, setBusyCode] = useState('');
   const loadedOnceRef = useRef(false);
 
@@ -570,27 +530,26 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
     return () => controller.abort();
   }, [loadAllergens, loadAllIngredients, realtimeTick]);
 
+  const allergenLabelsByCode = useMemo(
+    () => new Map(items.map((item) => [item.code, item.label])),
+    [items],
+  );
+
   const stats = useMemo(() => {
-    let activeCount = 0;
-    let inactiveCount = 0;
     let totalLinks = 0;
     let maxOrder = 0;
     for (const item of items) {
-      if (item.active) activeCount += 1;
-      else inactiveCount += 1;
       totalLinks += Number(item.ingredient_count || 0);
       if (Number(item.display_order) > maxOrder) {
         maxOrder = Number(item.display_order);
       }
     }
-    return { activeCount, inactiveCount, totalLinks, maxOrder };
+    return { totalCount: items.length, totalLinks, maxOrder };
   }, [items]);
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
-      if (statusFilter === 'ACTIVE' && !item.active) return false;
-      if (statusFilter === 'INACTIVE' && item.active) return false;
       if (!q) return true;
       const inLabel = String(item.label || '')
         .toLowerCase()
@@ -609,12 +568,12 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
       );
       return inLabel || inCode || inIngredients;
     });
-  }, [items, search, statusFilter]);
+  }, [items, search]);
 
-  async function handleDeactivateConfirmed() {
-    if (!deactivating) return;
-    const target = deactivating;
-    setDeactivating(null);
+  async function handleDeleteConfirmed() {
+    if (!deleting) return;
+    const target = deleting;
+    setDeleting(null);
     setBusyCode(target.code);
     setError(null);
     setNotice('');
@@ -622,28 +581,9 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
       await api(`/admin/lookups/allergens/${encodeURIComponent(target.code)}`, {
         method: 'DELETE',
       });
-      setNotice(
-        `تم تعطيل «${target.label}» (${target.code}). لن يظهر في الاختيارات الجديدة مع الحفاظ على حماية المستخدمين المسجّلين سابقاً.`,
-      );
+      setNotice(`تم حذف مسبب الحساسية «${target.label}» نهائياً.`);
       await loadAllergens();
-    } catch (reason) {
-      setError(reason);
-    } finally {
-      setBusyCode('');
-    }
-  }
-
-  async function handleReactivate(target) {
-    setBusyCode(target.code);
-    setError(null);
-    setNotice('');
-    try {
-      await api(`/admin/lookups/allergens/${encodeURIComponent(target.code)}`, {
-        method: 'PATCH',
-        body: { active: true },
-      });
-      setNotice(`تمت إعادة تفعيل «${target.label}» (${target.code}) بنجاح.`);
-      await loadAllergens();
+      await loadAllIngredients();
     } catch (reason) {
       setError(reason);
     } finally {
@@ -655,8 +595,8 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
     setEditorState(null);
     setNotice(
       wasEditing
-        ? `تم تحديث «${saved.label}» (${saved.code}) ومزامنة مكوناته المرتبطة بنجاح.`
-        : `تمت إضافة مسبب الحساسية «${saved.label}» (${saved.code}) بنجاح.`,
+        ? `تم تحديث «${saved.label}» ومزامنة مكوناته المرتبطة بنجاح.`
+        : `تمت إضافة مسبب الحساسية «${saved.label}» بنجاح.`,
     );
     void loadAllergens();
     void loadAllIngredients();
@@ -688,17 +628,8 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
             <ShieldCheck size={18} aria-hidden="true" />
           </div>
           <div>
-            <div className="allergen-kpi-value">{stats.activeCount}</div>
-            <div className="allergen-kpi-label">مسببات نشطة</div>
-          </div>
-        </div>
-        <div className="allergen-kpi-card">
-          <div className="allergen-kpi-icon is-muted">
-            <ShieldOff size={18} aria-hidden="true" />
-          </div>
-          <div>
-            <div className="allergen-kpi-value">{stats.inactiveCount}</div>
-            <div className="allergen-kpi-label">معطّلة (محفوظة للسجلات)</div>
+            <div className="allergen-kpi-value">{stats.totalCount}</div>
+            <div className="allergen-kpi-label">إجمالي مسببات الحساسية</div>
           </div>
         </div>
         <div className="allergen-kpi-card">
@@ -722,31 +653,9 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
             type="search"
             dir="auto"
             value={search}
-            placeholder="ابحث بالاسم أو الكود أو المكوّن المرتبط…"
+            placeholder="ابحث بالاسم أو المكوّن المرتبط…"
             onChange={(event) => setSearch(event.target.value)}
           />
-        </div>
-        <div
-          className="allergen-status-tabs"
-          role="tablist"
-          aria-label="تصفية حسب الحالة"
-        >
-          {[
-            { key: 'ALL', label: `الكل (${items.length})` },
-            { key: 'ACTIVE', label: `نشط (${stats.activeCount})` },
-            { key: 'INACTIVE', label: `معطّل (${stats.inactiveCount})` },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={statusFilter === tab.key}
-              className={statusFilter === tab.key ? 'is-active' : ''}
-              onClick={() => setStatusFilter(tab.key)}
-            >
-              {tab.label}
-            </button>
-          ))}
         </div>
       </div>
 
@@ -761,7 +670,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
           <p>
             {items.length === 0
               ? 'ابدأ بإضافة أول مسبب حساسية لربطه بالمكونات الغذائية.'
-              : 'جرّب تعديل كلمة البحث أو تغيير تصفية الحالة.'}
+              : 'جرّب تعديل كلمة البحث.'}
           </p>
         </div>
       ) : (
@@ -772,7 +681,6 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
                 <th>مسبب الحساسية</th>
                 <th>المكونات المرتبطة</th>
                 <th>الترتيب</th>
-                <th>الحالة</th>
                 <th>الإجراءات</th>
               </tr>
             </thead>
@@ -781,17 +689,11 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
                 const linked = item.ingredients || [];
                 const isBusy = busyCode === item.code;
                 return (
-                  <tr
-                    key={item.code}
-                    className={item.active ? '' : 'is-inactive'}
-                  >
+                  <tr key={item.code}>
                     <td>
-                      <div className="allergen-name-cell">
-                        <strong dir="auto">{item.label}</strong>
-                        <code className="allergen-code-pill" dir="ltr">
-                          {item.code}
-                        </code>
-                      </div>
+                      <strong className="allergen-title" dir="auto">
+                        {item.label}
+                      </strong>
                     </td>
                     <td>
                       {linked.length > 0 ? (
@@ -823,13 +725,6 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
                       </span>
                     </td>
                     <td>
-                      <span
-                        className={`allergen-state-badge ${item.active ? 'is-active' : 'is-inactive'}`}
-                      >
-                        {item.active ? 'نشط' : 'معطّل'}
-                      </span>
-                    </td>
-                    <td>
                       <div className="allergen-row-actions">
                         <button
                           type="button"
@@ -840,32 +735,20 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
                           <Pencil size={14} aria-hidden="true" />
                           <span>تعديل</span>
                         </button>
-                        {item.active ? (
-                          <button
-                            type="button"
-                            className="button secondary compact allergen-deactivate-btn"
-                            disabled={isBusy || stats.activeCount <= 1}
-                            title={
-                              stats.activeCount <= 1
-                                ? 'يجب الإبقاء على مسبب حساسية نشط واحد على الأقل'
-                                : 'تعطيل مسبب الحساسية'
-                            }
-                            onClick={() => setDeactivating(item)}
-                          >
-                            <ShieldOff size={14} aria-hidden="true" />
-                            <span>تعطيل</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="button primary compact"
-                            disabled={isBusy}
-                            onClick={() => handleReactivate(item)}
-                          >
-                            <RotateCcw size={14} aria-hidden="true" />
-                            <span>إعادة تفعيل</span>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          className="button secondary compact allergen-deactivate-btn"
+                          disabled={isBusy || stats.totalCount <= 1}
+                          title={
+                            stats.totalCount <= 1
+                              ? 'يجب الإبقاء على مسبب حساسية واحد على الأقل'
+                              : 'حذف مسبب الحساسية'
+                          }
+                          onClick={() => setDeleting(item)}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          <span>حذف</span>
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -883,25 +766,25 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
           defaultOrder={stats.maxOrder + 1}
           ingredients={ingredients}
           ingredientsLoading={ingredientsLoading}
+          allergenLabelsByCode={allergenLabelsByCode}
           onClose={() => setEditorState(null)}
           onSaved={handleSaved}
         />
       )}
 
-      {deactivating && (
+      {deleting && (
         <ConfirmDialog
-          title={`تعطيل «${deactivating.label}»؟`}
-          action="تأكيد التعطيل"
+          title={`حذف «${deleting.label}» نهائياً؟`}
+          action="تأكيد الحذف"
           destructive
-          busy={busyCode === deactivating.code}
-          onCancel={() => setDeactivating(null)}
-          onConfirm={handleDeactivateConfirmed}
+          busy={busyCode === deleting.code}
+          onCancel={() => setDeleting(null)}
+          onConfirm={handleDeleteConfirmed}
         >
           <p>
-            سيتم إخفاء مسبب الحساسية (<code dir="ltr">{deactivating.code}</code>
-            ) من قائمة الاختيارات الجديدة للمتدربين والمكونات، مع الحفاظ الكامل
-            على حماية المتدربين المسجّلين عليه سابقاً. يمكنك إعادة تفعيله في أي
-            وقت.
+            سيتم حذف مسبب الحساسية «{deleting.label}» نهائياً من قاعدة البيانات.
+            إذا كان مرتبطاً بمكونات أو مسجّلاً في ملفات متدربين فسيُمنع الحذف
+            حفاظاً على سلامة البيانات.
           </p>
         </ConfirmDialog>
       )}

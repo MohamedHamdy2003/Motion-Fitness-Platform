@@ -115,8 +115,10 @@ export function buildVersionDeletionMetadata(input: {
   referencedBy: VersionRefItem[];
   referencedByCount: number;
   hasPhysicalRefs: boolean;
+  requireArchiveBeforeDelete?: boolean;
 }): VersionDeletionMetadata {
-  const requiresArchive = input.isLivePublished;
+  const requiresArchive =
+    (input.requireArchiveBeforeDelete ?? true) && input.isLivePublished;
   const isSuperseded =
     input.latestPublishedVersion !== null &&
     input.version < input.latestPublishedVersion;
@@ -517,6 +519,7 @@ export async function enrichLibraryVersions<
       referencedBy: refs,
       referencedByCount: refs.length,
       hasPhysicalRefs: physicalSet.has(v.id),
+      requireArchiveBeforeDelete: kind === 'exercise',
     });
     return { ...v, ...meta };
   });

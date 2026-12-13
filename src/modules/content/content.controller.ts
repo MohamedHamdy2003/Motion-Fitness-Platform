@@ -150,8 +150,8 @@ export class ContentController {
     const b = parse(dto.mealSection, body);
     return this.nutrition.reviseMealSection(parse(uuid, id), b.slug, b.title);
   }
-  @Delete('meal-sections/:id') archiveMealSection(@Param('id') id: string) {
-    return this.nutrition.archiveMealSection(parse(uuid, id));
+  @Delete('meal-sections/:id') deleteMealSection(@Param('id') id: string) {
+    return this.nutrition.deleteMealSection(parse(uuid, id));
   }
   @Get('meals') meals(@Query() q: unknown) {
     const p = parse(dto.page, q);
@@ -259,12 +259,12 @@ export class ContentController {
       parse(uuid, versionId),
     );
   }
-  @Delete('ingredients/:id') archiveIngredient(
+  @Delete('ingredients/:id') deleteIngredient(
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
     parse(emptyBody, body);
-    return this.content.archiveIngredient(parse(uuid, id));
+    return this.content.deleteIngredient(parse(uuid, id));
   }
   @Get(':kind') list(@Param('kind') kind: string, @Query() q: unknown) {
     const p = parse(dto.page, q);

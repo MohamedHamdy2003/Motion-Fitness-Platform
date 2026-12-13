@@ -3178,7 +3178,8 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     },
   },
   'POST /admin/:kind': {
-    description: 'Draft exercise or food version created',
+    description:
+      'Exercise draft created (status: DRAFT) or food created and auto-published (status: PUBLISHED)',
     example: {
       id: UUID_2,
       exercise_id: UUID_1,
@@ -3215,7 +3216,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
   },
   'PATCH /admin/:kind/:id': {
     description:
-      'Draft updated (or new draft version created if latest was PUBLISHED)',
+      'Exercise draft updated (new DRAFT version if latest was PUBLISHED) or new auto-published food version created',
     example: {
       id: UUID_2,
       exercise_id: UUID_1,
@@ -3279,7 +3280,8 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
 
   // ADMIN INGREDIENTS
   'GET /admin/ingredients': {
-    description: 'Paginated list of nutrition ingredients with allergen codes',
+    description:
+      'Paginated list of nutrition ingredients with allergen codes and display labels',
     example: {
       items: [
         {
@@ -3292,6 +3294,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           archived: false,
           description: 'Whole grain rolled oats.',
           allergen_codes: ['GLUTEN'],
+          allergen_labels: ['Gluten'],
         },
       ],
       total: 1,
@@ -3309,11 +3312,11 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       verification_status: 'VERIFIED',
       metadata_version: 1,
       archived: false,
-      description: 'Whole grain rolled oats.',
+      description: null,
     },
   },
   'GET /admin/ingredients/:id': {
-    description: 'Single ingredient with allergen codes',
+    description: 'Single ingredient with allergen codes and display labels',
     example: {
       id: UUID_1,
       slug: 'rolled-oats',
@@ -3324,6 +3327,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       archived: false,
       description: 'Whole grain rolled oats.',
       allergen_codes: ['GLUTEN'],
+      allergen_labels: ['Gluten'],
     },
   },
   'PATCH /admin/ingredients/:id': {
@@ -3340,15 +3344,21 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     },
   },
   'DELETE /admin/ingredients/:id': {
-    description: 'Ingredient archived',
+    description:
+      'Ingredient permanently deleted (blocked with 409 INGREDIENT_IN_USE if referenced by any food)',
     example: {
       id: UUID_1,
-      slug: 'rolled-oats',
-      title: 'Organic Rolled Oats',
-      dietary_tags: ['VEGAN'],
-      verification_status: 'VERIFIED',
-      metadata_version: 2,
-      archived: true,
+      deleted: true,
+    },
+    errors: {
+      '409': {
+        description: 'Ingredient is still used by one or more foods',
+        example: apiErrorExample(
+          'INGREDIENT_IN_USE',
+          'This ingredient is currently used by one or more foods and cannot be deleted.',
+          { foodsCount: 1 },
+        ),
+      },
     },
   },
 
@@ -3551,8 +3561,19 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     },
   },
   'DELETE /admin/meal-sections/:id': {
-    description: 'Meal section archived',
-    example: { id: UUID_1, archived: true },
+    description:
+      'Meal section safely deleted (HARD when unreferenced, SOFT if referenced only by historical soft-deleted meals; blocked with 409 MEAL_SECTION_IN_USE if referenced by active meals)',
+    example: { id: UUID_1, deleted: true, deletionMode: 'HARD' },
+    errors: {
+      '409': {
+        description: 'Meal section is still used by one or more active meals',
+        example: apiErrorExample(
+          'MEAL_SECTION_IN_USE',
+          'This meal section is currently used by one or more meals and cannot be deleted.',
+          { mealsCount: 1 },
+        ),
+      },
+    },
   },
   'GET /admin/meals': {
     description:
@@ -3996,14 +4017,17 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     },
   },
   'DELETE /admin/lookups/:table/:code': {
-    description: 'Lookup value deactivated/deleted',
-    example: { code: 'ADVANCED_PLUS', active: false, deleted: true },
+    description:
+      'Lookup value deleted (allergens are permanently deleted when unreferenced; other lookups are deactivated)',
+    example: { code: 'GLUTEN', deleted: true },
     errors: {
       '409': {
-        description: 'Protected value, last active value, or still referenced',
+        description:
+          'Protected value, last active value, or still referenced by ingredients or trainees',
         example: apiErrorExample(
           'LOOKUP_VALUE_IN_USE',
-          'This lookup value is still in use and cannot be deleted.',
+          'This allergen is currently linked to ingredients. Unlink all ingredients first before deleting it.',
+          { usersCount: 0, ingredientsCount: 2 },
         ),
       },
     },
