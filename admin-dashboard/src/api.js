@@ -80,6 +80,64 @@ function formatActiveEnrollmentError(code, rawDetails) {
   return null;
 }
 
+function formatInUseReferenceError(code, rawDetails) {
+  if (!rawDetails || typeof rawDetails !== 'object') return null;
+  if (code === 'INGREDIENT_IN_USE' && Number(rawDetails.foodsCount || 0) > 0) {
+    const n = Number(rawDetails.foodsCount);
+    const label =
+      n === 1
+        ? 'طعام واحد'
+        : n === 2
+          ? 'طعامين'
+          : n <= 10
+            ? `${n} أطعمة`
+            : `${n} طعاماً`;
+    return `لا يمكن حذف هذا المكوّن حالياً لأنه مستخدم في ${label}. أزِله من الأطعمة المرتبطة به أولاً ثم احذفه.`;
+  }
+  if (
+    code === 'MEAL_SECTION_IN_USE' &&
+    Number(rawDetails.mealsCount || 0) > 0
+  ) {
+    const n = Number(rawDetails.mealsCount);
+    const label =
+      n === 1
+        ? 'وجبة واحدة'
+        : n === 2
+          ? 'وجبتين'
+          : n <= 10
+            ? `${n} وجبات`
+            : `${n} وجبة`;
+    return `لا يمكن حذف قسم الوجبات هذا حالياً لأنه مستخدم في ${label}. غيّر قسم تلك الوجبات أو احذفها أولاً ثم أعد المحاولة.`;
+  }
+  if (code === 'LOOKUP_VALUE_IN_USE') {
+    const users = Number(rawDetails.usersCount || 0);
+    const ings = Number(rawDetails.ingredientsCount || 0);
+    if (users > 0) {
+      const label =
+        users === 1
+          ? 'ملف متدرب واحد'
+          : users === 2
+            ? 'ملفي متدربين'
+            : users <= 10
+              ? `ملفات ${users} متدربين`
+              : `ملفات ${users} متدرباً`;
+      return `لا يمكن حذف مسبب الحساسية هذا حالياً لأنه مسجّل في ${label}.`;
+    }
+    if (ings > 0) {
+      const label =
+        ings === 1
+          ? 'مكوّن واحد'
+          : ings === 2
+            ? 'مكوّنين'
+            : ings <= 10
+              ? `${ings} مكونات`
+              : `${ings} مكوّناً`;
+      return `لا يمكن حذف مسبب الحساسية هذا حالياً لأنه مرتبط بـ ${label}. افتح التعديل واضغط «مسح التحديد» لإزالة الارتباط أولاً.`;
+    }
+  }
+  return null;
+}
+
 export class ApiError extends Error {
   constructor(status, body) {
     const details = Array.isArray(body?.details)
@@ -148,13 +206,16 @@ export class ApiError extends Error {
       ALREADY_PUBLISHED: 'هذا الإصدار منشور بالفعل.',
       CONTENT_ARCHIVED: 'هذا العنصر مؤرشف ولا يمكن تعديله.',
       INGREDIENT_UNAVAILABLE:
-        'أحد المكوّنات المختارة غير موجود أو مؤرشف. اختر مكوّناً متاحاً.',
-      ALLERGEN_CODE_NOT_FOUND: 'أحد رموز الحساسية المختارة غير متاح أو معطّل.',
-      LOOKUP_VALUE_EXISTS: 'يوجد مسبب حساسية بنفس الكود المرجعي بالفعل.',
+        'أحد المكوّنات المختارة غير موجود. اختر مكوّناً متاحاً.',
+      INGREDIENT_IN_USE:
+        'لا يمكن حذف هذا المكوّن حالياً لأنه مستخدم داخل أطعمة حالية. أزِله من الأطعمة أولاً ثم احذفه.',
+      ALLERGEN_CODE_NOT_FOUND: 'أحد رموز الحساسية المختارة غير متاح.',
+      LOOKUP_VALUE_EXISTS: 'يوجد مسبب حساسية بهذا الاسم بالفعل.',
       LOOKUP_DISPLAY_ORDER_EXISTS:
         'رقم ترتيب العرض مستخدم بالفعل، اختر رقماً آخر.',
-      LOOKUP_LAST_ACTIVE_VALUE: 'لا يمكن تعطيل آخر مسبب حساسية نشط في النظام.',
-      LOOKUP_VALUE_IN_USE: 'هذه القيمة مستخدمة حالياً ولا يمكن تعطيلها.',
+      LOOKUP_LAST_ACTIVE_VALUE: 'لا يمكن حذف آخر مسبب حساسية في النظام.',
+      LOOKUP_VALUE_IN_USE:
+        'لا يمكن حذف مسبب الحساسية حالياً لأنه مرتبط بمكونات أو مسجّل لدى متدربين.',
       LOOKUP_VALUE_PROTECTED: 'لا يمكن تعديل هذه القائمة المحمية.',
       INVALID_LOOKUP_FIELD: 'الحقل المرسل غير مدعوم لهذه القائمة.',
       FOOD_VERSION_NOT_FOUND: 'إصدار الطعام المحدد غير موجود أو تم حذفه.',
@@ -163,7 +224,9 @@ export class ApiError extends Error {
       FOOD_SECTION_FOOD_NOT_PUBLISHED:
         'يجب نشر جميع الأطعمة داخل القسم قبل نشره.',
       FOOD_SECTION_MEMBER_NOT_FOUND: 'العنصر الغذائي المحدد غير متاح.',
-      MEAL_SECTION_UNAVAILABLE: 'قسم الوجبة المحدد غير موجود أو مؤرشف.',
+      MEAL_SECTION_UNAVAILABLE: 'قسم الوجبة المحدد غير موجود.',
+      MEAL_SECTION_IN_USE:
+        'لا يمكن حذف قسم الوجبات هذا حالياً لأنه مستخدم داخل وجبات حالية. انقل الوجبات أو احذفها أولاً ثم أعد المحاولة.',
       MEAL_NEEDS_ITEMS: 'أضف عنصراً غذائياً واحداً على الأقل قبل نشر الوجبة.',
       MEAL_ITEM_NOT_PUBLISHED:
         'يجب أن تكون جميع أقسام التبادل والأطعمة المستخدمة في الوجبة منشورة وغير مؤرشفة.',
@@ -213,6 +276,7 @@ export class ApiError extends Error {
     };
     super(
       formatActiveEnrollmentError(body?.code, body?.details) ||
+        formatInUseReferenceError(body?.code, body?.details) ||
         text[body?.code] ||
         body?.message ||
         `تعذر تنفيذ الطلب (رمز الاستجابة ${status}).`,

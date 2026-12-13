@@ -4183,7 +4183,7 @@ tbody tr:hover {
 
 .allergen-kpi-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -4214,12 +4214,6 @@ tbody tr:hover {
   border: 1px solid var(--brand-success-border);
 }
 
-.allergen-kpi-icon.is-muted {
-  background: var(--surface-elevated);
-  color: var(--brand-muted);
-  border: 1px solid var(--brand-border);
-}
-
 .allergen-kpi-icon.is-accent {
   background: var(--brand-orange-bg);
   color: var(--brand-orange-ink);
@@ -4237,41 +4231,6 @@ tbody tr:hover {
   font-size: 13px;
   color: var(--brand-muted);
   margin-top: 2px;
-}
-
-.allergen-status-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 12px;
-  background: var(--surface-seg);
-  border: 1px solid var(--brand-border);
-}
-
-.allergen-status-tabs button {
-  border: 0;
-  background: transparent;
-  color: var(--brand-muted);
-  padding: 7px 14px;
-  border-radius: 9px;
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background-color 140ms var(--ease-out),
-    color 140ms var(--ease-out),
-    box-shadow 140ms var(--ease-out);
-}
-
-.allergen-status-tabs button:hover {
-  color: var(--brand-text);
-}
-
-.allergen-status-tabs button.is-active {
-  background: var(--surface-seg-active);
-  color: var(--brand-primary-ink);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 6%);
 }
 
 .allergen-table-wrap {
@@ -4313,31 +4272,9 @@ tbody tr:hover {
   background: var(--surface-hover);
 }
 
-.allergen-table tbody tr.is-inactive {
-  opacity: 0.72;
-}
-
-.allergen-name-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-}
-
-.allergen-name-cell strong {
+.allergen-title {
   font-size: 15px;
   color: var(--brand-text);
-}
-
-.allergen-code-pill {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 600;
-  background: var(--code-bg);
-  border: 1px solid var(--code-border);
-  color: var(--brand-primary-ink);
 }
 
 .allergen-ing-pills {
@@ -4390,28 +4327,6 @@ tbody tr:hover {
   color: var(--brand-muted);
 }
 
-.allergen-state-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 11px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.allergen-state-badge.is-active {
-  background: var(--brand-success-bg);
-  color: var(--brand-success);
-  border: 1px solid var(--brand-success-border);
-}
-
-.allergen-state-badge.is-inactive {
-  background: var(--surface-elevated);
-  color: var(--brand-muted);
-  border: 1px solid var(--brand-border);
-}
-
 .allergen-row-actions {
   display: inline-flex;
   align-items: center;
@@ -4436,7 +4351,7 @@ tbody tr:hover {
 }
 
 .allergen-form-grid {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -4725,23 +4640,6 @@ tbody tr:hover {
   flex-wrap: wrap;
 }
 
-.ing-verify-pill {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 2px 7px;
-  border-radius: 999px;
-}
-
-.ing-verify-pill.is-verified {
-  background: var(--brand-success-bg);
-  color: var(--brand-success);
-}
-
-.ing-verify-pill.is-unverified {
-  background: var(--brand-warning-bg);
-  color: var(--brand-warning);
-}
-
 .ing-allergen-mini {
   font-size: 11px;
   font-weight: 600;
@@ -4767,13 +4665,6 @@ tbody tr:hover {
   .allergen-kpi-grid,
   .allergen-form-grid {
     grid-template-columns: 1fr;
-  }
-  .allergen-status-tabs {
-    width: 100%;
-    justify-content: stretch;
-  }
-  .allergen-status-tabs button {
-    flex: 1 1 0;
   }
   h1 {
     font-size: var(--dashboard-type-page-mobile);

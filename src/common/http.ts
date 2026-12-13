@@ -75,6 +75,8 @@ const apiErrorMessages: Record<string, string> = {
     'The selected food section member does not exist.',
   MEAL_SECTION_UNAVAILABLE:
     'The selected meal section does not exist or is archived.',
+  MEAL_SECTION_IN_USE:
+    'This meal section is currently used by one or more meals and cannot be deleted.',
   MEAL_NEEDS_ITEMS: 'Add at least one food item before publishing the meal.',
   MEAL_ITEM_NOT_PUBLISHED:
     'Every meal item must use a published food section and food.',
@@ -114,6 +116,8 @@ const apiErrorMessages: Record<string, string> = {
     'The AI rewrite service returned an invalid response. Please try again.',
   INGREDIENT_UNAVAILABLE:
     'One or more selected ingredients do not exist or are archived.',
+  INGREDIENT_IN_USE:
+    'This ingredient is currently used by one or more foods and cannot be deleted.',
   UPLOAD_NOT_FOUND: 'The uploaded file was not found in storage.',
   STORAGE_INVALID_RESPONSE:
     'Storage returned an invalid response while verifying the file.',

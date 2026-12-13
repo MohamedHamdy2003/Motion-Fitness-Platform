@@ -252,7 +252,9 @@ export function VersionDeleteDialog({
               ? `يجب أرشفة ${definiteLabel} المنشور أولاً قبل حذف إصداره النشط.`
               : isOnlyVersion
                 ? `يحتوي ${definiteLabel} على إصدار واحد فقط.`
-                : 'يمكنك حذف الإصدارات القديمة غير المستخدمة مباشرةً مع الإبقاء على الإصدار النشط للمتدربين.'}
+                : !onArchive && needsArchiveCount === 0
+                  ? 'يمكنك حذف أي إصدار غير مرتبط بعناصر أو متدربين نشطين مباشرةً.'
+                  : 'يمكنك حذف الإصدارات القديمة غير المستخدمة مباشرةً مع الإبقاء على الإصدار النشط للمتدربين.'}
           </p>
         </div>
         <button
@@ -348,7 +350,7 @@ export function VersionDeleteDialog({
                     <span>
                       {totalEnrollments > 0
                         ? `انتهت جميع التسجيلات (${formatTotalTraineesAr(totalEnrollments)}) — إزالة آمنة مع حفظ السجل`
-                        : 'مرتبط بسجل مؤرشف سابق — إزالة آمنة من اللوحة'}
+                        : 'مرتبط بسجل سابق — إزالة آمنة من اللوحة'}
                     </span>
                   ) : (
                     <span className="version-ready-text">

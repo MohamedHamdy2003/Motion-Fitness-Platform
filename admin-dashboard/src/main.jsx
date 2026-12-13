@@ -196,7 +196,7 @@ const sections = [
     label: 'الأطعمة',
     singular: 'طعام',
     Icon: Apple,
-    intro: 'إدارة القيم الغذائية لكل 100 جم وربط الأطعمة بالمكونات الموثقة.',
+    intro: 'إدارة القيم الغذائية لكل 100 جم وربط الأطعمة بالمكونات.',
   },
   {
     key: 'ingredients',
@@ -204,7 +204,7 @@ const sections = [
     singular: 'مكوّن',
     Icon: Wheat,
     intro:
-      'إدارة المكونات الموثقة ومسببات الحساسية لفحص أمان الوجبات تلقائياً.',
+      'إدارة المكونات الغذائية ومسببات الحساسية لفحص أمان الوجبات تلقائياً.',
   },
   {
     key: 'allergens',
@@ -320,13 +320,12 @@ const columns = {
   ],
   ingredients: [
     {
-      label: 'التوثيق',
-      value: (item) =>
-        item.verification_status === 'VERIFIED' ? 'موثّق' : 'غير موثّق',
-    },
-    {
       label: 'مسببات الحساسية',
-      value: (item) => item.allergen_codes?.join('، ') || 'لا يوجد',
+      value: (item) =>
+        (item.allergen_labels?.length
+          ? item.allergen_labels
+          : item.allergen_codes || []
+        ).join('، ') || 'لا يوجد',
     },
   ],
 };
@@ -1536,9 +1535,13 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
   ]);
 
   const statusFilters =
-    section.key === 'meal-sections' || section.key === 'ingredients'
-      ? ['PUBLISHED', 'ARCHIVED']
-      : ['DRAFT', 'PUBLISHED', 'ARCHIVED'];
+    section.key === 'ingredients' ||
+    section.key === 'meal-sections' ||
+    section.key === 'foods'
+      ? []
+      : section.key === 'food-sections' || section.key === 'meals'
+        ? ['DRAFT', 'PUBLISHED']
+        : ['DRAFT', 'PUBLISHED', 'ARCHIVED'];
 
   const exerciseCoveragePercent =
     section.key === 'exercises' && summary?.totalActive > 0
@@ -1651,6 +1654,7 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
           setReload((value) => value + 1);
         }}
         statusFilters={statusFilters}
+        showStatus={statusFilters.length > 0}
       />
     </>
   );

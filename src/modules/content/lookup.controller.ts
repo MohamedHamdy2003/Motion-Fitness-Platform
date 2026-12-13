@@ -100,6 +100,7 @@ export class LookupAdminController {
       const items = await query(
         this.db,
         `${ALLERGEN_WITH_INGREDIENTS_SELECT}
+         WHERE a.active
          GROUP BY a.code, a.label, a.display_order, a.active
          ORDER BY a.display_order, a.code`,
       );
@@ -296,6 +297,46 @@ export class LookupAdminController {
             409,
             'Move or deactivate this body area’s child areas first.',
           );
+      }
+      if (table === 'allergens') {
+        const [existing] = await query(
+          m,
+          `SELECT code FROM allergens WHERE code=$1 FOR UPDATE`,
+          [key],
+        );
+        if (!existing) throw new ApiError('NOT_FOUND', 404);
+        const [userRef] = await query(
+          m,
+          `SELECT count(*)::integer AS count FROM user_allergies WHERE allergen_code=$1`,
+          [key],
+        );
+        if (Number(userRef?.count || 0) > 0) {
+          throw new ApiError(
+            'LOOKUP_VALUE_IN_USE',
+            409,
+            'This allergen is currently used in trainee profiles and cannot be deleted.',
+            { usersCount: Number(userRef.count), ingredientsCount: 0 },
+          );
+        }
+        const [ingRef] = await query(
+          m,
+          `SELECT count(*)::integer AS count FROM ingredient_allergens WHERE allergen_code=$1`,
+          [key],
+        );
+        if (Number(ingRef?.count || 0) > 0) {
+          throw new ApiError(
+            'LOOKUP_VALUE_IN_USE',
+            409,
+            'This allergen is currently linked to ingredients. Unlink all ingredients first before deleting it.',
+            { usersCount: 0, ingredientsCount: Number(ingRef.count) },
+          );
+        }
+        const [removed] = await query(
+          m,
+          `DELETE FROM allergens WHERE code=$1 RETURNING code`,
+          [key],
+        );
+        return { code: removed.code, deleted: true };
       }
       const result = await query(
         m,

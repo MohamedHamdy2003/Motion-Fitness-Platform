@@ -46,7 +46,7 @@ export class NutritionLibraryService {
     } else if (filters.status === 'DRAFT' || filters.status === 'PUBLISHED') {
       params.push(filters.status);
       conditions.push(`NOT g.archived AND v.status = $${params.length}`);
-    } else if (filters.includeArchived === false) {
+    } else if (filters.includeArchived !== true) {
       conditions.push('NOT g.archived');
     }
     if (filters.search) {
@@ -504,10 +504,7 @@ export class NutritionLibraryService {
     }
     if (filters.status === 'ARCHIVED') {
       conditions.push('s.archived');
-    } else if (
-      filters.status === 'PUBLISHED' ||
-      filters.includeArchived === false
-    ) {
+    } else if (filters.includeArchived !== true) {
       conditions.push('NOT s.archived');
     }
     if (filters.search) {
@@ -547,7 +544,7 @@ export class NutritionLibraryService {
   async getMealSection(id: string) {
     const [section] = await query(
       this.db,
-      `SELECT s.*,(SELECT count(*)::integer FROM meal_versions v JOIN meals mm ON mm.id=v.meal_id WHERE v.section_id=s.id AND v.deleted_at IS NULL AND mm.deleted_at IS NULL) AS meal_version_count FROM meal_sections s WHERE s.id=$1`,
+      `SELECT s.*,(SELECT count(*)::integer FROM meal_versions v JOIN meals mm ON mm.id=v.meal_id WHERE v.section_id=s.id AND v.deleted_at IS NULL AND mm.deleted_at IS NULL) AS meal_version_count FROM meal_sections s WHERE s.id=$1 AND NOT s.archived`,
       [id],
     );
     if (!section) throw new ApiError('NOT_FOUND', 404);
@@ -561,23 +558,49 @@ export class NutritionLibraryService {
       [id, slug, title],
     );
     if (!section) {
-      await this.getMealSection(id);
-      throw new ApiError('CONTENT_ARCHIVED', 409);
+      throw new ApiError('NOT_FOUND', 404);
     }
     return section;
   }
 
-  async archiveMealSection(id: string) {
-    const [section] = await query(
-      this.db,
-      `UPDATE meal_sections SET archived=true WHERE id=$1 AND NOT archived RETURNING id`,
-      [id],
-    );
-    if (!section) {
-      await this.getMealSection(id);
-      throw new ApiError('CONTENT_ARCHIVED', 409);
-    }
-    return { id, archived: true };
+  async deleteMealSection(id: string) {
+    return this.db.transaction(async (m) => {
+      const [current] = await query(
+        m,
+        `SELECT * FROM meal_sections WHERE id=$1 AND NOT archived FOR UPDATE`,
+        [id],
+      );
+      if (!current) throw new ApiError('NOT_FOUND', 404);
+      const [activeMealRef] = await query(
+        m,
+        `SELECT count(DISTINCT mv.meal_id)::integer AS count
+         FROM meal_versions mv
+         JOIN meals mm ON mm.id = mv.meal_id
+         WHERE mv.section_id = $1 AND mv.deleted_at IS NULL AND mm.deleted_at IS NULL`,
+        [id],
+      );
+      if (Number(activeMealRef?.count || 0) > 0) {
+        throw new ApiError(
+          'MEAL_SECTION_IN_USE',
+          409,
+          'This meal section is currently used by one or more meals and cannot be deleted.',
+          { mealsCount: Number(activeMealRef.count) },
+        );
+      }
+      const [anyMealRef] = await query(
+        m,
+        `SELECT count(*)::integer AS count FROM meal_versions WHERE section_id=$1`,
+        [id],
+      );
+      if (Number(anyMealRef?.count || 0) > 0) {
+        await query(m, `UPDATE meal_sections SET archived=true WHERE id=$1`, [
+          id,
+        ]);
+        return { id, deleted: true, deletionMode: 'SOFT' as const };
+      }
+      await query(m, `DELETE FROM meal_sections WHERE id=$1`, [id]);
+      return { id, deleted: true, deletionMode: 'HARD' as const };
+    });
   }
 
   createMealSection(slug: string, title: string) {
@@ -618,7 +641,7 @@ export class NutritionLibraryService {
     } else if (filters.status === 'DRAFT' || filters.status === 'PUBLISHED') {
       params.push(filters.status);
       conditions.push(`NOT m.archived AND v.status = $${params.length}`);
-    } else if (filters.includeArchived === false) {
+    } else if (filters.includeArchived !== true) {
       conditions.push('NOT m.archived');
     }
     if (filters.search) {

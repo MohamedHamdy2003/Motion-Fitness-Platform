@@ -66,10 +66,8 @@ function contentForm(kind, item) {
     return {
       slug: item?.slug || '',
       title: item?.title || '',
-      description: item?.description || '',
       dietaryTags: (item?.dietary_tags || []).join(', '),
       allergenCodes: (item?.allergen_codes || []).join(', '),
-      verificationStatus: item?.verification_status || 'VERIFIED',
     };
   }
   const version = item?.versions?.[0];
@@ -161,12 +159,10 @@ function payload(kind, form, creating) {
       ...slug,
       content: {
         title: form.title.trim(),
-        description: form.description?.trim() ? form.description.trim() : null,
         dietaryTags: splitList(form.dietaryTags),
         allergenCodes: splitList(form.allergenCodes).map((c) =>
           c.toUpperCase(),
         ),
-        verificationStatus: form.verificationStatus,
       },
     };
   }
@@ -311,7 +307,7 @@ const mapFoodOption = (f) => ({
 
 const mapIngredientOption = (i) => ({
   value: i.id,
-  label: `${i.title} (${i.verification_status === 'VERIFIED' ? 'موثّق' : 'غير موثّق'})`,
+  label: i.title,
 });
 
 const mapExchangeMemberOption = (m) => {
@@ -476,6 +472,14 @@ async function getOptions(api, kind, loadedItem) {
   };
 }
 
+const NO_ARCHIVE_KINDS = new Set([
+  'ingredients',
+  'foods',
+  'food-sections',
+  'meal-sections',
+  'meals',
+]);
+
 export function LibraryEditor({
   section,
   id,
@@ -487,6 +491,8 @@ export function LibraryEditor({
   const { key: kind, label, singular } = section;
   const base = `/admin/${kind}`;
   const isUnversioned = kind === 'meal-sections' || kind === 'ingredients';
+  const isAutoPublished = kind === 'foods';
+  const supportsArchive = !NO_ARCHIVE_KINDS.has(kind);
   const [item, setItem] = useState(null);
   const [form, setForm] = useState(() => contentForm(kind, null));
   const [initial, setInitial] = useState('');
@@ -689,6 +695,16 @@ export function LibraryEditor({
         onBack(`تمت أرشفة ${singular}.`);
         return;
       }
+      if (action === 'delete-direct') {
+        const res = await api(`${base}/${item.id}`, { method: 'DELETE' });
+        onDirty(false);
+        onBack(
+          res?.deletionMode === 'SOFT'
+            ? `تمت إزالة ${singular} وإخفاؤه من اللوحة مع الاحتفاظ بالسجل التاريخي.`
+            : `تم حذف ${singular} نهائياً.`,
+        );
+        return;
+      }
       let itemId = item?.id;
       const wasNew = !itemId;
       setBusyAction(action);
@@ -728,8 +744,8 @@ export function LibraryEditor({
       setSuccess(
         action === 'publish'
           ? `تم نشر ${singular} بنجاح.`
-          : isUnversioned
-            ? `تم حفظ ${singular}.`
+          : isUnversioned || isAutoPublished
+            ? `تم حفظ ${singular} بنجاح.`
             : 'تم حفظ المسودة.',
       );
     } catch (reason) {
@@ -856,7 +872,14 @@ export function LibraryEditor({
   const newItemTitle = isFeminine
     ? `إضافة ${singular} جديدة`
     : `إضافة ${singular} جديد`;
-  const demonstrative = isFeminine ? `هذه ال${singular}` : `هذا ال${singular}`;
+  const demonstrative =
+    singular === 'وجبة'
+      ? 'هذه الوجبة'
+      : singular === 'قسم وجبات'
+        ? 'قسم الوجبات هذا'
+        : singular === 'قسم تبادل غذائي'
+          ? 'قسم التبادل الغذائي هذا'
+          : `هذا ال${singular}`;
   const isReadOnly = saving || Boolean(item?.archived);
 
   return (
@@ -870,15 +893,14 @@ export function LibraryEditor({
             <h1>{item ? form.title : newItemTitle}</h1>
             {item && (
               <div className="editor-meta-line">
-                <Status
-                  value={
-                    item.archived
-                      ? 'ARCHIVED'
-                      : isUnversioned
-                        ? 'PUBLISHED'
-                        : version?.status
-                  }
-                />
+                {!isUnversioned &&
+                  (!isAutoPublished ||
+                    item.archived ||
+                    version?.status === 'DRAFT') && (
+                    <Status
+                      value={item.archived ? 'ARCHIVED' : version?.status}
+                    />
+                  )}
                 {!isUnversioned && version && (
                   <span className="version">الإصدار {version.version}</span>
                 )}
@@ -908,7 +930,18 @@ export function LibraryEditor({
               </span>
             </button>
           )}
-          {item && !item.archived && (
+          {item && isUnversioned && (
+            <button
+              type="button"
+              className="button ghost-danger"
+              disabled={saving}
+              onClick={() => setVerify('delete-direct')}
+            >
+              <Trash2 size={16} aria-hidden="true" />
+              <span>حذف</span>
+            </button>
+          )}
+          {item && !item.archived && supportsArchive && (
             <button
               type="button"
               className="button secondary"
@@ -921,13 +954,13 @@ export function LibraryEditor({
           {!item?.archived && (
             <button
               type="button"
-              className={`button ${version?.status === 'DRAFT' && !dirty ? 'secondary' : 'primary'}`}
+              className={`button ${!isAutoPublished && version?.status === 'DRAFT' && !dirty ? 'secondary' : 'primary'}`}
               disabled={saving || Boolean(item && !dirty)}
               onClick={() => perform('save')}
             >
               {saving && busyAction === 'save'
                 ? 'جارٍ الحفظ…'
-                : isUnversioned
+                : isUnversioned || isAutoPublished
                   ? 'حفظ'
                   : 'حفظ المسودة'}
             </button>
@@ -951,8 +984,9 @@ export function LibraryEditor({
       )}
       {!isUnversioned && version?.status === 'PUBLISHED' && !item.archived && (
         <p className="inline-help">
-          حفظ أي تعديل ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور
-          الحالي.
+          {isAutoPublished
+            ? 'حفظ أي تعديل ينشئ إصداراً جديداً منشوراً تلقائياً مع الإبقاء على الإصدار السابق للمتدربين الحاليين.'
+            : 'حفظ أي تعديل ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور الحالي.'}
         </p>
       )}
       {!isUnversioned && dirty && version?.status === 'DRAFT' && (
@@ -1028,7 +1062,9 @@ export function LibraryEditor({
           busy={saving}
           busyAction={busyAction}
           onCancel={() => setVerify(null)}
-          onArchive={() => void archiveBeforeDelete()}
+          onArchive={
+            supportsArchive ? () => void archiveBeforeDelete() : undefined
+          }
           onConfirmVersion={(versionId) =>
             void deleteSelectedVersion(versionId)
           }
@@ -1037,18 +1073,30 @@ export function LibraryEditor({
         verify && (
           <ConfirmDialog
             title={
-              verify === 'archive'
-                ? `أرشفة ${demonstrative}؟`
-                : `نشر ${demonstrative}؟`
+              verify === 'delete-direct'
+                ? `حذف ${demonstrative} نهائياً؟`
+                : verify === 'archive'
+                  ? `أرشفة ${demonstrative}؟`
+                  : `نشر ${demonstrative}؟`
             }
-            action={verify === 'archive' ? 'تأكيد الأرشفة' : 'تأكيد النشر'}
-            destructive={verify === 'archive'}
+            action={
+              verify === 'delete-direct'
+                ? 'تأكيد الحذف'
+                : verify === 'archive'
+                  ? 'تأكيد الأرشفة'
+                  : 'تأكيد النشر'
+            }
+            destructive={verify === 'archive' || verify === 'delete-direct'}
             onCancel={() => setVerify(null)}
             onConfirm={() => perform(verify)}
           >
-            {verify === 'archive'
-              ? 'سيُزال هذا العنصر من المحتوى المتاح للاستخدام الجديد مع الاحتفاظ بنسخه السابقة.'
-              : 'سيصبح هذا الإصدار متاحاً للاستخدام داخل البرامج والوجبات بعد التحقق من بياناته.'}
+            {verify === 'delete-direct'
+              ? kind === 'ingredients'
+                ? 'سيتم حذف هذا المكوّن نهائياً من قاعدة البيانات. لن يتم الحذف إذا كان المكوّن مستخدماً حالياً داخل أي طعام.'
+                : 'سيتم حذف قسم الوجبات هذا من النظام. لن يتم الحذف إذا كان القسم مستخدماً حالياً داخل أي وجبة.'
+              : verify === 'archive'
+                ? 'سيُزال هذا العنصر من المحتوى المتاح للاستخدام الجديد مع الاحتفاظ بنسخه السابقة.'
+                : 'سيصبح هذا الإصدار متاحاً للاستخدام داخل البرامج والوجبات بعد التحقق من بياناته.'}
           </ConfirmDialog>
         )
       )}
@@ -1063,31 +1111,12 @@ function IngredientFields({ form, change, update, allergenOptions = [] }) {
 
   return (
     <>
-      <Field label="الوصف" full>
-        <textarea
-          dir="auto"
-          name="description"
-          rows="2"
-          value={form.description}
-          onChange={change}
-        />
-      </Field>
-      <Field label="حالة التوثيق">
-        <CustomSelect
-          value={form.verificationStatus}
-          onChange={(verificationStatus) => update({ verificationStatus })}
-          options={[
-            { value: 'VERIFIED', label: 'موثّق (VERIFIED)' },
-            { value: 'UNKNOWN', label: 'غير موثّق (UNKNOWN)' },
-          ]}
-        />
-      </Field>
       {allergenOptions.length > 0 ? (
         <TagChoiceGroup
           legend="مسببات الحساسية"
           options={allergenOptions.map((item) => ({
             code: String(item.code).toUpperCase(),
-            label: item.label ? `${item.label} (${item.code})` : item.code,
+            label: item.label || item.code,
           }))}
           selected={selectedCodes}
           onChange={(nextCodes) =>
@@ -1138,8 +1167,8 @@ function FoodSectionFields({ form, update, options, searchFoods }) {
         <div>
           <h2>بدائل التبادل الغذائي</h2>
           <p>
-            أضف طعامين منشورين على الأقل ليتمكن المتدرب من التبديل بينهما مع
-            الحفاظ على السعرات والماكروز.
+            أضف طعامين على الأقل ليتمكن المتدرب من التبديل بينهما مع الحفاظ على
+            السعرات والماكروز.
           </p>
         </div>
       </div>
@@ -1707,8 +1736,8 @@ function FoodFields({
           <div>
             <h2>المكونات المرتبطة</h2>
             <p>
-              اربط الطعام بالمكونات الموثقة لتفعيل فحص الحساسية والأطعمة غير
-              المفضلة تلقائياً.
+              اربط الطعام بالمكونات لتفعيل فحص الحساسية والأطعمة غير المفضلة
+              تلقائياً.
             </p>
           </div>
         </div>
