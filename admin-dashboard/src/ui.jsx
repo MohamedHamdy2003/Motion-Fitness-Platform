@@ -778,34 +778,41 @@ export function ContentList({
   error,
   onRetry,
   statusFilters = ['DRAFT', 'PUBLISHED'],
+  showStatus = true,
   extraControls = null,
   hasExtraFilter = false,
 }) {
   return (
     <section className="listing" aria-label={label}>
       <div className="list-controls">
-        <div className="filter-tabs" role="group" aria-label="تصفية حسب الحالة">
-          {[
-            ['', 'الكل'],
-            ...statusFilters.map((status) => [
-              status,
-              status === 'DRAFT'
-                ? 'مسودات'
-                : status === 'PUBLISHED'
-                  ? 'منشور'
-                  : 'مؤرشف',
-            ]),
-          ].map(([value, name]) => (
-            <button
-              type="button"
-              key={value}
-              aria-pressed={filter === value}
-              onClick={() => onFilterChange?.(value)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
+        {statusFilters.length > 0 && (
+          <div
+            className="filter-tabs"
+            role="group"
+            aria-label="تصفية حسب الحالة"
+          >
+            {[
+              ['', 'الكل'],
+              ...statusFilters.map((status) => [
+                status,
+                status === 'DRAFT'
+                  ? 'مسودات'
+                  : status === 'PUBLISHED'
+                    ? 'منشور'
+                    : 'مؤرشف',
+              ]),
+            ].map(([value, name]) => (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={filter === value}
+                onClick={() => onFilterChange?.(value)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
         {extraControls}
         <label className="search">
           <Search size={18} aria-hidden="true" />
@@ -832,7 +839,7 @@ export function ContentList({
                 <thead>
                   <tr>
                     <th>{singular}</th>
-                    <th>الحالة</th>
+                    {showStatus && <th>الحالة</th>}
                     {columns.map(({ label: colLabel }) => (
                       <th key={colLabel}>{colLabel}</th>
                     ))}
@@ -853,9 +860,11 @@ export function ContentList({
                           {item.title}
                         </button>
                       </td>
-                      <td>
-                        <Status value={item.status} />
-                      </td>
+                      {showStatus && (
+                        <td>
+                          <Status value={item.status} />
+                        </td>
+                      )}
                       {columns.map(({ label: colLabel, value }) => (
                         <td key={colLabel}>{value(item)}</td>
                       ))}

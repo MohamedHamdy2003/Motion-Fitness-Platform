@@ -241,5 +241,23 @@ describe('matching constraints', () => {
       block_reason: null,
       deletion_mode: 'SOFT',
     });
+
+    const directNutritionLive = buildVersionDeletionMetadata({
+      version: 1,
+      isLivePublished: true,
+      latestPublishedVersion: 1,
+      stats: EMPTY_ENROLLMENT_STATS,
+      referencedBy: [],
+      referencedByCount: 0,
+      hasPhysicalRefs: false,
+      requireArchiveBeforeDelete: false,
+    });
+    expect(directNutritionLive).toMatchObject({
+      is_live_published: true,
+      requires_archive: false,
+      can_delete: true,
+      block_reason: null,
+      deletion_mode: 'HARD',
+    });
   });
 });

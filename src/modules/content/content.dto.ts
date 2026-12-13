@@ -68,7 +68,7 @@ export const ingredient = z
           .regex(/^[A-Z][A-Z0-9_]{1,49}$/),
       )
       .max(100),
-    verificationStatus: z.enum(['UNKNOWN', 'VERIFIED']),
+    verificationStatus: z.enum(['UNKNOWN', 'VERIFIED']).default('VERIFIED'),
   })
   .strict();
 const foodSectionFields = z

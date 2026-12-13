@@ -1550,6 +1550,10 @@ it('creates and publishes an admin food section and a meal from published foods'
     mediaId: null,
     ingredients: [{ ingredientId: ingredient.body.id, quantityG: 100 }],
   });
+  expect(
+    (await api.get(prefix + '/references/foods').set(headers)).body
+      .contentStatus,
+  ).toBe('CATALOG_NOT_SEEDED');
   const foodA = await api
     .post(prefix + '/admin/foods')
     .set(headers)
@@ -1558,10 +1562,12 @@ it('creates and publishes an admin food section and a meal from published foods'
     .post(prefix + '/admin/foods')
     .set(headers)
     .send({ slug: 'f08-food-two', content: foodContent('F08 food two') });
+  expect(foodA.body.status).toBe('PUBLISHED');
+  expect(foodB.body.status).toBe('PUBLISHED');
   expect(
     (await api.get(prefix + '/references/foods').set(headers)).body
       .contentStatus,
-  ).toBe('CATALOG_NOT_SEEDED');
+  ).toBe('READY');
   for (const food of [foodA, foodB])
     expect(
       (
@@ -1571,10 +1577,6 @@ it('creates and publishes an admin food section and a meal from published foods'
           .send({})
       ).status,
     ).toBe(201);
-  expect(
-    (await api.get(prefix + '/references/foods').set(headers)).body
-      .contentStatus,
-  ).toBe('READY');
   const display = await api
     .get(prefix + '/references/foods?search=display%20details')
     .set(headers);
@@ -1665,12 +1667,13 @@ it('creates and publishes an admin food section and a meal from published foods'
       .versions[0].items,
   ).toHaveLength(1);
 
-  // Publish foodA v2 and verify outdated_references + safe cascade HARD delete across meal -> food-section -> food
+  // Editing a food auto-publishes v2 directly and exposes outdated_references + direct delete eligibility (no archive step)
   const foodAV2 = await api
     .patch(prefix + `/admin/foods/${foodA.body.food_id}`)
     .set(headers)
     .send({ content: foodContent('F08 food one updated') })
     .expect(200);
+  expect(foodAV2.body.status).toBe('PUBLISHED');
   await api
     .post(prefix + `/admin/foods/${foodA.body.food_id}/publish`)
     .set(headers)
@@ -1700,15 +1703,20 @@ it('creates and publishes an admin food section and a meal from published foods'
     }),
   ]);
 
-  // Live published foodA v2 requires archive first
-  const blockedLiveFood = await api
-    .delete(
-      prefix + `/admin/foods/${foodA.body.food_id}/versions/${foodAV2.body.id}`,
-    )
+  // Live published foodA v2 does not require archive before deletion
+  const foodADetail = await api
+    .get(prefix + `/admin/foods/${foodA.body.food_id}`)
     .set(headers)
-    .send({})
-    .expect(409);
-  expect(blockedLiveFood.body.code).toBe('CONTENT_MUST_BE_ARCHIVED');
+    .expect(200);
+  const foodAV2Meta = foodADetail.body.versions.find(
+    (v: { id: string }) => v.id === foodAV2.body.id,
+  );
+  expect(foodAV2Meta).toMatchObject({
+    is_live_published: true,
+    requires_archive: false,
+    can_delete: true,
+    block_reason: null,
+  });
 
   // Superseded foodA v1 is blocked while food-section v1 still references it
   const blockedOldFood = await api
@@ -1723,6 +1731,34 @@ it('creates and publishes an admin food section and a meal from published foods'
     blockReason: 'REFERENCED_BY_CONTENT',
     referencedByCount: 1,
   });
+
+  // Meal section referenced by an active meal cannot be deleted
+  const blockedMealSection = await api
+    .delete(prefix + `/admin/meal-sections/${mealSection.body.id}`)
+    .set(headers)
+    .expect(409);
+  expect(blockedMealSection.body.code).toBe('MEAL_SECTION_IN_USE');
+  expect(blockedMealSection.body.details).toMatchObject({ mealsCount: 1 });
+
+  // Unused meal section is permanently HARD-deleted directly without archive
+  const tempMealSection = await api
+    .post(prefix + '/admin/meal-sections')
+    .set(headers)
+    .send({ slug: 'f08-temp-section', title: 'Temporary section' })
+    .expect(201);
+  const deletedMealSection = await api
+    .delete(prefix + `/admin/meal-sections/${tempMealSection.body.id}`)
+    .set(headers)
+    .expect(200);
+  expect(deletedMealSection.body).toEqual({
+    id: tempMealSection.body.id,
+    deleted: true,
+    deletionMode: 'HARD',
+  });
+  await api
+    .get(prefix + `/admin/meal-sections/${tempMealSection.body.id}`)
+    .set(headers)
+    .expect(404);
 
   // Update food-section to v2 using foodA v2, then update meal to v2 using food-section v2
   const sectionV1Id = sectionDetail.body.versions[0].id;
@@ -2426,11 +2462,14 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
     .set(headers)
     .send({ slug: 'visibility-food', content });
   expect(made.status, made.text).toBe(201);
+  expect(made.body.status).toBe('PUBLISHED');
   expect(
-    await db.query(`SELECT id FROM available_food_references WHERE id=$1`, [
-      made.body.food_id,
-    ]),
-  ).toEqual([]);
+    (
+      await db.query(`SELECT name FROM available_food_references WHERE id=$1`, [
+        made.body.food_id,
+      ])
+    )[0].name,
+  ).toBe('Visibility draft');
   const edits = await Promise.all(
     [1, 2].map(() =>
       api
@@ -5209,7 +5248,48 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(updated.body.ingredient_ids).toEqual([ingB.body.id]);
     expect(updated.body.ingredient_count).toBe(1);
 
-    // Also allow PATCH with only ingredient_ids (unlink all)
+    // Ingredient list exposes allergen display labels (not only codes) and defaults verification_status to VERIFIED
+    const ingListAfterLink = await api
+      .get(prefix + '/admin/ingredients?search=oat-flour')
+      .set(headers)
+      .expect(200);
+    expect(ingListAfterLink.body.items[0]).toMatchObject({
+      id: ingB.body.id,
+      verification_status: 'VERIFIED',
+      allergen_codes: ['GLUTEN'],
+      allergen_labels: ['Gluten Grains'],
+    });
+
+    // Creating an ingredient without verificationStatus or description succeeds with VERIFIED default
+    const minimalIng = await api
+      .post(prefix + '/admin/ingredients')
+      .set(headers)
+      .send({
+        slug: 'minimal-olive-oil',
+        content: {
+          title: 'Olive Oil',
+          dietaryTags: ['vegan'],
+          allergenCodes: [],
+        },
+      })
+      .expect(201);
+    expect(minimalIng.body.verification_status).toBe('VERIFIED');
+    expect(minimalIng.body.description).toBeNull();
+    await api
+      .delete(prefix + '/admin/ingredients/' + minimalIng.body.id)
+      .set(headers)
+      .send({})
+      .expect(200);
+
+    // Deleting an allergen while still linked to an ingredient is blocked with 409 LOOKUP_VALUE_IN_USE
+    const blockedAllergenDelete = await api
+      .delete(prefix + '/admin/lookups/allergens/GLUTEN')
+      .set(headers)
+      .expect(409);
+    expect(blockedAllergenDelete.body.code).toBe('LOOKUP_VALUE_IN_USE');
+    expect(blockedAllergenDelete.body.details.ingredientsCount).toBe(1);
+
+    // Unlink all ingredients via PATCH with only ingredient_ids
     const cleared = await api
       .patch(prefix + '/admin/lookups/allergens/GLUTEN')
       .set(headers)
@@ -5218,11 +5298,13 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(cleared.body.ingredient_count).toBe(0);
     expect(cleared.body.ingredient_ids).toEqual([]);
 
-    // Soft-deactivate allergen -> hidden from public /references/allergens, still visible in /admin/lookups/allergens
-    await api
+    // Now hard-delete allergen -> permanently removed from both public and admin lists
+    const deletedAllergen = await api
       .delete(prefix + '/admin/lookups/allergens/GLUTEN')
       .set(headers)
       .expect(200);
+    expect(deletedAllergen.body).toEqual({ code: 'GLUTEN', deleted: true });
+
     const pubList = await api.get(prefix + '/references/allergens').expect(200);
     expect(
       pubList.body.items.some((a: { code: string }) => a.code === 'GLUTEN'),
@@ -5232,18 +5314,20 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .get(prefix + '/admin/lookups/allergens')
       .set(headers)
       .expect(200);
-    const glutenAdmin = adminList.body.items.find(
-      (a: { code: string }) => a.code === 'GLUTEN',
-    );
-    expect(glutenAdmin).toBeDefined();
-    expect(glutenAdmin.active).toBe(false);
+    expect(
+      adminList.body.items.some((a: { code: string }) => a.code === 'GLUTEN'),
+    ).toBe(false);
 
-    // Re-activate
-    const reactivated = await api
-      .patch(prefix + '/admin/lookups/allergens/GLUTEN')
+    // Deleting an unused ingredient permanently removes it
+    const deletedIng = await api
+      .delete(prefix + '/admin/ingredients/' + ingB.body.id)
       .set(headers)
-      .send({ active: true })
+      .send({})
       .expect(200);
-    expect(reactivated.body.active).toBe(true);
+    expect(deletedIng.body).toEqual({ id: ingB.body.id, deleted: true });
+    await api
+      .get(prefix + '/admin/ingredients/' + ingB.body.id)
+      .set(headers)
+      .expect(404);
   });
 });
