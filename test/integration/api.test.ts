@@ -5250,7 +5250,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
 
     // Ingredient list exposes allergen display labels (not only codes) and defaults verification_status to VERIFIED
     const ingListAfterLink = await api
-      .get(prefix + '/admin/ingredients?search=oat-flour')
+      .get(prefix + '/admin/ingredients?search=allergen-test-barley')
       .set(headers)
       .expect(200);
     expect(ingListAfterLink.body.items[0]).toMatchObject({
