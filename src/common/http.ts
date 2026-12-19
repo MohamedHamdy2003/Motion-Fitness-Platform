@@ -165,6 +165,13 @@ const apiErrorMessages: Record<string, string> = {
     'Exercise safety fitting is temporarily unavailable. Try again later.',
   FITTING_INVALID_OUTPUT:
     'The exercise safety fitting service returned an invalid response. Please retry.',
+  SUBSCRIPTION_REQUIRED:
+    'Your 7-day free trial has ended. Subscribe to Motion Premium to continue accessing workouts, nutrition plans, and check-ins.',
+  REVENUECAT_NOT_CONFIGURED:
+    'Subscription verification is not configured on this server yet.',
+  REVENUECAT_SYNC_FAILED:
+    'Could not verify subscription status with the billing provider. Please try again shortly.',
+  INVALID_WEBHOOK_SIGNATURE: 'Invalid webhook authorization header.',
 };
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const r = schema.safeParse(value);

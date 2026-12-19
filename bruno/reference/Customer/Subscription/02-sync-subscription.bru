@@ -1,0 +1,28 @@
+meta {
+  name: Sync subscription from RevenueCat
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/me/subscription/sync
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+body:json {
+  {}
+}
+
+tests {
+  test("Server request ID", function () { expect(res.getHeader("x-request-id")).to.be.a("string"); });
+}
+
+docs {
+  Triggers an authoritative server-to-server sync with RevenueCat REST API v1 after In-App Purchase or Restore Purchases.
+  Never commit populated credentials or runtime tokens.
+}

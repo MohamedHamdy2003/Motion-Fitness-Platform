@@ -67,6 +67,12 @@ const schema = z.object({
   FCM_PROJECT_ID: z.string().default(''),
   FCM_CLIENT_EMAIL: z.string().default(''),
   FCM_PRIVATE_KEY: z.string().default(''),
+  SUBSCRIPTION_ENFORCEMENT_ENABLED: z.enum(['true', 'false']).default('true'),
+  SUBSCRIPTION_TRIAL_DAYS: z.coerce.number().int().min(0).max(90).default(7),
+  REVENUECAT_SECRET_API_KEY: z.string().default(''),
+  REVENUECAT_WEBHOOK_AUTH: z.string().default(''),
+  REVENUECAT_ENTITLEMENT_ID: z.string().default('premium'),
+  REVENUECAT_MONTHLY_PRODUCT_ID: z.string().default('motion_premium_monthly'),
 });
 export type Environment = z.infer<typeof schema>;
 
@@ -101,6 +107,8 @@ export function environment(): Environment {
     env.NODE_ENV === 'production' &&
     (env.MAIL_MODE === 'capture' ||
       env.JWT_SECRET.includes('replace-with') ||
+      env.REVENUECAT_SECRET_API_KEY.includes('replace-with') ||
+      env.REVENUECAT_WEBHOOK_AUTH.includes('replace-with') ||
       (env.AI_RETENTION_APPROVED === 'true' &&
         env.AI_SERVICE_TOKEN.includes('replace-with')) ||
       (env.DATABASE_SSL !== 'true' &&

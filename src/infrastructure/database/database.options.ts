@@ -28,6 +28,7 @@ import { UpgradeStoreCompliantLegalAndFaq1793448043000 } from './migrations/1793
 import { VerifyAllIngredientsAndPublishDraftFoods1793448044000 } from './migrations/1793448044000-VerifyAllIngredientsAndPublishDraftFoods';
 import { ReonboardingWindowAndProgramLock1793448045000 } from './migrations/1793448045000-ReonboardingWindowAndProgramLock';
 import { RenameProgramTitlesAndDescriptions1793448046000 } from './migrations/1793448046000-RenameProgramTitlesAndDescriptions';
+import { SubscriptionsAndTrialReminders1793448047000 } from './migrations/1793448047000-SubscriptionsAndTrialReminders';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -124,6 +125,7 @@ export function databaseOptions(): DataSourceOptions {
       VerifyAllIngredientsAndPublishDraftFoods1793448044000,
       ReonboardingWindowAndProgramLock1793448045000,
       RenameProgramTitlesAndDescriptions1793448046000,
+      SubscriptionsAndTrialReminders1793448047000,
     ],
     synchronize: false,
     migrationsRun: false,

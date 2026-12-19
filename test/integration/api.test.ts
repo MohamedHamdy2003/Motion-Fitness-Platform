@@ -5545,4 +5545,405 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .set(headers)
       .expect(404);
   });
+
+  it('manages 7-day app trial, 24h expiry reminder, 402 paywall, RevenueCat sync/webhooks, and read-only admin status', async () => {
+    const { seedPublishedProgramsAndRuleset } =
+      await import('../../src/infrastructure/database/seeds/program-catalog.js');
+    await seedPublishedProgramsAndRuleset(db, 'google/gemini-2.5-flash');
+
+    const { PROGRAM_MATCHER } =
+      await import('../../src/modules/matching/matching.contract.js');
+    const { ProgramMatchingService } =
+      await import('../../src/modules/matching/program-matching.service.js');
+    const { SubscriptionsService } =
+      await import('../../src/modules/subscriptions/subscriptions.service.js');
+    const { RevenueCatClient } =
+      await import('../../src/modules/subscriptions/revenuecat.client.js');
+
+    const [pv3d] = await db.query(
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-foundation-3d'`,
+    );
+    const [pv4d] = await db.query(
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-intensive-4d'`,
+    );
+
+    const { createAdmin } =
+      await import('../../src/infrastructure/database/create-admin.js');
+    const trainee = await register('sub-trainee@example.test');
+    const headers = bearer(trainee.accessToken);
+    await createAdmin(db, 'sub-admin@example.test', password);
+    const adminLogin = await api
+      .post(prefix + '/auth/login')
+      .send({ email: 'sub-admin@example.test', password })
+      .expect(200);
+    const adminHeaders = bearer(adminLogin.body.accessToken);
+
+    // 1. Before enrollment, user has status NONE and is trial-eligible
+    const beforeSub = await api
+      .get(prefix + '/me/subscription')
+      .set(headers)
+      .expect(200);
+    expect(beforeSub.body).toMatchObject({
+      status: 'NONE',
+      hasAccess: false,
+      isTrial: false,
+      isPremium: false,
+      trialEligible: true,
+      trialUsed: false,
+      daysRemaining: 0,
+    });
+
+    // 2. Onboarding + enrollment automatically starts a one-time 7-day App Trial
+    const matcher = app.get(PROGRAM_MATCHER);
+    vi.spyOn(matcher, 'select').mockResolvedValueOnce({
+      status: 'MATCH',
+      selectedProgramVersionId: pv3d.id,
+      reasonCodes: ['GOAL_FIT'],
+    });
+    await api
+      .put(prefix + '/me/onboarding')
+      .set(headers)
+      .send({
+        name: 'Trial Athlete',
+        gender: 'MALE',
+        date_of_birth: '1994-06-15',
+        timezone: 'UTC',
+        locale: 'ar',
+        height_cm: 180,
+        weight_kg: 84,
+        target_weight_kg: 76,
+        primary_goal: 'FAT_LOSS',
+        fitness_level: 'BEGINNER',
+        training_days_per_week: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
+        food_preferences: { allergen_codes: [], disliked_food_ids: [] },
+      })
+      .expect(200);
+    await app.get(ProgramMatchingService).processOne();
+
+    const trialSub = await api
+      .get(prefix + '/me/subscription')
+      .set(headers)
+      .expect(200);
+    expect(trialSub.body).toMatchObject({
+      status: 'TRIALING',
+      hasAccess: true,
+      isTrial: true,
+      isPremium: false,
+      trialEligible: false,
+      trialUsed: true,
+      provider: 'APP_TRIAL',
+      daysRemaining: 7,
+    });
+
+    const meRes = await api
+      .get(prefix + '/me')
+      .set(headers)
+      .expect(200);
+    expect(meRes.body.subscription.status).toBe('TRIALING');
+    const userId = meRes.body.user.id as string;
+    const originalTrialEndsAt = trialSub.body.trialEndsAt as string;
+
+    // One-time correction re-onboarding does NOT reset or extend the 7-day trial
+    vi.spyOn(matcher, 'select').mockResolvedValueOnce({
+      status: 'MATCH',
+      selectedProgramVersionId: pv4d.id,
+      reasonCodes: ['GOAL_FIT'],
+    });
+    await api
+      .put(prefix + '/me/onboarding')
+      .set(headers)
+      .send({
+        name: 'Trial Athlete',
+        gender: 'MALE',
+        date_of_birth: '1994-06-15',
+        timezone: 'UTC',
+        locale: 'ar',
+        height_cm: 180,
+        weight_kg: 84,
+        target_weight_kg: 76,
+        primary_goal: 'FAT_LOSS',
+        fitness_level: 'INTERMEDIATE',
+        training_days_per_week: ['MONDAY', 'TUESDAY', 'THURSDAY', 'SATURDAY'],
+        food_preferences: { allergen_codes: [], disliked_food_ids: [] },
+      })
+      .expect(200);
+    await app.get(ProgramMatchingService).processOne();
+    const afterCorrectionSub = await api
+      .get(prefix + '/me/subscription')
+      .set(headers)
+      .expect(200);
+    expect(afterCorrectionSub.body.trialEndsAt).toBe(originalTrialEndsAt);
+
+    // Gated routes work during active trial
+    const currentProg = await api
+      .get(prefix + '/me/program')
+      .set(headers)
+      .expect(200);
+    const localToday = currentProg.body.localToday as string;
+    await api
+      .get(prefix + '/me/days/' + localToday)
+      .set(headers)
+      .expect(200);
+    await api
+      .get(prefix + '/me/nutrition/days/' + localToday)
+      .set(headers)
+      .expect(200);
+
+    // 3. Automatic trial reminder fires ONCE when <24h remain
+    await db.query(
+      `UPDATE user_subscriptions
+       SET trial_ends_at = now() + interval '12 hours'
+       WHERE user_id = $1`,
+      [userId],
+    );
+    const subsService = app.get(SubscriptionsService);
+    const firstPass = await subsService.processTrialReminders();
+    expect(firstPass.sent).toBe(1);
+    const secondPass = await subsService.processTrialReminders();
+    expect(secondPass.sent).toBe(0);
+
+    const notifsAfterReminder = await api
+      .get(prefix + '/me/notifications')
+      .set(headers)
+      .expect(200);
+    const reminderNotif = notifsAfterReminder.body.items.find(
+      (n: { type: string }) => n.type === 'TRIAL_EXPIRING',
+    );
+    expect(reminderNotif).toBeDefined();
+    expect(reminderNotif.title).toContain('تجربتك المجانية');
+
+    // 4. Once trial expires, gated routes return 402 SUBSCRIPTION_REQUIRED while dashboard/profile stay 200
+    await db.query(
+      `UPDATE user_subscriptions
+       SET trial_ends_at = now() - interval '5 minutes'
+       WHERE user_id = $1`,
+      [userId],
+    );
+    const expiredSub = await api
+      .get(prefix + '/me/subscription')
+      .set(headers)
+      .expect(200);
+    expect(expiredSub.body).toMatchObject({
+      status: 'EXPIRED',
+      hasAccess: false,
+      daysRemaining: 0,
+    });
+
+    const lockedDay = await api
+      .get(prefix + '/me/days/' + localToday)
+      .set(headers)
+      .expect(402);
+    expect(lockedDay.body.code).toBe('SUBSCRIPTION_REQUIRED');
+    expect(lockedDay.body.details.status).toBe('EXPIRED');
+
+    await api
+      .get(prefix + '/me/nutrition/days/' + localToday)
+      .set(headers)
+      .expect(402);
+    await api
+      .post(prefix + '/me/check-ins')
+      .set(headers)
+      .send({
+        workoutDifficulty: 'MODERATE',
+        nutritionAdherence: 'HIGH',
+        weightKg: 83,
+      })
+      .expect(402);
+
+    const lockedDash = await api
+      .get(prefix + '/me/dashboard')
+      .set(headers)
+      .expect(200);
+    expect(lockedDash.body.subscription.status).toBe('EXPIRED');
+    expect(lockedDash.body.todayWorkout).toBeNull();
+    expect(lockedDash.body.todayNutrition).toBeNull();
+
+    // 5. POST /me/subscription/sync verifies from RevenueCat and unlocks access immediately
+    const futureExpiry = new Date(Date.now() + 30 * 86_400_000).toISOString();
+    const rcClient = app.get(RevenueCatClient);
+    const fetchSpy = vi
+      .spyOn(rcClient, 'fetchSubscriber')
+      .mockResolvedValueOnce({
+        subscriber: {
+          entitlements: {
+            premium: {
+              expires_date: futureExpiry,
+              product_identifier: 'motion_premium_monthly',
+              purchase_date: new Date().toISOString(),
+            },
+          },
+          subscriptions: {
+            motion_premium_monthly: {
+              expires_date: futureExpiry,
+              purchase_date: new Date().toISOString(),
+              store: 'app_store',
+              store_transaction_id: '2000000999888777',
+            },
+          },
+        },
+      });
+    const synced = await api
+      .post(prefix + '/me/subscription/sync')
+      .set(headers)
+      .send({})
+      .expect(200);
+    expect(fetchSpy).toHaveBeenCalledWith(userId);
+    expect(synced.body).toMatchObject({
+      status: 'ACTIVE',
+      hasAccess: true,
+      isPremium: true,
+      provider: 'REVENUECAT',
+      store: 'APP_STORE',
+      willRenew: true,
+      managementUrl: 'https://apps.apple.com/account/subscriptions',
+    });
+
+    // Unlocked immediately!
+    await api
+      .get(prefix + '/me/days/' + localToday)
+      .set(headers)
+      .expect(200);
+
+    // 6. RevenueCat webhooks: auth check, CANCELLATION, BILLING_ISSUE, EXPIRATION, deduplication
+    const prevWebhookSecret = process.env.REVENUECAT_WEBHOOK_AUTH;
+    process.env.REVENUECAT_WEBHOOK_AUTH = 'test-rc-webhook-secret-98765';
+    try {
+      await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer wrong-secret')
+        .send({ api_version: '1.0', event: { id: 'evt_bad', type: 'TEST' } })
+        .expect(401);
+
+      const cancelWebhook = await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
+        .send({
+          api_version: '1.0',
+          event: {
+            id: 'evt_cancel_1',
+            type: 'CANCELLATION',
+            app_user_id: userId,
+            product_id: 'motion_premium_monthly',
+            entitlement_ids: ['premium'],
+            store: 'APP_STORE',
+            expiration_at_ms: Date.now() + 20 * 86_400_000,
+          },
+        })
+        .expect(200);
+      expect(cancelWebhook.body.ok).toBe(true);
+
+      // Duplicate event is safely deduplicated
+      const dupWebhook = await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
+        .send({
+          api_version: '1.0',
+          event: {
+            id: 'evt_cancel_1',
+            type: 'CANCELLATION',
+            app_user_id: userId,
+          },
+        })
+        .expect(200);
+      expect(dupWebhook.body.deduplicated).toBe(true);
+
+      // Non-refund cancellation keeps access until period ends, with willRenew: false
+      const afterCancel = await api
+        .get(prefix + '/me/subscription')
+        .set(headers)
+        .expect(200);
+      expect(afterCancel.body.status).toBe('ACTIVE');
+      expect(afterCancel.body.hasAccess).toBe(true);
+      expect(afterCancel.body.willRenew).toBe(false);
+
+      // BILLING_ISSUE with grace period enters GRACE_PERIOD and sends push/notification
+      await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
+        .send({
+          api_version: '1.0',
+          event: {
+            id: 'evt_billing_1',
+            type: 'BILLING_ISSUE',
+            app_user_id: userId,
+            product_id: 'motion_premium_monthly',
+            entitlement_ids: ['premium'],
+            store: 'APP_STORE',
+            grace_period_expiration_at_ms: Date.now() + 5 * 86_400_000,
+          },
+        })
+        .expect(200);
+      const inGrace = await api
+        .get(prefix + '/me/subscription')
+        .set(headers)
+        .expect(200);
+      expect(inGrace.body.status).toBe('GRACE_PERIOD');
+      expect(inGrace.body.hasAccess).toBe(true);
+      expect(inGrace.body.billingIssue).toBe(true);
+
+      // EXPIRATION locks gated routes again with 402
+      await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
+        .send({
+          api_version: '1.0',
+          event: {
+            id: 'evt_expire_1',
+            type: 'EXPIRATION',
+            app_user_id: userId,
+            product_id: 'motion_premium_monthly',
+            entitlement_ids: ['premium'],
+            store: 'APP_STORE',
+            expiration_at_ms: Date.now() - 1000,
+          },
+        })
+        .expect(200);
+      await api
+        .get(prefix + '/me/days/' + localToday)
+        .set(headers)
+        .expect(402);
+
+      // RENEWAL re-activates Premium
+      await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
+        .send({
+          api_version: '1.0',
+          event: {
+            id: 'evt_renew_1',
+            type: 'RENEWAL',
+            app_user_id: userId,
+            product_id: 'motion_premium_monthly',
+            entitlement_ids: ['premium'],
+            store: 'APP_STORE',
+            purchased_at_ms: Date.now(),
+            expiration_at_ms: Date.now() + 30 * 86_400_000,
+          },
+        })
+        .expect(200);
+
+      // 7. Admin read-only trainees list exposes subscription status and KPI counts
+      const adminUsers = await api
+        .get(prefix + '/admin/users?subscriptionStatus=ACTIVE')
+        .set(adminHeaders)
+        .expect(200);
+      const foundTrainee = adminUsers.body.items.find(
+        (u: { id: string }) => u.id === userId,
+      );
+      expect(foundTrainee).toBeDefined();
+      expect(foundTrainee.subscriptionStatus).toBe('ACTIVE');
+      expect(foundTrainee.subscriptionProvider).toBe('REVENUECAT');
+      expect(foundTrainee.subscriptionStore).toBe('APP_STORE');
+      expect(foundTrainee.subscriptionWillRenew).toBe(true);
+      expect(
+        adminUsers.body.analytics.activePaidSubscriptions,
+      ).toBeGreaterThanOrEqual(1);
+    } finally {
+      if (prevWebhookSecret === undefined) {
+        delete process.env.REVENUECAT_WEBHOOK_AUTH;
+      } else {
+        process.env.REVENUECAT_WEBHOOK_AUTH = prevWebhookSecret;
+      }
+    }
+  });
 });
