@@ -12,6 +12,7 @@ import {
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
 import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
+import { SubscriptionGuard } from '../subscriptions/subscription.guard';
 import {
   exerciseCompletionInput,
   workoutSetInput,
@@ -32,6 +33,7 @@ export class WorkoutController {
   }
 
   @Post('days/:dayId/start')
+  @UseGuards(SubscriptionGuard)
   start(@Req() req: ApiRequest, @Param('dayId') dayId: string) {
     return this.workouts.start(
       req.principal.userId,
@@ -46,6 +48,7 @@ export class WorkoutController {
   }
 
   @Put(':sessionId/exercises/:exerciseId/sets/:setNumber')
+  @UseGuards(SubscriptionGuard)
   saveSet(
     @Req() req: ApiRequest,
     @Param('sessionId') sessionId: string,
@@ -64,6 +67,7 @@ export class WorkoutController {
   }
 
   @Put(':sessionId/exercises/:exerciseId/completion')
+  @UseGuards(SubscriptionGuard)
   exerciseCompletion(
     @Req() req: ApiRequest,
     @Param('sessionId') sessionId: string,
@@ -80,6 +84,7 @@ export class WorkoutController {
   }
 
   @Post(':sessionId/complete')
+  @UseGuards(SubscriptionGuard)
   finish(@Req() req: ApiRequest, @Param('sessionId') sessionId: string) {
     return this.workouts.finish(
       req.principal.userId,

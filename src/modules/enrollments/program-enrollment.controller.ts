@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
 import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
+import { SubscriptionGuard } from '../subscriptions/subscription.guard';
 import { ProgramEnrollmentService } from './program-enrollment.service';
 
 const acceptChangeInput = z
@@ -64,6 +65,7 @@ export class ProgramEnrollmentController {
   }
 
   @Get('days/:date')
+  @UseGuards(SubscriptionGuard)
   day(@Req() req: ApiRequest, @Param('date') date: string) {
     return this.enrollment.day(
       req.principal.userId,

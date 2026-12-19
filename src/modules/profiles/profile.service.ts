@@ -13,6 +13,7 @@ import {
   computeReonboardingStatus,
   loadActiveEnrollmentContext,
 } from '../enrollments/reonboarding.policy';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 
 // Program-defining fields that cannot be changed via PATCH /me while an active enrollment exists.
 const enrolledLockedFields = [
@@ -42,6 +43,9 @@ export class ProfileService {
     @Inject(DataSource) public db: DataSource,
     @Inject(ProgramMatchingService) private matching: ProgramMatchingService,
     @Optional() @Inject(MediaService) private readonly media?: MediaService,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private readonly subscriptions?: SubscriptionsService,
   ) {}
   private profileResponse(row: Record<string, any>): Record<string, any> {
     const { training_weekdays, ...profile } = row;
@@ -102,6 +106,9 @@ export class ProfileService {
         food_preferences: await this.getPreferences(id, m),
         matching: await this.matching.status(id, m),
         reonboarding: computeReonboardingStatus(activeContext),
+        subscription: this.subscriptions
+          ? await this.subscriptions.getSummary(id, m)
+          : null,
       };
     });
   }
@@ -366,6 +373,7 @@ export class ProfileService {
         `UPDATE user_profiles SET onboarded_at=coalesce(onboarded_at,now()) WHERE user_id=$1`,
         [id],
       );
+      await this.subscriptions?.startAppTrialIfEligible(m, id);
       return {
         status: 'COMPLETED',
         mode,

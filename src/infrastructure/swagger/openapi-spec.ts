@@ -1308,6 +1308,68 @@ const ROUTES: RouteDoc[] = [
   },
 
   // =========================================================================
+  // 14. SUBSCRIPTIONS & BILLING
+  // =========================================================================
+  {
+    method: 'get',
+    path: '/me/subscription',
+    audience: 'customer',
+    tag: '14. Subscriptions & Billing',
+    summary:
+      'Get current 7-day free trial and Motion Premium subscription status',
+    description:
+      'Returns authoritative server-computed entitlement state. Every new trainee automatically receives a one-time 7-day free trial upon initial program assignment. After trial expiration, gated workout/nutrition/fitting/check-in endpoints return HTTP 402 SUBSCRIPTION_REQUIRED until Motion Premium is activated via In-App Purchase.',
+    auth: 'bearer',
+  },
+  {
+    method: 'post',
+    path: '/me/subscription/sync',
+    audience: 'customer',
+    tag: '14. Subscriptions & Billing',
+    summary:
+      'Sync verified subscription state from RevenueCat after purchase or restore',
+    description:
+      'Call immediately after completing an Apple App Store / Google Play in-app purchase or Restore Purchases via the RevenueCat SDK (logged in with `Purchases.logIn(user.id)`). The server queries RevenueCat directly using its secret API key and never trusts unverified client receipts.',
+    auth: 'bearer',
+    bodyExample: {},
+  },
+  {
+    method: 'post',
+    path: '/webhooks/revenuecat',
+    audience: 'admin',
+    tag: '14. Admin — Subscriptions & Webhooks',
+    summary:
+      'Receive signed server-to-server RevenueCat subscription lifecycle webhooks',
+    description:
+      'Configure this endpoint in the RevenueCat Dashboard with the Authorization header matching `REVENUECAT_WEBHOOK_AUTH`. Deduplicates events by `event.id`, handles purchases, renewals, cancellations, billing issues, expirations, and transfers, and dispatches push notifications.',
+    auth: 'none',
+    params: [
+      {
+        name: 'Authorization',
+        in: 'header',
+        required: true,
+        description:
+          'Shared secret matching REVENUECAT_WEBHOOK_AUTH (Bearer or raw token)',
+        schema: { type: 'string' },
+        example: 'Bearer <REVENUECAT_WEBHOOK_AUTH>',
+      },
+    ],
+    bodyExample: {
+      api_version: '1.0',
+      event: {
+        id: 'rc_evt_01J9X4M2K8ABCDEF',
+        type: 'INITIAL_PURCHASE',
+        app_user_id: '00000000-0000-4000-8000-000000000001',
+        product_id: 'motion_premium_monthly',
+        entitlement_ids: ['premium'],
+        store: 'APP_STORE',
+        purchased_at_ms: 1797681600000,
+        expiration_at_ms: 1800360000000,
+      },
+    },
+  },
+
+  // =========================================================================
   // ADMIN ROUTES
   // =========================================================================
   // 01. Admin — System Health, AI Usage & Uptime
@@ -2345,6 +2407,23 @@ const ROUTES: RouteDoc[] = [
         },
       },
       {
+        name: 'subscriptionStatus',
+        in: 'query',
+        description:
+          'Filter trainees by effective subscription status (read-only)',
+        schema: {
+          type: 'string',
+          enum: [
+            'NONE',
+            'TRIALING',
+            'ACTIVE',
+            'GRACE_PERIOD',
+            'EXPIRED',
+            'REVOKED',
+          ],
+        },
+      },
+      {
         name: 'days',
         in: 'query',
         required: false,
@@ -2409,7 +2488,8 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
         : { type: 'object' });
 
     const errorResponse = (
-      code: '400' | '401' | '403' | '404' | '409' | '422' | '429' | '503',
+      code:
+        '400' | '401' | '402' | '403' | '404' | '409' | '422' | '429' | '503',
     ) => {
       const custom = responseDoc?.errors?.[code];
       const fallback = DEFAULT_ERROR_RESPONSES[code];
@@ -2473,6 +2553,9 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
     responses['400'] = errorResponse('400');
     if (route.auth === 'bearer' || responseDoc?.errors?.['401']) {
       responses['401'] = errorResponse('401');
+    }
+    if (responseDoc?.errors?.['402']) {
+      responses['402'] = errorResponse('402');
     }
     if (route.auth === 'bearer' || responseDoc?.errors?.['403']) {
       responses['403'] = errorResponse('403');

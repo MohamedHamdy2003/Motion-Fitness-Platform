@@ -1,0 +1,35 @@
+meta {
+  name: RevenueCat webhook receiver
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/webhooks/revenuecat
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{revenuecatWebhookAuth}}
+}
+
+body:json {
+  {
+    "api_version": "1.0",
+    "event": {
+      "id": "rc_evt_test_0001",
+      "type": "TEST",
+      "app_user_id": "00000000-0000-4000-8000-000000000001"
+    }
+  }
+}
+
+tests {
+  test("Server request ID", function () { expect(res.getHeader("x-request-id")).to.be.a("string"); });
+}
+
+docs {
+  Server-to-server webhook configured in RevenueCat Dashboard with Authorization matching REVENUECAT_WEBHOOK_AUTH.
+  Never commit populated credentials or runtime tokens.
+}

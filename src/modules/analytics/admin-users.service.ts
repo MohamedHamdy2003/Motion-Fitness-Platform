@@ -18,7 +18,41 @@ interface TraineeRow {
   activeProgramTitle: string | null;
   completedWorkouts: number;
   completedMeals: number;
+  subscriptionStatus: string;
+  subscriptionProvider: string;
+  subscriptionStore: string | null;
+  subscriptionEndsAt: string | null;
+  subscriptionWillRenew: boolean;
 }
+
+const EFFECTIVE_SUBSCRIPTION_STATUS_SQL = `
+  CASE
+    WHEN us.user_id IS NULL THEN 'NONE'
+    WHEN us.status = 'REVOKED' THEN 'REVOKED'
+    WHEN us.status = 'ACTIVE' AND (us.current_period_ends_at IS NULL OR us.current_period_ends_at > now()) THEN 'ACTIVE'
+    WHEN us.status = 'ACTIVE' AND us.grace_period_ends_at IS NOT NULL AND us.grace_period_ends_at > now() THEN 'GRACE_PERIOD'
+    WHEN us.status = 'ACTIVE' AND us.trial_ends_at IS NOT NULL AND us.trial_ends_at > now() THEN 'TRIALING'
+    WHEN us.status = 'GRACE_PERIOD' AND us.grace_period_ends_at IS NOT NULL AND us.grace_period_ends_at > now() THEN 'GRACE_PERIOD'
+    WHEN us.status = 'GRACE_PERIOD' AND us.current_period_ends_at IS NOT NULL AND us.current_period_ends_at > now() THEN 'ACTIVE'
+    WHEN us.status = 'TRIALING' AND us.trial_ends_at IS NOT NULL AND us.trial_ends_at > now() THEN 'TRIALING'
+    WHEN us.status = 'NONE' THEN 'NONE'
+    ELSE 'EXPIRED'
+  END
+`;
+
+const EFFECTIVE_SUBSCRIPTION_ENDS_AT_SQL = `
+  CASE
+    WHEN us.user_id IS NULL THEN NULL
+    WHEN us.status = 'REVOKED' THEN us.canceled_at
+    WHEN us.status = 'ACTIVE' AND (us.current_period_ends_at IS NULL OR us.current_period_ends_at > now()) THEN us.current_period_ends_at
+    WHEN us.status = 'ACTIVE' AND us.grace_period_ends_at IS NOT NULL AND us.grace_period_ends_at > now() THEN us.grace_period_ends_at
+    WHEN us.status = 'ACTIVE' AND us.trial_ends_at IS NOT NULL AND us.trial_ends_at > now() THEN us.trial_ends_at
+    WHEN us.status = 'GRACE_PERIOD' AND us.grace_period_ends_at IS NOT NULL AND us.grace_period_ends_at > now() THEN us.grace_period_ends_at
+    WHEN us.status = 'GRACE_PERIOD' AND us.current_period_ends_at IS NOT NULL AND us.current_period_ends_at > now() THEN us.current_period_ends_at
+    WHEN us.status = 'TRIALING' THEN us.trial_ends_at
+    ELSE COALESCE(us.current_period_ends_at, us.grace_period_ends_at, us.trial_ends_at)
+  END
+`;
 
 @Injectable()
 export class AdminUsersService {
@@ -31,6 +65,7 @@ export class AdminUsersService {
   async listTrainees(options: {
     search?: string;
     status?: string;
+    subscriptionStatus?: string;
     limit?: number;
     offset?: number;
     days?: number;
@@ -48,6 +83,13 @@ export class AdminUsersService {
       conditions.push(`u.status = $${params.length}`);
     }
 
+    if (options.subscriptionStatus) {
+      params.push(options.subscriptionStatus);
+      conditions.push(
+        `(${EFFECTIVE_SUBSCRIPTION_STATUS_SQL}) = $${params.length}`,
+      );
+    }
+
     if (options.search) {
       params.push(`%${escapeLike(options.search.toLowerCase())}%`);
       conditions.push(
@@ -59,7 +101,9 @@ export class AdminUsersService {
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
-    const hasFilter = Boolean(options.status || options.search);
+    const hasFilter = Boolean(
+      options.status || options.subscriptionStatus || options.search,
+    );
     const [
       rows,
       filteredCountRows,
@@ -100,9 +144,15 @@ export class AdminUsersService {
              JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
              JOIN program_enrollments pe ON pe.id = nd.enrollment_id
              WHERE pe.user_id = u.id AND sm.status = 'COMPLETED'
-           ) AS "completedMeals"
+           ) AS "completedMeals",
+           (${EFFECTIVE_SUBSCRIPTION_STATUS_SQL}) AS "subscriptionStatus",
+           COALESCE(us.provider, 'NONE') AS "subscriptionProvider",
+           us.store AS "subscriptionStore",
+           (${EFFECTIVE_SUBSCRIPTION_ENDS_AT_SQL}) AS "subscriptionEndsAt",
+           COALESCE(us.will_renew, false) AS "subscriptionWillRenew"
          FROM users u
          LEFT JOIN user_profiles p ON p.user_id = u.id
+         LEFT JOIN user_subscriptions us ON us.user_id = u.id
          WHERE ${where}
          ORDER BY u.created_at DESC, u.id DESC
          LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
@@ -114,6 +164,7 @@ export class AdminUsersService {
             `SELECT count(*)::integer AS total
              FROM users u
              LEFT JOIN user_profiles p ON p.user_id = u.id
+             LEFT JOIN user_subscriptions us ON us.user_id = u.id
              WHERE ${where}`,
             params,
           )
@@ -126,9 +177,13 @@ export class AdminUsersService {
            count(*) FILTER (WHERE u.status = 'SUSPENDED')::integer AS suspended,
            count(*) FILTER (WHERE u.verified_at IS NOT NULL)::integer AS verified,
            count(*) FILTER (WHERE p.onboarded_at IS NOT NULL)::integer AS onboarded,
-           count(*) FILTER (WHERE u.created_at >= now() - ($1 * interval '1 day'))::integer AS "newSignups"
+           count(*) FILTER (WHERE u.created_at >= now() - ($1 * interval '1 day'))::integer AS "newSignups",
+           count(*) FILTER (WHERE (${EFFECTIVE_SUBSCRIPTION_STATUS_SQL}) IN ('ACTIVE', 'GRACE_PERIOD'))::integer AS "activePaidSubscriptions",
+           count(*) FILTER (WHERE (${EFFECTIVE_SUBSCRIPTION_STATUS_SQL}) = 'TRIALING')::integer AS "activeTrials",
+           count(*) FILTER (WHERE (${EFFECTIVE_SUBSCRIPTION_STATUS_SQL}) IN ('EXPIRED', 'REVOKED'))::integer AS "expiredSubscriptions"
          FROM users u
          LEFT JOIN user_profiles p ON p.user_id = u.id
+         LEFT JOIN user_subscriptions us ON us.user_id = u.id
          WHERE NOT EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_code = 'ADMIN')`,
         [days],
       ),
@@ -245,6 +300,9 @@ export class AdminUsersService {
       verified: 0,
       onboarded: 0,
       newSignups: 0,
+      activePaidSubscriptions: 0,
+      activeTrials: 0,
+      expiredSubscriptions: 0,
     };
     const summary = {
       total: rawCounts.total,
@@ -271,6 +329,9 @@ export class AdminUsersService {
         periodDays: days,
         verified: rawCounts.verified ?? 0,
         newSignups: rawCounts.newSignups ?? 0,
+        activePaidSubscriptions: rawCounts.activePaidSubscriptions ?? 0,
+        activeTrials: rawCounts.activeTrials ?? 0,
+        expiredSubscriptions: rawCounts.expiredSubscriptions ?? 0,
         activeEnrollments: act.activeEnrollments ?? 0,
         publishedPrograms: act.publishedPrograms ?? 0,
         pushEnabledUsers: act.pushEnabledUsers ?? 0,

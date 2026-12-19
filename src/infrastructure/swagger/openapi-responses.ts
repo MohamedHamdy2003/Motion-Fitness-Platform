@@ -19,7 +19,7 @@ export interface RouteResponseDoc {
   additionalResponses?: Record<string, ExtraResponseDoc>;
   errors?: Partial<
     Record<
-      '400' | '401' | '403' | '404' | '409' | '422' | '429' | '503',
+      '400' | '401' | '402' | '403' | '404' | '409' | '422' | '429' | '503',
       {
         description?: string;
         example?: Record<string, unknown>;
@@ -92,7 +92,7 @@ export function inferSchemaFromExample(
 }
 
 export const DEFAULT_ERROR_RESPONSES: Record<
-  '400' | '401' | '403' | '404' | '409' | '422' | '429' | '503',
+  '400' | '401' | '402' | '403' | '404' | '409' | '422' | '429' | '503',
   { description: string; example: Record<string, unknown> }
 > = {
   '400': {
@@ -106,6 +106,43 @@ export const DEFAULT_ERROR_RESPONSES: Record<
   '401': {
     description: 'Unauthenticated, expired token, or revoked session',
     example: apiErrorExample('UNAUTHENTICATED', 'Please sign in to continue.'),
+  },
+  '402': {
+    description:
+      'Active 7-day free trial or Motion Premium subscription required to access this feature',
+    example: apiErrorExample(
+      'SUBSCRIPTION_REQUIRED',
+      'Your 7-day free trial has ended. Subscribe to Motion Premium to continue accessing workouts, nutrition plans, and check-ins.',
+      {
+        status: 'EXPIRED',
+        hasAccess: false,
+        isTrial: false,
+        isPremium: false,
+        trialEligible: false,
+        trialUsed: true,
+        provider: 'APP_TRIAL',
+        plan: {
+          name: 'Motion Premium Monthly',
+          entitlementId: 'premium',
+          productId: 'motion_premium_monthly',
+          billingPeriod: 'MONTHLY',
+          trialDays: 7,
+        },
+        store: null,
+        trialStartedAt: '2026-11-30T14:30:00.000Z',
+        trialEndsAt: '2026-12-07T14:30:00.000Z',
+        currentPeriodStartsAt: null,
+        currentPeriodEndsAt: null,
+        gracePeriodEndsAt: null,
+        expiresAt: '2026-12-07T14:30:00.000Z',
+        daysRemaining: 0,
+        willRenew: false,
+        canceledAt: null,
+        billingIssue: false,
+        managementUrl: null,
+        lastSyncedAt: null,
+      },
+    ),
   },
   '403': {
     description: 'Forbidden or insufficient permissions',
@@ -243,6 +280,53 @@ const REONBOARDING_STATUS_EXAMPLE = {
   correctionWindowDays: 7,
   correctionWindowEndsOn: '2026-12-07',
   correctionDaysRemaining: 7,
+};
+
+const SUBSCRIPTION_SUMMARY_EXAMPLE = {
+  status: 'TRIALING',
+  hasAccess: true,
+  isTrial: true,
+  isPremium: false,
+  trialEligible: false,
+  trialUsed: true,
+  provider: 'APP_TRIAL',
+  plan: {
+    name: 'Motion Premium Monthly',
+    entitlementId: 'premium',
+    productId: 'motion_premium_monthly',
+    billingPeriod: 'MONTHLY',
+    trialDays: 7,
+  },
+  store: null,
+  trialStartedAt: ISO_NOW,
+  trialEndsAt: '2026-12-14T14:30:00.000Z',
+  currentPeriodStartsAt: null,
+  currentPeriodEndsAt: null,
+  gracePeriodEndsAt: null,
+  expiresAt: '2026-12-14T14:30:00.000Z',
+  daysRemaining: 7,
+  willRenew: false,
+  canceledAt: null,
+  billingIssue: false,
+  managementUrl: null,
+  lastSyncedAt: null,
+};
+
+const SUBSCRIPTION_PREMIUM_EXAMPLE = {
+  ...SUBSCRIPTION_SUMMARY_EXAMPLE,
+  status: 'ACTIVE',
+  hasAccess: true,
+  isTrial: false,
+  isPremium: true,
+  provider: 'REVENUECAT',
+  store: 'APP_STORE',
+  currentPeriodStartsAt: ISO_NOW,
+  currentPeriodEndsAt: '2027-01-07T14:30:00.000Z',
+  expiresAt: '2027-01-07T14:30:00.000Z',
+  daysRemaining: 31,
+  willRenew: true,
+  managementUrl: 'https://apps.apple.com/account/subscriptions',
+  lastSyncedAt: ISO_NOW,
 };
 
 const PROGRAM_ASSIGNED_EXAMPLE = {
@@ -836,6 +920,91 @@ export const OPENAPI_COMPONENT_SCHEMAS: Record<
     description:
       'Persisted database lifecycle status of the scheduled day. SCHEDULED = default (including upcoming, today, in-progress, past missed/catch-up, and all REST days). COMPLETED = workout session finished via POST /me/workouts/:sessionId/complete. EXEMPT = all exercises on a due TRAINING day were BLOCKED by active injuries.',
   },
+  SubscriptionStatus: {
+    type: 'string',
+    enum: ['NONE', 'TRIALING', 'ACTIVE', 'GRACE_PERIOD', 'EXPIRED', 'REVOKED'],
+    description:
+      'Effective subscription access state evaluated server-side against current UTC time. Access is granted when status is TRIALING, ACTIVE, or GRACE_PERIOD.',
+  },
+  SubscriptionSummary: {
+    type: 'object',
+    required: [
+      'status',
+      'hasAccess',
+      'isTrial',
+      'isPremium',
+      'trialEligible',
+      'trialUsed',
+      'provider',
+      'plan',
+      'daysRemaining',
+      'willRenew',
+      'billingIssue',
+    ],
+    properties: {
+      status: { $ref: '#/components/schemas/SubscriptionStatus' },
+      hasAccess: { type: 'boolean', example: true },
+      isTrial: { type: 'boolean', example: true },
+      isPremium: { type: 'boolean', example: false },
+      trialEligible: { type: 'boolean', example: false },
+      trialUsed: { type: 'boolean', example: true },
+      provider: {
+        type: 'string',
+        enum: ['NONE', 'APP_TRIAL', 'REVENUECAT'],
+        example: 'APP_TRIAL',
+      },
+      plan: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', example: 'Motion Premium Monthly' },
+          entitlementId: { type: 'string', example: 'premium' },
+          productId: { type: 'string', example: 'motion_premium_monthly' },
+          billingPeriod: {
+            type: 'string',
+            enum: ['MONTHLY'],
+            example: 'MONTHLY',
+          },
+          trialDays: { type: 'integer', example: 7 },
+        },
+      },
+      store: {
+        type: 'string',
+        nullable: true,
+        enum: [
+          'APP_STORE',
+          'PLAY_STORE',
+          'STRIPE',
+          'PROMOTIONAL',
+          'UNKNOWN',
+          null,
+        ],
+      },
+      trialStartedAt: { type: 'string', format: 'date-time', nullable: true },
+      trialEndsAt: { type: 'string', format: 'date-time', nullable: true },
+      currentPeriodStartsAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+      },
+      currentPeriodEndsAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+      },
+      gracePeriodEndsAt: {
+        type: 'string',
+        format: 'date-time',
+        nullable: true,
+      },
+      expiresAt: { type: 'string', format: 'date-time', nullable: true },
+      daysRemaining: { type: 'integer', example: 7 },
+      willRenew: { type: 'boolean', example: false },
+      canceledAt: { type: 'string', format: 'date-time', nullable: true },
+      billingIssue: { type: 'boolean', example: false },
+      managementUrl: { type: 'string', format: 'uri', nullable: true },
+      lastSyncedAt: { type: 'string', format: 'date-time', nullable: true },
+    },
+  },
   ScheduledDayDisplayStatus: {
     type: 'string',
     enum: [
@@ -1423,7 +1592,8 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       status: 'PENDING',
       trackingToken: 'del_a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6',
       expiresIn: 2592000,
-      subscriptionCancellation: 'NOT_INTEGRATED',
+      subscriptionCancellation: 'NOT_APPLICABLE',
+      managementUrl: null,
       message:
         'Deleting Motion data does not cancel App Store or Google Play subscriptions.',
     },
@@ -1673,6 +1843,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       food_preferences: FOOD_PREFS_EXAMPLE,
       matching: MATCHING_MATCH_EXAMPLE,
       reonboarding: REONBOARDING_STATUS_EXAMPLE,
+      subscription: SUBSCRIPTION_SUMMARY_EXAMPLE,
     },
   },
   'PATCH /me': {
@@ -2569,6 +2740,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       activity: DAILY_ACTIVITY_EXAMPLE,
       checkInStatus: CHECKIN_STATUS_EXAMPLE,
       unreadNotificationsCount: 2,
+      subscription: SUBSCRIPTION_SUMMARY_EXAMPLE,
     },
   },
   'GET /me/progress': {
@@ -2639,6 +2811,10 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       daysUntilDue: 3,
     },
     errors: {
+      '402': {
+        description:
+          'Active 7-day free trial or Motion Premium subscription required',
+      },
       '409': {
         description: 'A check-in was already submitted today',
         example: apiErrorExample(
@@ -4164,6 +4340,11 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           activeProgramTitle: 'Lean Start',
           completedWorkouts: 9,
           completedMeals: 24,
+          subscriptionStatus: 'TRIALING',
+          subscriptionProvider: 'APP_TRIAL',
+          subscriptionStore: null,
+          subscriptionEndsAt: '2026-12-14T14:30:00.000Z',
+          subscriptionWillRenew: false,
         },
       ],
       total: 1,
@@ -4174,6 +4355,9 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         periodDays: 30,
         verified: 115,
         newSignups: 22,
+        activePaidSubscriptions: 42,
+        activeTrials: 31,
+        expiredSubscriptions: 15,
         activeEnrollments: 84,
         publishedPrograms: 8,
         pushEnabledUsers: 71,
@@ -4231,6 +4415,66 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       '404': {
         description: 'User not found',
         example: apiErrorExample('USER_NOT_FOUND', 'User was not found.'),
+      },
+    },
+  },
+
+  // 14. SUBSCRIPTIONS & BILLING
+  'GET /me/subscription': {
+    description:
+      'Current server-verified subscription and 7-day free trial summary',
+    schema: { $ref: '#/components/schemas/SubscriptionSummary' },
+    example: SUBSCRIPTION_SUMMARY_EXAMPLE,
+    examples: {
+      activeTrial: {
+        summary: 'Active 7-day app-managed free trial',
+        value: SUBSCRIPTION_SUMMARY_EXAMPLE,
+      },
+      activePremium: {
+        summary: 'Active monthly Motion Premium subscription',
+        value: SUBSCRIPTION_PREMIUM_EXAMPLE,
+      },
+    },
+  },
+  'POST /me/subscription/sync': {
+    description:
+      'Fetches authoritative entitlement state from RevenueCat REST API for the authenticated user and updates server access immediately (call after IAP purchase or Restore Purchases)',
+    schema: { $ref: '#/components/schemas/SubscriptionSummary' },
+    example: SUBSCRIPTION_PREMIUM_EXAMPLE,
+    errors: {
+      '503': {
+        description:
+          'RevenueCat secret key is not configured or RevenueCat API is temporarily unreachable',
+        example: apiErrorExample(
+          'REVENUECAT_SYNC_FAILED',
+          'Could not verify subscription status with the billing provider. Please try again shortly.',
+        ),
+      },
+    },
+  },
+  'POST /webhooks/revenuecat': {
+    description:
+      'Idempotent RevenueCat server-to-server webhook receiver authenticated via Authorization header matching REVENUECAT_WEBHOOK_AUTH',
+    example: {
+      ok: true,
+      eventId: 'rc_evt_01J9X4M2K8ABCDEF',
+      eventType: 'INITIAL_PURCHASE',
+    },
+    errors: {
+      '401': {
+        description:
+          'Authorization header does not match REVENUECAT_WEBHOOK_AUTH',
+        example: apiErrorExample(
+          'INVALID_WEBHOOK_SIGNATURE',
+          'Invalid webhook authorization header.',
+        ),
+      },
+      '503': {
+        description: 'REVENUECAT_WEBHOOK_AUTH is not configured on the server',
+        example: apiErrorExample(
+          'REVENUECAT_NOT_CONFIGURED',
+          'Subscription verification is not configured on this server yet.',
+        ),
       },
     },
   },

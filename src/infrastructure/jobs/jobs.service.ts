@@ -4,6 +4,7 @@ import {
   Injectable,
   OnApplicationBootstrap,
   OnApplicationShutdown,
+  Optional,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +13,7 @@ import { decrypt } from '../../common/crypto';
 import { ApiError } from '../../common/http';
 import { SocialService } from '../../modules/auth/social.service';
 import { MediaService } from '../../modules/media/media.service';
+import { SubscriptionsService } from '../../modules/subscriptions/subscriptions.service';
 import { getMotionLogoPng, OTP_LOGO_CID } from '../mail/otp-email.template';
 import nodemailer from 'nodemailer';
 @Injectable()
@@ -25,13 +27,22 @@ export class JobsService
     @Inject(DataSource) private db: DataSource,
     @Inject(SocialService) private social: SocialService,
     @Inject(MediaService) private media: MediaService,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private readonly subscriptions?: SubscriptionsService,
   ) {}
   onApplicationBootstrap() {
     if (environment().NODE_ENV !== 'test') {
       let ticks = 0;
       this.timer = setInterval(() => {
         void this.tick();
-        if (++ticks % 720 === 0) void this.cleanup().catch(() => undefined);
+        ticks += 1;
+        if (ticks === 1 || ticks % 60 === 0) {
+          void this.subscriptions
+            ?.processTrialReminders()
+            .catch(() => undefined);
+        }
+        if (ticks % 720 === 0) void this.cleanup().catch(() => undefined);
       }, 5000).unref();
     }
   }

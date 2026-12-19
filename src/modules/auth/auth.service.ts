@@ -1,5 +1,5 @@
 import { query } from '../../infrastructure/database/query';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID, randomInt, createHmac } from 'node:crypto';
 import * as argon2 from 'argon2';
@@ -10,6 +10,8 @@ import { environment } from '../../config/environment';
 import { MailService } from '../../infrastructure/mail/mail.service';
 import { User, UserSchema } from './user.entity';
 import { initializeUser } from './initialize-user';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
+import { managementUrlForStore } from '../subscriptions/subscription.policy';
 
 let dummyPasswordHashPromise: Promise<string> | undefined;
 function getDummyPasswordHash(): Promise<string> {
@@ -22,6 +24,9 @@ export class AuthService {
   constructor(
     @Inject(DataSource) public db: DataSource,
     @Inject(MailService) private mail: MailService,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private readonly subscriptions?: SubscriptionsService,
   ) {}
   async initializeUser(m: EntityManager, userId: string) {
     await initializeUser(m, userId);
@@ -397,9 +402,20 @@ export class AuthService {
   async deleteAccount(p: Principal, proof: string) {
     const trackingToken = randomToken();
     const id = randomUUID();
+    let paidStatus: {
+      hasPaidStoreSubscription: boolean;
+      store:
+        import('../subscriptions/subscription.policy').SubscriptionStore | null;
+    } = { hasPaidStoreSubscription: false, store: null };
     await this.db.transaction(async (m) => {
       await query(m, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, [p.userId]);
       await this.consumeProof(m, p, proof, 'DELETE');
+      if (this.subscriptions) {
+        paidStatus = await this.subscriptions.isActivePaidSubscription(
+          p.userId,
+          m,
+        );
+      }
       await query(m, `UPDATE users SET status='DELETION_PENDING' WHERE id=$1`, [
         p.userId,
       ]);
@@ -415,11 +431,17 @@ export class AuthService {
         [randomUUID(), p.userId],
       );
     });
+    const managementUrl = paidStatus.hasPaidStoreSubscription
+      ? managementUrlForStore(paidStatus.store)
+      : null;
     return {
       status: 'PENDING',
       trackingToken,
       expiresIn: 2592000,
-      subscriptionCancellation: 'NOT_INTEGRATED',
+      subscriptionCancellation: paidStatus.hasPaidStoreSubscription
+        ? 'MANAGE_IN_STORE'
+        : 'NOT_APPLICABLE',
+      managementUrl,
       message:
         'Deleting Motion data does not cancel App Store or Google Play subscriptions.',
     };

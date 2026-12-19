@@ -4,6 +4,7 @@ import { WorkoutModule } from './modules/workouts/workout.module';
 import { UserNutritionModule } from './modules/nutrition/nutrition.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { SupportModule } from './modules/support/support.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { ContentModule } from './modules/content/content.module';
@@ -34,6 +35,7 @@ import { HealthController } from './health.controller';
     UserNutritionModule,
     DashboardModule,
     NotificationsModule,
+    SubscriptionsModule,
   ],
   controllers: [HealthController],
   providers: [JobsService],

@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   CheckCircle2,
+  Crown,
   Layers3,
   PauseCircle,
   PlayCircle,
@@ -47,6 +48,74 @@ function statusMeta(status) {
   return { tone: 'ARCHIVED', label: 'قيد الحذف' };
 }
 
+function subscriptionMeta(user) {
+  const s = user.subscriptionStatus || 'NONE';
+  const endsAt = user.subscriptionEndsAt
+    ? new Date(user.subscriptionEndsAt)
+    : null;
+  const daysLeft =
+    endsAt && endsAt.getTime() > Date.now()
+      ? Math.max(1, Math.ceil((endsAt.getTime() - Date.now()) / 86_400_000))
+      : 0;
+  const storeLabel =
+    user.subscriptionStore === 'APP_STORE'
+      ? 'App Store'
+      : user.subscriptionStore === 'PLAY_STORE'
+        ? 'Google Play'
+        : null;
+
+  if (s === 'ACTIVE') {
+    const dateStr = endsAt ? endsAt.toLocaleDateString('ar-EG') : '';
+    const detail = [
+      storeLabel,
+      dateStr
+        ? user.subscriptionWillRenew
+          ? `يتجدد ${dateStr}`
+          : `ينتهي ${dateStr}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    return { tone: 'PUBLISHED', label: 'مشترك Premium', detail };
+  }
+  if (s === 'GRACE_PERIOD') {
+    const dateStr = endsAt ? endsAt.toLocaleDateString('ar-EG') : '';
+    return {
+      tone: 'DRAFT',
+      label: 'فترة سماح',
+      detail: dateStr ? `مشكلة دفع · حتى ${dateStr}` : 'مشكلة في تجديد الدفع',
+    };
+  }
+  if (s === 'TRIALING') {
+    return {
+      tone: 'INFO',
+      label: 'تجربة مجانية',
+      detail:
+        daysLeft === 1
+          ? 'متبقي يوم واحد'
+          : daysLeft === 2
+            ? 'متبقي يومان'
+            : `متبقي ${daysLeft} أيام`,
+    };
+  }
+  if (s === 'EXPIRED') {
+    const dateStr = endsAt ? endsAt.toLocaleDateString('ar-EG') : '';
+    return {
+      tone: 'ARCHIVED',
+      label: 'منتهي',
+      detail: dateStr ? `انتهى في ${dateStr}` : '',
+    };
+  }
+  if (s === 'REVOKED') {
+    return {
+      tone: 'DRAFT',
+      label: 'ملغى',
+      detail: 'تم إلغاء/استرداد الاشتراك',
+    };
+  }
+  return { tone: 'ARCHIVED', label: 'لم يبدأ', detail: '' };
+}
+
 export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
   const [users, setUsers] = useState([]);
   const [total, setTotal] = useState(0);
@@ -62,6 +131,9 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
     periodDays: 30,
     verified: 0,
     newSignups: 0,
+    activePaidSubscriptions: 0,
+    activeTrials: 0,
+    expiredSubscriptions: 0,
     activeEnrollments: 0,
     publishedPrograms: 0,
     pushEnabledUsers: 0,
@@ -74,6 +146,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
     topPrograms: [],
   });
   const [statusFilter, setStatusFilter] = useState('');
+  const [subscriptionFilter, setSubscriptionFilter] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -103,7 +176,12 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
           offset: page * PAGE_SIZE,
           search: debouncedSearch,
           status: statusFilter || undefined,
-          extra: { days },
+          extra: {
+            days,
+            ...(subscriptionFilter
+              ? { subscriptionStatus: subscriptionFilter }
+              : {}),
+          },
           signal,
         });
         hasLoadedRef.current = true;
@@ -121,7 +199,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
         }
       }
     },
-    [api, page, debouncedSearch, statusFilter, days],
+    [api, page, debouncedSearch, statusFilter, subscriptionFilter, days],
   );
 
   useEffect(() => {
@@ -174,6 +252,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
     }
   }
 
+  const verifiedPct = pctOf(analytics.verified, summary.total);
   const onboardingPct = pctOf(summary.onboarded, summary.total);
   const enrollmentPct = pctOf(analytics.activeEnrollments, summary.onboarded);
   const engagementPct = pctOf(analytics.engagedUsers, summary.active);
@@ -353,6 +432,29 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
           <div className="rst-kpi-top">
             <span className="rst-kpi-label">
               <span className="rst-kpi-ico is-gold" aria-hidden="true">
+                <Crown size={17} />
+              </span>
+              اشتراكات Motion Premium
+            </span>
+            {analytics.activeTrials > 0 && (
+              <span className="rst-delta is-good numeric">
+                {formatNumber(analytics.activeTrials)} تجربة مجانية
+              </span>
+            )}
+          </div>
+          <div className="rst-kpi-val numeric" dir="ltr">
+            {formatNumber(analytics.activePaidSubscriptions)}
+          </div>
+          <div className="rst-kpi-foot numeric">
+            تجربة مجانية: {formatNumber(analytics.activeTrials)} · منتهي:{' '}
+            {formatNumber(analytics.expiredSubscriptions)}
+          </div>
+        </article>
+
+        <article className="rst-kpi">
+          <div className="rst-kpi-top">
+            <span className="rst-kpi-label">
+              <span className="rst-kpi-ico is-gold" aria-hidden="true">
                 <Bell size={17} />
               </span>
               جاهزية الإشعارات الفورية
@@ -504,6 +606,30 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
               </button>
             ))}
           </div>
+          <div
+            className="filter-tabs"
+            role="group"
+            aria-label="تصفية حسب الاشتراك"
+          >
+            {[
+              ['', 'كل الاشتراكات'],
+              ['ACTIVE', 'Premium'],
+              ['TRIALING', 'تجربة مجانية'],
+              ['EXPIRED', 'منتهي'],
+            ].map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={subscriptionFilter === val}
+                onClick={() => {
+                  setSubscriptionFilter(val);
+                  setPage(0);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <label className="search">
             <Search size={18} aria-hidden="true" />
             <input
@@ -534,7 +660,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
             <p>
               {page > 0 && total > 0
                 ? 'تغيّر عدد النتائج المعروضة. يمكنك العودة إلى الصفحة الأولى.'
-                : search || statusFilter
+                : search || statusFilter || subscriptionFilter
                   ? 'جرّب تعديل كلمة البحث أو تغيير تصفية الحالة.'
                   : 'لم يسجّل أي متدرب في التطبيق بعد.'}
             </p>
@@ -556,6 +682,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
                   <tr>
                     <th>المتدرب</th>
                     <th>الحالة</th>
+                    <th>حالة الاشتراك</th>
                     <th>الهدف والمستوى</th>
                     <th>البرنامج النشط</th>
                     <th>الالتزام</th>
@@ -566,6 +693,7 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
                 <tbody>
                   {users.map((user) => {
                     const badge = statusMeta(user.status);
+                    const subBadge = subscriptionMeta(user);
                     const isBusy = busyId === user.id;
                     return (
                       <tr key={user.id}>
@@ -582,6 +710,17 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
                           />
                           {!user.verified && (
                             <div className="muted-meta">غير مفعّل البريد</div>
+                          )}
+                        </td>
+                        <td>
+                          <Status
+                            value={subBadge.tone}
+                            customLabel={subBadge.label}
+                          />
+                          {subBadge.detail && (
+                            <div className="muted-meta numeric">
+                              {subBadge.detail}
+                            </div>
                           )}
                         </td>
                         <td>
