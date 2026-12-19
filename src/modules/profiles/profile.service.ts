@@ -373,6 +373,7 @@ export class ProfileService {
         `UPDATE user_profiles SET onboarded_at=coalesce(onboarded_at,now()) WHERE user_id=$1`,
         [id],
       );
+      await this.subscriptions?.startAppTrialIfEligible(m, id);
       return {
         status: 'COMPLETED',
         mode,
