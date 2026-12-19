@@ -9,7 +9,6 @@ import {
   computeDaySchedulingMeta,
   ProgramEnrollmentService,
 } from '../enrollments/program-enrollment.service';
-import { ProgramMatchingService } from '../matching/program-matching.service';
 import {
   PushNotificationPayload,
   PushNotificationService,
@@ -38,9 +37,6 @@ export class DashboardService {
     @Optional()
     @Inject(PushNotificationService)
     private readonly push?: PushNotificationService,
-    @Optional()
-    @Inject(ProgramMatchingService)
-    private readonly matching?: ProgramMatchingService,
   ) {}
 
   async dashboard(
@@ -538,9 +534,6 @@ export class DashboardService {
           `INSERT INTO domain_events(id,user_id,type,revision) VALUES($1,$2,'PROFILE_UPDATED',$3)`,
           [randomUUID(), userId, updatedProfile?.profile_revision ?? 0],
         );
-        if (updatedProfile?.onboarded_at && this.matching) {
-          await this.matching.triggerUser(userId, false, manager);
-        }
       }
 
       const [recentStats] = await query(

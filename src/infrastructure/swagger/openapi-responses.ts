@@ -231,21 +231,39 @@ const MATCHING_PENDING_EXAMPLE = {
   createdAt: ISO_NOW,
 };
 
+const REONBOARDING_STATUS_EXAMPLE = {
+  allowed: true,
+  reason: 'CORRECTION_WINDOW',
+  lockedReason: null,
+  programCompleted: false,
+  completedMonthsCount: 0,
+  totalMonthsCount: 3,
+  correctionUsed: false,
+  correctionUsedAt: null,
+  correctionWindowDays: 7,
+  correctionWindowEndsOn: '2026-12-07',
+  correctionDaysRemaining: 7,
+};
+
 const PROGRAM_ASSIGNED_EXAMPLE = {
   status: 'ASSIGNED',
   enrollmentId: UUID_4,
   recommendationRunId: UUID_3,
   startsOn: '2026-12-01',
+  enrollmentOrigin: 'INITIAL',
   timezone: 'Africa/Cairo',
   trainingWeekdays: ['SUNDAY', 'TUESDAY', 'THURSDAY'],
+  trainingDaysPerWeek: 3,
   localToday: TODAY,
   programId: UUID_1,
   programVersionId: UUID_2,
   nutritionPlanVersionId: UUID_3,
-  title: 'Fat Loss Foundation (3 Days/Week)',
+  title: 'Lean Start',
   description:
     'Full-body fat-loss progression with structured daily nutrition.',
+  programCompleted: false,
   pendingProposal: null,
+  reonboarding: REONBOARDING_STATUS_EXAMPLE,
 };
 
 const MONTH_ITEM_EXAMPLE = {
@@ -522,7 +540,7 @@ const NOTIFICATION_EXAMPLE = {
   id: UUID_1,
   type: 'PROGRAM_READY',
   title: 'Your training program is ready',
-  body: 'We matched you with Fat Loss Foundation (3 Days/Week).',
+  body: 'We matched you with Lean Start.',
   payload: { enrollmentId: UUID_4, programVersionId: UUID_2 },
   readAt: null,
   createdAt: ISO_NOW,
@@ -569,7 +587,7 @@ const PROGRAM_DETAIL_EXAMPLE = {
   version: 1,
   revision: 1,
   status: 'PUBLISHED',
-  title: 'Fat Loss Foundation (3 Days/Week)',
+  title: 'Lean Start',
   primary_goal: 'FAT_LOSS',
   supported_goals: ['FAT_LOSS'],
   ideal_level: 'BEGINNER',
@@ -604,7 +622,7 @@ const PROGRAM_DETAIL_EXAMPLE = {
       id: UUID_2,
       version: 1,
       status: 'PUBLISHED',
-      title: 'Fat Loss Foundation (3 Days/Week)',
+      title: 'Lean Start',
       created_at: ISO_NOW,
       enrollment_count: 4,
       active_enrollment_count: 2,
@@ -1642,7 +1660,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
   // 03. USER PROFILE, ONBOARDING & SETTINGS
   'GET /me': {
     description:
-      'Complete authenticated user profile, injuries, food preferences, and latest matching status',
+      'Complete authenticated user profile, injuries, food preferences, latest matching status, and re-onboarding eligibility',
     example: {
       user: {
         id: UUID_1,
@@ -1654,13 +1672,26 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       injury_revision: 1,
       food_preferences: FOOD_PREFS_EXAMPLE,
       matching: MATCHING_MATCH_EXAMPLE,
+      reonboarding: REONBOARDING_STATUS_EXAMPLE,
     },
   },
   'PATCH /me': {
     description:
-      'Updated user profile. Updating timezone also syncs the active enrollment timezone; updating matching fields triggers a fresh matching evaluation.',
+      'Updated user profile. While enrolled in an active program, name, phone, avatar, locale, timezone, weight_kg, target_weight_kg, and swapping training_days_per_week (same weekday count) are editable without triggering AI matching. Program-defining fields (primary_goal, fitness_level, gender, date_of_birth, height_cm, or changing training weekday count) are locked with 409 and require PUT /me/onboarding while eligible.',
     example: PROFILE_EXAMPLE,
     errors: {
+      '409': {
+        description:
+          'Program-defining fields or training weekday count cannot be changed via PATCH /me while enrolled',
+        example: apiErrorExample(
+          'ONBOARDING_FIELDS_LOCKED',
+          'Program-defining profile fields cannot be changed via PATCH /me while enrolled. Use PUT /me/onboarding to re-onboard and update your program.',
+          {
+            lockedFields: ['primary_goal'],
+            reonboarding: REONBOARDING_STATUS_EXAMPLE,
+          },
+        ),
+      },
       '422': {
         description:
           'Lookup value unavailable or user is below minimum age (18+)',
@@ -1673,12 +1704,29 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     },
   },
   'PUT /me/onboarding': {
-    description: 'Onboarding saved and initial AI program matching queued',
+    description:
+      'Saves onboarding profile & food preferences and queues AI program matching. Allowed on initial signup (mode: INITIAL), once within the first 7 days of starting an active program (mode: CORRECTION), or after completing all months of the current program (mode: POST_COMPLETION).',
     example: {
       status: 'COMPLETED',
+      mode: 'INITIAL',
       matching: MATCHING_PENDING_EXAMPLE,
     },
     errors: {
+      '409': {
+        description:
+          'Re-onboarding is locked (one-time correction already used or 7-day correction window expired before completing the active program)',
+        example: apiErrorExample(
+          'REONBOARDING_WINDOW_EXPIRED',
+          'Re-onboarding is only allowed within the first 7 days of starting a program, or after completing all months of your current program.',
+          {
+            ...REONBOARDING_STATUS_EXAMPLE,
+            allowed: false,
+            reason: null,
+            lockedReason: 'CORRECTION_WINDOW_EXPIRED',
+            correctionDaysRemaining: 0,
+          },
+        ),
+      },
       '422': {
         description: 'Invalid lookup code, allergen, food ID, or age below 18',
         example: apiErrorExample(
@@ -1813,9 +1861,18 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
   },
   'POST /me/matching/retry': {
     description:
-      'Queued a fresh AI matching run (or returned current active status)',
+      'Queued a fresh AI matching run when eligible (initial onboarding, within the 7-day unused correction window, or after program completion)',
     schema: { $ref: '#/components/schemas/MatchingStatusResponse' },
     example: MATCHING_PENDING_EXAMPLE,
+    errors: {
+      '409': {
+        description: 'Active program is locked against re-matching',
+        example: apiErrorExample(
+          'PROGRAM_CHANGE_LIMIT_REACHED',
+          'You have already used your one-time onboarding correction for this program. Complete all months of your current program to start a new onboarding.',
+        ),
+      },
+    },
   },
   'GET /me/program': {
     description:
@@ -1834,7 +1891,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           pendingProposal: {
             recommendationRunId: UUID_3,
             programVersionId: UUID_4,
-            title: 'Strength Hypertrophy (4 Days/Week)',
+            title: 'Power Build',
           },
         },
       },
@@ -1845,6 +1902,13 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           enrollmentId: null,
           recommendationRunId: UUID_3,
           failureCode: null,
+          reonboarding: {
+            ...REONBOARDING_STATUS_EXAMPLE,
+            reason: 'INITIAL',
+            totalMonthsCount: 0,
+            correctionWindowEndsOn: null,
+            correctionDaysRemaining: null,
+          },
         },
       },
     },
@@ -1930,7 +1994,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
   },
   'GET /me/days/:date': {
     description:
-      'Full daily view combining workout exercises, video download URLs, meal slot overview, workout session, and injury fitting',
+      'Full daily view combining workout exercises (always including metadata and thumbnailUrl, while gating playable video to unblocked due exercises), meal slot overview, workout session, and injury fitting',
     example: {
       id: UUID_3,
       date: TODAY,
@@ -1975,6 +2039,8 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
             muscleGroups: ['QUADS', 'GLUTES'],
             equipment: ['DUMBBELL'],
             restrictionStatus: 'NO_IDENTIFIED_CONFLICT',
+            thumbnailUrl:
+              'https://storage.motionkw.tech/motion-media/library/thumb.webp',
             video: {
               id: UUID_4,
               mime: 'video/mp4',
@@ -2207,7 +2273,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       enrollmentId: UUID_4,
       programVersionId: UUID_2,
       nutritionPlanVersionId: UUID_3,
-      programTitle: 'Fat Loss Foundation (3 Days/Week)',
+      programTitle: 'Lean Start',
       durationDays: 28,
       startsOn: '2026-12-01',
       endsOn: '2026-12-28',
@@ -2981,7 +3047,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           version: 1,
           revision: 1,
           status: 'PUBLISHED',
-          title: 'Fat Loss Foundation (3 Days/Week)',
+          title: 'Lean Start',
           primary_goal: 'FAT_LOSS',
           supported_goals: ['FAT_LOSS'],
           ideal_level: 'BEGINNER',
@@ -3909,7 +3975,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       candidates: [
         {
           programVersionId: UUID_2,
-          title: 'Fat Loss Foundation (3 Days/Week)',
+          title: 'Lean Start',
         },
       ],
       decision: {
@@ -4095,7 +4161,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           primaryGoal: 'FAT_LOSS',
           fitnessLevel: 'INTERMEDIATE',
           onboardedAt: ISO_NOW,
-          activeProgramTitle: 'Fat Loss Foundation (3 Days/Week)',
+          activeProgramTitle: 'Lean Start',
           completedWorkouts: 9,
           completedMeals: 24,
         },
@@ -4120,7 +4186,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
         topPrograms: [
           {
             programId: UUID_1,
-            title: 'Fat Loss Foundation (3 Days/Week)',
+            title: 'Lean Start',
             activeSubscribers: 31,
           },
         ],

@@ -124,6 +124,14 @@ const apiErrorMessages: Record<string, string> = {
   CHECK_IN_ALREADY_SUBMITTED: 'A check-in has already been submitted today.',
   PROGRAM_CHANGE_STALE:
     'The proposed program recommendation is no longer current. Please retry matching.',
+  ONBOARDING_FIELDS_LOCKED:
+    'Program-defining profile fields cannot be modified via PATCH /me while a program is active.',
+  TRAINING_DAYS_COUNT_LOCKED:
+    'You can swap training weekdays while keeping the same number of training days per week for your active program.',
+  PROGRAM_CHANGE_LIMIT_REACHED:
+    'You have already used your one-time onboarding correction for this program.',
+  REONBOARDING_WINDOW_EXPIRED:
+    'Re-onboarding is only allowed within the first 7 days of starting a program, or after completing all months of your current program.',
   PROGRAM_HINT_NOT_FOUND: 'The draft program hint was not found.',
   INVALID_AVATAR:
     'The selected avatar media asset does not exist or is not ready.',
