@@ -101,7 +101,9 @@ export function routeToRealtimeTopics(
     path === '/api/v1/me' ||
     path === '/api/v1/me/onboarding' ||
     path === '/api/v1/me/account-deletion' ||
-    path === '/api/v1/me/program/change/accept'
+    path === '/api/v1/me/program/change/accept' ||
+    path === '/api/v1/me/subscription/sync' ||
+    path === '/api/v1/webhooks/revenuecat'
   ) {
     return ['users', 'analytics'];
   }

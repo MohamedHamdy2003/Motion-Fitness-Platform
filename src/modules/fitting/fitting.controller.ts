@@ -14,12 +14,13 @@ import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
 import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
+import { SubscriptionGuard } from '../subscriptions/subscription.guard';
 import { ExerciseFittingService } from './fitting.service';
 
 const emptyBody = z.object({}).strict().optional();
 
 @Controller('me/workouts/days')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, SubscriptionGuard)
 export class FittingController {
   constructor(
     @Inject(ExerciseFittingService)

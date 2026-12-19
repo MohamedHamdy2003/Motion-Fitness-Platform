@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { ApiError } from '../../common/http';
 import { RateLimit } from '../../common/rate-limit';
+import { environment } from '../../config/environment';
 import { query } from '../../infrastructure/database/query';
 import { ActivityService } from '../activity/activity.service';
 import {
@@ -14,6 +15,7 @@ import {
   PushNotificationService,
 } from '../notifications/push-notification.service';
 import { UserNutritionService } from '../nutrition/nutrition.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 
 export interface CheckInCreateInput {
   workoutDifficulty: 'EASY' | 'MODERATE' | 'HARD' | 'VERY_HARD';
@@ -37,6 +39,9 @@ export class DashboardService {
     @Optional()
     @Inject(PushNotificationService)
     private readonly push?: PushNotificationService,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private readonly subscriptions?: SubscriptionsService,
   ) {}
 
   async dashboard(
@@ -56,7 +61,7 @@ export class DashboardService {
     );
     if (!profileRow) throw new ApiError('NOT_FOUND', 404);
     const date = requestedDate ?? profileRow.today;
-    const [program, months, activity, checkInStatus, unreadRow] =
+    const [program, months, activity, checkInStatus, unreadRow, subscription] =
       await Promise.all([
         this.enrollment.current(userId, overrideTimezone),
         this.enrollment.months(userId),
@@ -76,12 +81,19 @@ export class DashboardService {
            FROM notifications WHERE user_id=$1`,
           [userId],
         ),
+        this.subscriptions
+          ? this.subscriptions.getSummary(userId)
+          : Promise.resolve(null),
       ]);
 
     let todayWorkout = null;
     let todayNutrition = null;
+    const allowProgramContent =
+      !subscription ||
+      subscription.hasAccess ||
+      environment().SUBSCRIPTION_ENFORCEMENT_ENABLED !== 'true';
 
-    if (program.status === 'ASSIGNED') {
+    if (program.status === 'ASSIGNED' && allowProgramContent) {
       const [scheduledRows, nutritionDay] = await Promise.all([
         query(
           this.db,
@@ -165,6 +177,7 @@ export class DashboardService {
       activity,
       checkInStatus,
       unreadNotificationsCount: unreadRow[0]?.unreadCount ?? 0,
+      subscription,
     };
   }
 

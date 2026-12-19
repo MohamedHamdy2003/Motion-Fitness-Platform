@@ -32,6 +32,7 @@ const sharedAdminAllowedPaths = new Set([
   '/auth/logout-all',
   '/health',
   '/health/ready',
+  '/webhooks/revenuecat',
 ]);
 const boundaryErrors = [];
 for (const entry of fs.readdirSync(referenceDir, { withFileTypes: true })) {

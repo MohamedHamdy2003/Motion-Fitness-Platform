@@ -11,6 +11,7 @@ import {
   PushNotificationPayload,
   PushNotificationService,
 } from '../notifications/push-notification.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 import { assertAgeEligible } from '../profiles/profile.policy';
 import {
   assertReonboardingAllowed,
@@ -85,6 +86,9 @@ export class ProgramEnrollmentService {
     @Optional()
     @Inject(PushNotificationService)
     private readonly push?: PushNotificationService,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private readonly subscriptions?: SubscriptionsService,
   ) {}
 
   // Matching holds the user lock and writes the validated decision in this transaction.
@@ -220,6 +224,7 @@ export class ProgramEnrollmentService {
     if (!enrollment) throw this.scheduleUnavailable();
 
     await this.scheduleMonth(manager, enrollment.id, 1, enrollment.starts_on);
+    await this.subscriptions?.startAppTrialIfEligible(manager, userId);
     const [notification] = (await query(
       manager,
       `INSERT INTO notifications(id,user_id,type,title,body,payload)

@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse } from '../../common/http';
 import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
+import { SubscriptionGuard } from '../subscriptions/subscription.guard';
 import { DashboardService } from './dashboard.service';
 
 const dashboardQuery = z
@@ -95,6 +96,7 @@ export class DashboardController {
   }
 
   @Post('check-ins')
+  @UseGuards(SubscriptionGuard)
   submitCheckIn(@Req() req: ApiRequest, @Body() body: unknown) {
     const input = parse(checkInCreateBody, body);
     return this.dashboardService.submitCheckIn(

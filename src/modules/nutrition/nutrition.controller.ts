@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { AuthGuard } from '../../common/auth.guard';
 import { ApiRequest, parse, uuid } from '../../common/http';
 import { parseOptionalTimezoneHeader } from '../profiles/profile.dto';
+import { SubscriptionGuard } from '../subscriptions/subscription.guard';
 import {
   completionInput,
   mealItemSubstitutionInput,
@@ -37,16 +38,19 @@ export class UserNutritionController {
   }
 
   @Get('nutrition/days/:date')
+  @UseGuards(SubscriptionGuard)
   day(@Req() req: ApiRequest, @Param('date') date: string) {
     return this.nutrition.day(req.principal.userId, parse(z.iso.date(), date));
   }
 
   @Get('meals/:mealId')
+  @UseGuards(SubscriptionGuard)
   getMeal(@Req() req: ApiRequest, @Param('mealId') mealId: string) {
     return this.nutrition.getMeal(req.principal.userId, parse(uuid, mealId));
   }
 
   @Put('meals/:mealId/completion')
+  @UseGuards(SubscriptionGuard)
   completeMeal(
     @Req() req: ApiRequest,
     @Param('mealId') mealId: string,
@@ -60,6 +64,7 @@ export class UserNutritionController {
   }
 
   @Get('meals/:mealId/alternatives')
+  @UseGuards(SubscriptionGuard)
   mealAlternatives(@Req() req: ApiRequest, @Param('mealId') mealId: string) {
     return this.nutrition.listMealAlternatives(
       req.principal.userId,
@@ -68,6 +73,7 @@ export class UserNutritionController {
   }
 
   @Post('meals/:mealId/substitutions')
+  @UseGuards(SubscriptionGuard)
   substituteMeal(
     @Req() req: ApiRequest,
     @Param('mealId') mealId: string,
@@ -81,6 +87,7 @@ export class UserNutritionController {
   }
 
   @Put('meal-items/:itemId/completion')
+  @UseGuards(SubscriptionGuard)
   completeMealItem(
     @Req() req: ApiRequest,
     @Param('itemId') itemId: string,
@@ -94,6 +101,7 @@ export class UserNutritionController {
   }
 
   @Get('meal-items/:itemId/alternatives')
+  @UseGuards(SubscriptionGuard)
   mealItemAlternatives(
     @Req() req: ApiRequest,
     @Param('itemId') itemId: string,
@@ -105,6 +113,7 @@ export class UserNutritionController {
   }
 
   @Post('meal-items/:itemId/substitutions')
+  @UseGuards(SubscriptionGuard)
   substituteMealItem(
     @Req() req: ApiRequest,
     @Param('itemId') itemId: string,
