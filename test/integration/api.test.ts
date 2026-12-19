@@ -3753,6 +3753,19 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(fittingReady.body.status).toBe('READY');
 
+    // Blocked exercises still return full metadata and thumbnailUrl while keeping video null
+    const blockedDayView = await api
+      .get(prefix + '/me/days/' + currentProg.body.localToday)
+      .set(headers)
+      .expect(200);
+    expect(blockedDayView.body.workout.exercises.length).toBeGreaterThan(0);
+    for (const ex of blockedDayView.body.workout.exercises) {
+      expect(ex.restrictionStatus).toBe('BLOCKED');
+      expect(ex.video).toBeNull();
+      expect(ex.title).toBeTruthy();
+      expect(ex).toHaveProperty('thumbnailUrl');
+    }
+
     const startExempt = await api
       .post(prefix + '/me/workouts/days/' + dayViewNoInjury.body.id + '/start')
       .set(headers)
@@ -3843,48 +3856,250 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(firstProgram.body.programVersionId).toBe(fatLossProg.id);
     expect(firstProgram.body.pendingProposal).toBeNull();
+    expect(firstProgram.body.trainingDaysPerWeek).toBe(3);
+    expect(firstProgram.body.programCompleted).toBe(false);
+    expect(firstProgram.body.reonboarding).toMatchObject({
+      allowed: true,
+      reason: 'CORRECTION_WINDOW',
+      lockedReason: null,
+      correctionUsed: false,
+      correctionWindowDays: 7,
+      correctionDaysRemaining: 7,
+    });
 
-    // User changes primary_goal to STRENGTH_HYPERTROPHY -> triggers new recommendation without ending current enrollment
+    // While enrolled, PATCH /me locks program-defining fields and training weekday count
+    const lockedGoal = await api
+      .patch(prefix + '/me')
+      .set(headers)
+      .send({ primary_goal: 'STRENGTH_HYPERTROPHY' })
+      .expect(409);
+    expect(lockedGoal.body.code).toBe('ONBOARDING_FIELDS_LOCKED');
+    expect(lockedGoal.body.details.lockedFields).toEqual(['primary_goal']);
+
+    const lockedDayCount = await api
+      .patch(prefix + '/me')
+      .set(headers)
+      .send({
+        training_days_per_week: ['SUNDAY', 'MONDAY', 'WEDNESDAY', 'FRIDAY'],
+      })
+      .expect(409);
+    expect(lockedDayCount.body.code).toBe('TRAINING_DAYS_COUNT_LOCKED');
+
+    // Swapping weekdays with the SAME count and updating weight/name succeeds WITHOUT triggering AI matching or making status STALE
+    const swapWeekdays = await api
+      .patch(prefix + '/me')
+      .set(headers)
+      .send({
+        weight_kg: 82.5,
+        training_days_per_week: ['SUNDAY', 'TUESDAY', 'THURSDAY'],
+      })
+      .expect(200);
+    expect(swapWeekdays.body.training_days_per_week).toEqual([
+      'SUNDAY',
+      'TUESDAY',
+      'THURSDAY',
+    ]);
+    const afterSwapStatus = await api
+      .get(prefix + '/me/matching/status')
+      .set(headers)
+      .expect(200);
+    expect(afterSwapStatus.body.status).toBe('MATCH');
+    expect(afterSwapStatus.body.enrollmentId).toBe(
+      firstProgram.body.enrollmentId,
+    );
+
+    // Check-in weight update also does NOT trigger AI matching
+    await api
+      .post(prefix + '/me/check-ins')
+      .set(headers)
+      .send({
+        workoutDifficulty: 'MODERATE',
+        nutritionAdherence: 'HIGH',
+        weightKg: 82.0,
+      })
+      .expect(201);
+    expect(await matchingService.processOne()).toBe(false);
+
+    // One-time re-onboarding inside the first 7 days automatically replaces the program when AI matches
     selectSpy.mockResolvedValueOnce({
       status: 'MATCH',
       selectedProgramVersionId: muscleProg.id,
       reasonCodes: ['GOAL_FIT', 'LEVEL_FIT'],
     });
-    await api
-      .patch(prefix + '/me')
+    const corrected = await api
+      .put(prefix + '/me/onboarding')
       .set(headers)
-      .send({ primary_goal: 'STRENGTH_HYPERTROPHY' })
+      .send({
+        name: 'Switch Athlete',
+        gender: 'MALE',
+        height_cm: 180,
+        weight_kg: 82,
+        target_weight_kg: 86,
+        primary_goal: 'STRENGTH_HYPERTROPHY',
+        fitness_level: 'BEGINNER',
+        training_days_per_week: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
+        timezone: 'UTC',
+        locale: 'en',
+        date_of_birth: '1997-02-15',
+        food_preferences: {
+          allergen_codes: [],
+          disliked_food_ids: [],
+        },
+      })
       .expect(200);
+    expect(corrected.body.mode).toBe('CORRECTION');
     await matchingService.processOne();
 
-    const withProposal = await api
+    const afterCorrection = await api
       .get(prefix + '/me/program')
       .set(headers)
       .expect(200);
-    expect(withProposal.body.programVersionId).toBe(fatLossProg.id);
-    expect(withProposal.body.pendingProposal).toMatchObject({
-      programVersionId: muscleProg.id,
-      recommendationRunId: expect.any(String),
+    expect(afterCorrection.body.programVersionId).toBe(muscleProg.id);
+    expect(afterCorrection.body.enrollmentOrigin).toBe('CORRECTION');
+    expect(afterCorrection.body.pendingProposal).toBeNull();
+    expect(afterCorrection.body.reonboarding).toMatchObject({
+      allowed: false,
+      reason: null,
+      lockedReason: 'CORRECTION_ALREADY_USED',
+      correctionUsed: true,
+      correctionDaysRemaining: 0,
     });
 
-    const accepted = await api
-      .post(prefix + '/me/program/change/accept')
-      .set(headers)
-      .send({
-        recommendationRunId:
-          withProposal.body.pendingProposal.recommendationRunId,
-      })
-      .expect(201);
-    expect(accepted.body.programVersionId).toBe(muscleProg.id);
-    expect(accepted.body.pendingProposal).toBeNull();
-
     const enrollments = await db.query(
-      'SELECT id,program_version_id,ended_at FROM program_enrollments WHERE user_id=$1 ORDER BY created_at',
+      'SELECT id,program_version_id,origin,ended_at FROM program_enrollments WHERE user_id=$1 ORDER BY created_at',
       [athlete.user.id],
     );
     expect(enrollments).toHaveLength(2);
     expect(enrollments[0].ended_at).not.toBeNull();
+    expect(enrollments[0].origin).toBe('INITIAL');
     expect(enrollments[1].ended_at).toBeNull();
+    expect(enrollments[1].origin).toBe('CORRECTION');
+
+    // Second re-onboarding attempt is blocked with 409 PROGRAM_CHANGE_LIMIT_REACHED
+    const blockedSecond = await api
+      .put(prefix + '/me/onboarding')
+      .set(headers)
+      .send({
+        name: 'Switch Athlete',
+        gender: 'MALE',
+        height_cm: 180,
+        weight_kg: 82,
+        target_weight_kg: 76,
+        primary_goal: 'FAT_LOSS',
+        fitness_level: 'BEGINNER',
+        training_days_per_week: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
+        timezone: 'UTC',
+        locale: 'en',
+        date_of_birth: '1997-02-15',
+        food_preferences: {
+          allergen_codes: [],
+          disliked_food_ids: [],
+        },
+      })
+      .expect(409);
+    expect(blockedSecond.body.code).toBe('PROGRAM_CHANGE_LIMIT_REACHED');
+
+    // Retry matching is also blocked while locked
+    const blockedRetry = await api
+      .post(prefix + '/me/matching/retry')
+      .set(headers)
+      .send({})
+      .expect(409);
+    expect(blockedRetry.body.code).toBe('PROGRAM_CHANGE_LIMIT_REACHED');
+
+    // Backdating an INITIAL enrollment past 7 days blocks re-onboarding with REONBOARDING_WINDOW_EXPIRED
+    await db.query(
+      `UPDATE user_profiles SET program_change_count=0, program_change_used_at=NULL WHERE user_id=$1`,
+      [athlete.user.id],
+    );
+    await db.query(
+      `UPDATE program_enrollments SET origin='INITIAL', starts_on=(now() AT TIME ZONE 'UTC')::date - 7 WHERE id=$1`,
+      [afterCorrection.body.enrollmentId],
+    );
+    const expiredAttempt = await api
+      .put(prefix + '/me/onboarding')
+      .set(headers)
+      .send({
+        name: 'Switch Athlete',
+        gender: 'MALE',
+        height_cm: 180,
+        weight_kg: 82,
+        target_weight_kg: 76,
+        primary_goal: 'FAT_LOSS',
+        fitness_level: 'BEGINNER',
+        training_days_per_week: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
+        timezone: 'UTC',
+        locale: 'en',
+        date_of_birth: '1997-02-15',
+        food_preferences: {
+          allergen_codes: [],
+          disliked_food_ids: [],
+        },
+      })
+      .expect(409);
+    expect(expiredAttempt.body.code).toBe('REONBOARDING_WINDOW_EXPIRED');
+
+    // Completing all months of the active program unlocks POST_COMPLETION re-onboarding
+    await db.query(
+      `INSERT INTO completed_training_months(enrollment_id, monthly_plan_id)
+       SELECT $1, mp.id FROM monthly_plans mp WHERE mp.program_version_id=$2
+       ON CONFLICT DO NOTHING`,
+      [afterCorrection.body.enrollmentId, muscleProg.id],
+    );
+    const completedProgram = await api
+      .get(prefix + '/me/program')
+      .set(headers)
+      .expect(200);
+    expect(completedProgram.body.programCompleted).toBe(true);
+    expect(completedProgram.body.reonboarding).toMatchObject({
+      allowed: true,
+      reason: 'PROGRAM_COMPLETED',
+      lockedReason: null,
+      programCompleted: true,
+    });
+
+    selectSpy.mockResolvedValueOnce({
+      status: 'MATCH',
+      selectedProgramVersionId: fatLossProg.id,
+      reasonCodes: ['GOAL_FIT'],
+    });
+    const postCompletion = await api
+      .put(prefix + '/me/onboarding')
+      .set(headers)
+      .send({
+        name: 'Switch Athlete',
+        gender: 'MALE',
+        height_cm: 180,
+        weight_kg: 85,
+        target_weight_kg: 78,
+        primary_goal: 'FAT_LOSS',
+        fitness_level: 'BEGINNER',
+        training_days_per_week: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
+        timezone: 'UTC',
+        locale: 'en',
+        date_of_birth: '1997-02-15',
+        food_preferences: {
+          allergen_codes: [],
+          disliked_food_ids: [],
+        },
+      })
+      .expect(200);
+    expect(postCompletion.body.mode).toBe('POST_COMPLETION');
+    await matchingService.processOne();
+
+    const freshCycle = await api
+      .get(prefix + '/me/program')
+      .set(headers)
+      .expect(200);
+    expect(freshCycle.body.programVersionId).toBe(fatLossProg.id);
+    expect(freshCycle.body.enrollmentOrigin).toBe('POST_COMPLETION');
+    expect(freshCycle.body.programCompleted).toBe(false);
+    expect(freshCycle.body.reonboarding).toMatchObject({
+      allowed: true,
+      reason: 'CORRECTION_WINDOW',
+      correctionUsed: false,
+      correctionDaysRemaining: 7,
+    });
   });
 
   it('executes daily user nutrition, allergen/dislike flags, item swaps, whole-meal swaps, completion, and home dashboard', async () => {

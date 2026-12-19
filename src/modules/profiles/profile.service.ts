@@ -8,8 +8,22 @@ import { z } from 'zod';
 import { ApiError } from '../../common/http';
 import * as dto from './profile.dto';
 import { assertAgeEligible } from './profile.policy';
+import {
+  assertReonboardingAllowed,
+  computeReonboardingStatus,
+  loadActiveEnrollmentContext,
+} from '../enrollments/reonboarding.policy';
 
-// The matching profile includes age calculated in the user's timezone.
+// Program-defining fields that cannot be changed via PATCH /me while an active enrollment exists.
+const enrolledLockedFields = [
+  'gender',
+  'date_of_birth',
+  'height_cm',
+  'primary_goal',
+  'fitness_level',
+] as const satisfies ReadonlyArray<keyof typeof dto.profileFields>;
+
+// The matching profile includes age calculated in the user's timezone (used only prior to initial enrollment).
 const matchingProfileFields = [
   'gender',
   'date_of_birth',
@@ -32,6 +46,8 @@ export class ProfileService {
   private profileResponse(row: Record<string, any>): Record<string, any> {
     const { training_weekdays, ...profile } = row;
     delete profile.profile_revision;
+    delete profile.program_change_count;
+    delete profile.program_change_used_at;
     return {
       ...profile,
       // The integer column is retained internally for compatibility with existing records;
@@ -77,6 +93,7 @@ export class ProfileService {
         `SELECT * FROM user_injuries WHERE user_id=$1 AND status='ACTIVE' ORDER BY confirmed_at,id`,
         [id],
       );
+      const activeContext = await loadActiveEnrollmentContext(m, id);
       return {
         user: u,
         profile,
@@ -84,6 +101,7 @@ export class ProfileService {
         injury_revision: state.injury_revision,
         food_preferences: await this.getPreferences(id, m),
         matching: await this.matching.status(id, m),
+        reonboarding: computeReonboardingStatus(activeContext),
       };
     });
   }
@@ -256,6 +274,60 @@ export class ProfileService {
     const obsoleteMediaKeys: string[] = [];
     const profile = await this.db.transaction(async (m) => {
       await this.lock(m, id);
+      const activeContext = await loadActiveEnrollmentContext(m, id);
+      if (activeContext) {
+        const [current] = await query(
+          m,
+          `SELECT gender, date_of_birth::text AS date_of_birth, height_cm, primary_goal, fitness_level
+           FROM user_profiles WHERE user_id=$1`,
+          [id],
+        );
+        const changedLockedFields: string[] = [];
+        if (current) {
+          for (const field of enrolledLockedFields) {
+            const nextVal = input[field];
+            if (nextVal === undefined) continue;
+            const prevVal = current[field];
+            const changed =
+              field === 'height_cm'
+                ? prevVal === null ||
+                  prevVal === undefined ||
+                  Number(prevVal) !== Number(nextVal)
+                : field === 'date_of_birth'
+                  ? String(prevVal ?? '').slice(0, 10) !== String(nextVal)
+                  : prevVal !== nextVal;
+            if (changed) changedLockedFields.push(field);
+          }
+        }
+        if (changedLockedFields.length > 0) {
+          const reonboarding = computeReonboardingStatus(activeContext);
+          throw new ApiError(
+            'ONBOARDING_FIELDS_LOCKED',
+            409,
+            reonboarding.allowed
+              ? 'Program-defining profile fields cannot be changed via PATCH /me while enrolled. Use PUT /me/onboarding to re-onboard and update your program.'
+              : 'Program-defining profile fields are locked while your current program is active.',
+            { lockedFields: changedLockedFields, reonboarding },
+          );
+        }
+        if (
+          Array.isArray(input.training_days_per_week) &&
+          input.training_days_per_week.length !==
+            activeContext.programTrainingDaysPerWeek
+        ) {
+          const reonboarding = computeReonboardingStatus(activeContext);
+          throw new ApiError(
+            'TRAINING_DAYS_COUNT_LOCKED',
+            409,
+            `You can swap training weekdays while keeping the same count (${activeContext.programTrainingDaysPerWeek} days/week) for your active program.`,
+            {
+              requiredDaysPerWeek: activeContext.programTrainingDaysPerWeek,
+              providedDaysPerWeek: input.training_days_per_week.length,
+              reonboarding,
+            },
+          );
+        }
+      }
       const updated = await this.updateProfile(
         m,
         id,
@@ -263,7 +335,10 @@ export class ProfileService {
         'PROFILE',
         obsoleteMediaKeys,
       );
-      if (matchingProfileFields.some((field) => input[field] !== undefined)) {
+      if (
+        !activeContext &&
+        matchingProfileFields.some((field) => input[field] !== undefined)
+      ) {
         await this.matching.triggerUser(id, false, m);
       }
       return updated;
@@ -276,6 +351,13 @@ export class ProfileService {
     const obsoleteMediaKeys: string[] = [];
     const result = await this.db.transaction(async (m) => {
       await this.lock(m, id);
+      const activeContext = await loadActiveEnrollmentContext(
+        m,
+        id,
+        input.timezone,
+      );
+      const reonboarding = computeReonboardingStatus(activeContext);
+      const mode = assertReonboardingAllowed(reonboarding);
       const { food_preferences, ...profile } = input;
       await this.updateProfile(m, id, profile, 'ONBOARDING', obsoleteMediaKeys);
       await this.savePreferences(m, id, food_preferences);
@@ -286,7 +368,10 @@ export class ProfileService {
       );
       return {
         status: 'COMPLETED',
-        matching: await this.matching.triggerUser(id, false, m),
+        mode,
+        matching: await this.matching.triggerUser(id, false, m, {
+          triggerReason: mode,
+        }),
       };
     });
     await this.eraseObsoleteMedia(obsoleteMediaKeys);
