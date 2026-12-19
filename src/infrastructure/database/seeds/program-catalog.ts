@@ -44,14 +44,14 @@ type ProgramSpec = {
 export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   {
     slug: 'fat-loss-foundation-3d',
-    title: 'Fat Loss Foundation — Joint-Friendly 3-Day Metabolic Plan',
+    title: 'Lean Start',
     primaryGoal: 'FAT_LOSS',
     supportedGoals: ['FAT_LOSS', 'GET_FIT_TONED'],
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE'],
     trainingDaysPerWeek: 3,
     description:
-      'A structured 3-day full-body gym fat loss program emphasizing joint-friendly machine, cable, and free-weight movements, steady calorie expenditure, and controlled progressions.',
+      'A 3-day full-body gym program built for beginners and returning trainees. Focuses on joint-friendly machine, cable, and dumbbell movements to burn calories steadily while building strength and consistency.',
     intendedAudience:
       'Beginners and returning gym trainees seeking sustainable fat loss with joint-friendly gym exercises across 3 weekly training days',
     hintText:
@@ -123,18 +123,18 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'fat-loss-athletic-circuit-3d',
-    title: 'Athletic Fat Loss & Lean Muscle Preservation (3-Day)',
+    title: 'Shred Circuit',
     primaryGoal: 'FAT_LOSS',
     supportedGoals: ['FAT_LOSS', 'STRENGTH_HYPERTROPHY'],
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
     description:
-      'Higher-intensity 3-day gym resistance training program designed to preserve lean muscle tissue while reducing body fat through heavy compound dumbbell, bench, and cable lifts.',
+      'A higher-intensity 3-day gym resistance program designed to cut body fat while preserving lean muscle. Combines compound barbell, dumbbell, and cable lifts with structured conditioning.',
     intendedAudience:
       'Intermediate and experienced gym trainees or moderate-BMI athletes looking to cut fat while maintaining strength on a 3-day gym schedule',
     hintText:
-      'Prefer this over Fat Loss Foundation when the gym trainee has intermediate/advanced experience or wants heavier resistance work to retain muscle while cutting.',
+      'Prefer this over Lean Start when the gym trainee has intermediate/advanced experience or wants heavier resistance work to retain muscle while cutting.',
     suitabilityNotes: [
       'Higher mechanical tension to preserve lean mass during fat loss',
       'Combines gym dumbbell compound lifts with cable pulling',
@@ -200,14 +200,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'lean-start-fat-loss-2d',
-    title: '2-Day Essential Fat Loss Starter',
+    title: 'Express Burn',
     primaryGoal: 'FAT_LOSS',
     supportedGoals: ['FAT_LOSS', 'GET_FIT_TONED'],
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 2,
     description:
-      'Time-efficient 2-day full-body gym fat loss program covering all major movement patterns twice weekly with free weights and cables, paired with a consistent 7-day nutrition plan.',
+      'A time-efficient 2-day full-body gym program for busy schedules. Covers every major muscle group twice a week with accessible strength movements and a balanced 7-day nutrition plan.',
     intendedAudience:
       'Busy gym trainees with 2 available training days per week focused on steady weight reduction',
     hintText:
@@ -258,14 +258,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'fat-loss-intensive-4d',
-    title: '4-Day Metabolic Fat Loss & Upper/Lower Split',
+    title: 'Metabolic Split',
     primaryGoal: 'FAT_LOSS',
     supportedGoals: ['FAT_LOSS', 'GET_FIT_TONED'],
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 4,
     description:
-      'Four-day upper/lower gym metabolic split maximizing weekly work output and recovery while supporting consistent fat loss with structured gym strength sessions.',
+      'A 4-day upper/lower gym program built to maximize weekly calorie expenditure without sacrificing recovery. Pairs focused strength work with brisk rest intervals for steady fat loss.',
     intendedAudience:
       'Gym trainees training 4 days per week with a primary goal of losing weight while staying strong and athletic',
     hintText:
@@ -345,14 +345,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'fat-loss-conditioning-5d',
-    title: '5-Day High-Frequency Fat Loss & Core Conditioning',
+    title: 'Ignite 5',
     primaryGoal: 'FAT_LOSS',
     supportedGoals: ['FAT_LOSS', 'IMPROVE_ENDURANCE'],
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 5,
     description:
-      'Five-day high-frequency gym conditioning and resistance program with managed daily volume for consistent daily energy expenditure.',
+      'A 5-day high-frequency gym conditioning and resistance plan with managed daily volume. Keeps daily energy burn high across focused push, pull, lower-body, and core sessions.',
     intendedAudience:
       'Active gym trainees who prefer 5 shorter, focused gym workouts per week for weight loss',
     hintText:
@@ -443,14 +443,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'muscle-foundation-full-body-3d',
-    title: '3-Day Full-Body Strength & Muscle Foundation',
+    title: 'Iron Base',
     primaryGoal: 'STRENGTH_HYPERTROPHY',
     supportedGoals: ['STRENGTH_HYPERTROPHY', 'GET_FIT_TONED'],
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE'],
     trainingDaysPerWeek: 3,
     description:
-      'Foundational 3-day full-body gym hypertrophy and strength program training every major muscle group three times per week with compound free-weight and cable lifts plus protein-rich meals.',
+      'A foundational 3-day full-body gym program for building strength and lean muscle. Trains every major muscle group three times per week with compound lifts and protein-focused nutrition.',
     intendedAudience:
       'Beginner and early-intermediate gym lifters looking to build muscle and foundational strength 3 days a week',
     hintText:
@@ -521,18 +521,18 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'muscle-density-volume-3d',
-    title: '3-Day High-Volume Hypertrophy & Muscular Density',
+    title: 'Hypertrophy Prime',
     primaryGoal: 'STRENGTH_HYPERTROPHY',
     supportedGoals: ['STRENGTH_HYPERTROPHY'],
     idealLevel: 'ADVANCED',
     supportedLevels: ['INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
     description:
-      'High-volume 3-day gym hypertrophy specialization program for experienced lifters seeking maximum muscular hypertrophy within a 3-day weekly gym schedule.',
+      'A high-volume 3-day gym hypertrophy program tailored for experienced lifters. Maximizes muscular density and progressive overload within a focused three-session weekly schedule.',
     intendedAudience:
       'Intermediate and advanced gym lifters training 3 days per week who need higher set volume for muscle growth',
     hintText:
-      'Choose this over the beginner 3-day muscle foundation when the gym lifter is ADVANCED (or INTERMEDIATE with significant muscle-gain ambition).',
+      'Choose this over Iron Base when the gym lifter is ADVANCED (or INTERMEDIATE with significant muscle-gain ambition).',
     suitabilityNotes: [
       '4-set prescriptions on primary gym compound and isolation lifts',
       'Tailored for experienced gym trainees comfortable with weighted hinges, presses, and cable machines',
@@ -598,14 +598,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'muscle-hypertrophy-upper-lower-4d',
-    title: '4-Day Upper / Lower Strength & Hypertrophy Split',
+    title: 'Power Build',
     primaryGoal: 'STRENGTH_HYPERTROPHY',
     supportedGoals: ['STRENGTH_HYPERTROPHY'],
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 4,
     description:
-      'Classic 4-day Upper/Lower gym hypertrophy program balancing mechanical tension and metabolic volume across two upper-body and two lower-body gym sessions per week.',
+      'A classic 4-day upper/lower gym split balancing heavy mechanical tension with hypertrophy volume. Alternates two upper-body and two lower-body sessions each week for steady muscle growth.',
     intendedAudience:
       'Gym lifters committing to 4 training days per week focused on building muscle mass and strength',
     hintText:
@@ -689,14 +689,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'muscle-power-push-pull-legs-5d',
-    title: '5-Day Push / Pull / Legs / Upper / Lower Hypertrophy',
+    title: 'Titan Split',
     primaryGoal: 'STRENGTH_HYPERTROPHY',
     supportedGoals: ['STRENGTH_HYPERTROPHY'],
     idealLevel: 'ADVANCED',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 5,
     description:
-      'High-volume 5-day hybrid gym Push/Pull/Legs + Upper/Lower split designed for dedicated muscle growth and progressive gym strength.',
+      'A 5-day hybrid Push/Pull/Legs and Upper/Lower gym program built for dedicated lifters. Delivers high weekly training volume and structured progression for serious strength and size gains.',
     intendedAudience:
       'Dedicated gym lifters with 5 training days per week aiming for maximum hypertrophy',
     hintText:
@@ -790,14 +790,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'fit-toned-sculpt-3d',
-    title: '3-Day Total Body Sculpt, Core & Toning',
+    title: 'Total Sculpt',
     primaryGoal: 'GET_FIT_TONED',
     supportedGoals: ['GET_FIT_TONED', 'FAT_LOSS'],
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
     description:
-      'Balanced 3-day full-body gym toning, posture, and core definition program combining moderate gym resistance training with core stability.',
+      'A balanced 3-day full-body gym program focused on toning, posture, and core definition. Pairs moderate resistance training with stability work for a lean, athletic look.',
     intendedAudience:
       'Gym trainees of all fitness levels seeking improved muscle tone, core stability, and balanced daily energy on a 3-day gym schedule',
     hintText:
@@ -864,14 +864,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'fit-toned-athletic-4d',
-    title: '4-Day Functional Toning & Athletic Definition',
+    title: 'Core Tone',
     primaryGoal: 'GET_FIT_TONED',
     supportedGoals: ['GET_FIT_TONED', 'IMPROVE_ENDURANCE'],
     idealLevel: 'INTERMEDIATE',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 4,
     description:
-      'Four-day gym functional fitness and toning program pairing upper/lower gym sculpting with core endurance.',
+      'A 4-day upper/lower gym sculpting and functional fitness program. Blends targeted resistance training with core endurance to improve muscle definition and everyday athleticism.',
     intendedAudience:
       'Gym trainees training 4 days per week for body recomposition, toning, and athletic definition',
     hintText:
@@ -948,14 +948,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'endurance-stamina-builder-3d',
-    title: '3-Day Muscular Endurance & Work Capacity Builder',
+    title: 'Stamina Flow',
     primaryGoal: 'IMPROVE_ENDURANCE',
     supportedGoals: ['IMPROVE_ENDURANCE', 'GET_FIT_TONED'],
     idealLevel: 'BEGINNER',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 3,
     description:
-      'Three-day high-repetition gym muscular endurance and stamina program with short rest periods to elevate cardiovascular and muscular work capacity.',
+      'A 3-day muscular endurance and work-capacity gym program. Uses higher-repetition sets and short rest periods to elevate stamina, cardiovascular conditioning, and fatigue resistance.',
     intendedAudience:
       'Gym athletes of any level training 3 days per week to boost stamina, work capacity, and muscular endurance',
     hintText:
@@ -1023,14 +1023,14 @@ export const PROGRAM_CATALOG_SPECS: ProgramSpec[] = [
   },
   {
     slug: 'athletic-performance-6d',
-    title: '6-Day High-Frequency Hypertrophy & Conditioning Split',
+    title: 'Apex 6',
     primaryGoal: 'STRENGTH_HYPERTROPHY',
     supportedGoals: ['STRENGTH_HYPERTROPHY', 'IMPROVE_ENDURANCE'],
     idealLevel: 'ADVANCED',
     supportedLevels: ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'],
     trainingDaysPerWeek: 6,
     description:
-      'Six-day Push/Pull/Legs twice-weekly gym training schedule with structured nutrition for high-frequency gym athletes.',
+      'A 6-day twice-weekly Push/Pull/Legs gym program for advanced, high-frequency athletes. Combines structured hypertrophy volume, conditioning, and daily nutrition to push peak performance.',
     intendedAudience:
       'Committed gym athletes training 6 days per week for muscle development and conditioning',
     hintText:

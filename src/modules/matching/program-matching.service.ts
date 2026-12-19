@@ -6,6 +6,12 @@ import { query } from '../../infrastructure/database/query';
 import { ApiError } from '../../common/http';
 import { ProgramEnrollmentService } from '../enrollments/program-enrollment.service';
 import {
+  assertReonboardingAllowed,
+  computeReonboardingStatus,
+  loadActiveEnrollmentContext,
+  ReonboardingMode,
+} from '../enrollments/reonboarding.policy';
+import {
   PushNotificationPayload,
   PushNotificationService,
 } from '../notifications/push-notification.service';
@@ -146,6 +152,16 @@ export class ProgramMatchingService {
         [userId],
       );
       if (!r) return { status: 'NOT_STARTED', runId: null };
+      const activeEnrollment = await loadActiveEnrollmentContext(m, userId);
+      // Once a program is assigned, routine profile updates (e.g. weight or weekday swaps)
+      // must not mark the assigned program's matching run as STALE.
+      if (
+        activeEnrollment &&
+        r.id === activeEnrollment.recommendationRunId &&
+        r.status === 'MATCH'
+      ) {
+        return this.publicRun(r, activeEnrollment.enrollmentId);
+      }
       const p = await this.userProfile(m, userId);
       const [active] = await query(
         m,
@@ -164,14 +180,19 @@ export class ProgramMatchingService {
               decision: null,
               failure_code: 'MATCHING_INPUT_CHANGED',
             },
-        await this.enrollment.activeId(m, userId),
+        activeEnrollment?.enrollmentId ?? null,
       );
     };
     return manager
       ? work(manager)
       : this.db.transaction('REPEATABLE READ', work);
   }
-  async triggerUser(userId: string, retry = false, manager?: EntityManager) {
+  async triggerUser(
+    userId: string,
+    retry = false,
+    manager?: EntityManager,
+    options?: { triggerReason?: ReonboardingMode },
+  ) {
     let pendingNotification: PushNotificationPayload | null = null;
     const work = async (m: EntityManager) => {
       const [u] = await query(
@@ -182,6 +203,15 @@ export class ProgramMatchingService {
       if (!u) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
       const p = await this.userProfile(m, userId);
       if (!p) return { status: 'INCOMPLETE_PROFILE', runId: null };
+      const activeEnrollment = await loadActiveEnrollmentContext(m, userId);
+      let triggerReason: ReonboardingMode = options?.triggerReason ?? 'INITIAL';
+      if (activeEnrollment) {
+        const reonboarding = computeReonboardingStatus(activeEnrollment);
+        const allowedMode = assertReonboardingAllowed(reonboarding);
+        triggerReason = options?.triggerReason ?? allowedMode;
+      } else {
+        triggerReason = 'INITIAL';
+      }
       const [ruleset] = await query(
         m,
         'SELECT * FROM matching_rulesets WHERE active',
@@ -194,22 +224,29 @@ export class ProgramMatchingService {
         `SELECT * FROM recommendation_runs WHERE user_id=$1 AND kind='USER' ORDER BY created_at DESC,id DESC LIMIT 1`,
         [userId],
       );
+      const previousAlreadyAssigned = Boolean(
+        activeEnrollment &&
+        previous?.id === activeEnrollment.recommendationRunId,
+      );
       if (
         previous &&
+        !previousAlreadyAssigned &&
+        (previous.trigger_reason || 'INITIAL') === triggerReason &&
         previous.input_hash === hash &&
         previous.ruleset_id === ruleset.id &&
         fingerprint(previous.candidates) === fingerprint(c) &&
         previous.status !== 'STALE' &&
         !(retry && previous.status === 'FAILED')
       ) {
-        let enrollmentId = await this.enrollment.activeId(m, userId);
-        // An explicit retry can apply a still-current recommendation recorded before enrollment existed.
-        if (retry && !enrollmentId && previous.status === 'MATCH') {
+        let enrollmentId = activeEnrollment?.enrollmentId ?? null;
+        // An explicit retry can apply a still-current recommendation recorded before enrollment existed or switched.
+        if (retry && previous.status === 'MATCH') {
           pendingNotification = await this.enrollment.assignFirst(
             m,
             userId,
             previous.id,
             previous.decision.selectedProgramVersionId,
+            triggerReason,
           );
           enrollmentId = await this.enrollment.activeId(m, userId);
         }
@@ -226,8 +263,16 @@ export class ProgramMatchingService {
         );
         if (budget.count > 10) return { status: 'RATE_LIMITED', runId: null };
       }
-      const r = await this.insertRun(m, p, c, ruleset.id, 'USER', userId);
-      return this.publicRun(r, await this.enrollment.activeId(m, userId));
+      const r = await this.insertRun(
+        m,
+        p,
+        c,
+        ruleset.id,
+        'USER',
+        userId,
+        triggerReason,
+      );
+      return this.publicRun(r, activeEnrollment?.enrollmentId ?? null);
     };
     const result = await (manager ? work(manager) : this.db.transaction(work));
     if (pendingNotification) {
@@ -242,6 +287,7 @@ export class ProgramMatchingService {
     rulesetId: string,
     kind: string,
     userId: string | null,
+    triggerReason: ReonboardingMode = 'INITIAL',
   ) {
     const status =
       c.length === 0 ? 'NO_MATCH' : c.length > 200 ? 'FAILED' : 'PENDING';
@@ -255,12 +301,13 @@ export class ProgramMatchingService {
         : null;
     const [r] = await query(
       m,
-      `INSERT INTO recommendation_runs(id,user_id,ruleset_id,kind,status,input_hash,profile_snapshot,candidates,decision,failure_code,metrics_snapshot,completed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CASE WHEN $5='PENDING' THEN NULL ELSE now() END) RETURNING *`,
+      `INSERT INTO recommendation_runs(id,user_id,ruleset_id,kind,trigger_reason,status,input_hash,profile_snapshot,candidates,decision,failure_code,metrics_snapshot,completed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,CASE WHEN $6='PENDING' THEN NULL ELSE now() END) RETURNING *`,
       [
         randomUUID(),
         userId,
         rulesetId,
         kind,
+        triggerReason,
         status,
         fingerprint(p),
         p,
@@ -467,6 +514,7 @@ export class ProgramMatchingService {
             run.user_id,
             run.id,
             decision.selectedProgramVersionId,
+            (run.trigger_reason as ReonboardingMode) || 'INITIAL',
           );
       });
       if (pendingNotification && run.user_id) {

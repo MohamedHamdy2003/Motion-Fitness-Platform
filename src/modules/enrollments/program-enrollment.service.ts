@@ -12,6 +12,12 @@ import {
   PushNotificationService,
 } from '../notifications/push-notification.service';
 import { assertAgeEligible } from '../profiles/profile.policy';
+import {
+  assertReonboardingAllowed,
+  computeReonboardingStatus,
+  loadActiveEnrollmentContext,
+  ReonboardingMode,
+} from './reonboarding.policy';
 
 export type ScheduledDayDisplayStatus =
   | 'UPCOMING'
@@ -87,39 +93,104 @@ export class ProgramEnrollmentService {
     userId: string,
     runId: string,
     programVersionId: string,
+    triggerReason: ReonboardingMode = 'INITIAL',
   ): Promise<PushNotificationPayload | null> {
-    const [active] = await query(
-      manager,
-      'SELECT id,program_version_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1',
-      [userId],
-    );
-    if (active) {
-      if (active.program_version_id === programVersionId) {
+    const active = await loadActiveEnrollmentContext(manager, userId);
+    if (!active) {
+      const { notification } = await this.createEnrollment(
+        manager,
+        userId,
+        runId,
+        programVersionId,
+        triggerReason === 'POST_COMPLETION' ? 'POST_COMPLETION' : 'INITIAL',
+      );
+      return notification;
+    }
+
+    if (triggerReason === 'POST_COMPLETION') {
+      if (!active.isCompleted) {
         return null;
       }
-      const [notification] = (await query(
+      await this.replaceActiveEnrollment(
         manager,
-        `INSERT INTO notifications(id,user_id,type,title,body,payload)
-         SELECT $1,$2,'PROGRAM_CHANGE_READY','New program recommendation available',
-                'Based on your updated profile, ' || pv.title || ' is ready to review and activate.',
-                jsonb_build_object(
-                  'recommendationRunId', $3::text,
-                  'programVersionId', pv.id::text,
-                  'title', pv.title
-                )
-         FROM program_versions pv WHERE pv.id=$4
-         RETURNING id, type, title, body, payload`,
-        [randomUUID(), userId, runId, programVersionId],
-      )) as PushNotificationPayload[];
-      return notification ?? null;
+        userId,
+        runId,
+        programVersionId,
+        'POST_COMPLETION',
+      );
+      const { notification } = await this.createEnrollment(
+        manager,
+        userId,
+        runId,
+        programVersionId,
+        'POST_COMPLETION',
+      );
+      return notification;
     }
-    const { notification } = await this.createEnrollment(
+
+    if (triggerReason === 'CORRECTION') {
+      const status = computeReonboardingStatus(active);
+      if (!status.allowed || status.reason !== 'CORRECTION_WINDOW') {
+        return null;
+      }
+      await this.replaceActiveEnrollment(
+        manager,
+        userId,
+        runId,
+        programVersionId,
+        'CORRECTION',
+      );
+      const { notification } = await this.createEnrollment(
+        manager,
+        userId,
+        runId,
+        programVersionId,
+        'CORRECTION',
+      );
+      return notification;
+    }
+
+    return null;
+  }
+
+  private async replaceActiveEnrollment(
+    manager: EntityManager,
+    userId: string,
+    _runId: string,
+    _programVersionId: string,
+    origin: 'CORRECTION' | 'POST_COMPLETION',
+  ) {
+    await query(
       manager,
-      userId,
-      runId,
-      programVersionId,
+      `UPDATE workout_sessions SET status='ABANDONED'
+       WHERE user_id=$1 AND status='IN_PROGRESS'`,
+      [userId],
     );
-    return notification;
+    await query(
+      manager,
+      `UPDATE program_enrollments SET ended_at=now()
+       WHERE user_id=$1 AND ended_at IS NULL`,
+      [userId],
+    );
+    if (origin === 'CORRECTION') {
+      await query(
+        manager,
+        `UPDATE user_profiles
+         SET program_change_count = program_change_count + 1,
+             program_change_used_at = now()
+         WHERE user_id=$1`,
+        [userId],
+      );
+    } else {
+      await query(
+        manager,
+        `UPDATE user_profiles
+         SET program_change_count = 0,
+             program_change_used_at = NULL
+         WHERE user_id=$1`,
+        [userId],
+      );
+    }
   }
 
   private async createEnrollment(
@@ -127,14 +198,15 @@ export class ProgramEnrollmentService {
     userId: string,
     runId: string,
     programVersionId: string,
+    origin: ReonboardingMode = 'INITIAL',
   ): Promise<{
     enrollmentId: string;
     notification: PushNotificationPayload | null;
   }> {
     const [enrollment] = await query(
       manager,
-      `INSERT INTO program_enrollments(id,user_id,recommendation_run_id,program_version_id,starts_on,timezone,training_weekdays)
-       SELECT $1,p.user_id,r.id,pv.id,(now() AT TIME ZONE p.timezone)::date,p.timezone,p.training_weekdays
+      `INSERT INTO program_enrollments(id,user_id,recommendation_run_id,program_version_id,starts_on,timezone,training_weekdays,origin)
+       SELECT $1,p.user_id,r.id,pv.id,(now() AT TIME ZONE p.timezone)::date,p.timezone,p.training_weekdays,$5
        FROM user_profiles p
        JOIN recommendation_runs r ON r.id=$3 AND r.user_id=p.user_id AND r.kind='USER' AND r.status='MATCH'
        JOIN program_versions pv ON pv.id=$4 AND r.decision->>'selectedProgramVersionId'=pv.id::text AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL
@@ -143,7 +215,7 @@ export class ProgramEnrollmentService {
        WHERE p.user_id=$2 AND cardinality(p.training_weekdays)=pv.training_days_per_week
        FOR SHARE OF pg
        RETURNING id,starts_on::text`,
-      [randomUUID(), userId, runId, programVersionId],
+      [randomUUID(), userId, runId, programVersionId, origin],
     );
     if (!enrollment) throw this.scheduleUnavailable();
 
@@ -157,11 +229,12 @@ export class ProgramEnrollmentService {
                 'enrollmentId', $3::text,
                 'recommendationRunId', $4::text,
                 'programVersionId', pv.id::text,
-                'title', pv.title
+                'title', pv.title,
+                'origin', $6::text
               )
        FROM program_versions pv WHERE pv.id=$5
        RETURNING id, type, title, body, payload`,
-      [randomUUID(), userId, enrollment.id, runId, programVersionId],
+      [randomUUID(), userId, enrollment.id, runId, programVersionId, origin],
     )) as PushNotificationPayload[];
     return {
       enrollmentId: enrollment.id as string,
@@ -179,14 +252,13 @@ export class ProgramEnrollmentService {
       );
       if (!user) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
 
-      const [active] = await query(
-        manager,
-        'SELECT id,recommendation_run_id,program_version_id FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL FOR UPDATE',
-        [userId],
-      );
-      if (active?.recommendation_run_id === recommendationRunId) {
+      const active = await loadActiveEnrollmentContext(manager, userId);
+      if (active?.recommendationRunId === recommendationRunId) {
         return this.readCurrent(manager, userId);
       }
+
+      const reonboarding = computeReonboardingStatus(active);
+      const mode = assertReonboardingAllowed(reonboarding);
 
       const [latestRun] = await query(
         manager,
@@ -209,7 +281,11 @@ export class ProgramEnrollmentService {
           'This program recommendation is no longer current or eligible for activation.',
         );
       }
-      if (active?.program_version_id === latestRun.selectedProgramVersionId) {
+      if (
+        active &&
+        !active.isCompleted &&
+        active.programVersionId === latestRun.selectedProgramVersionId
+      ) {
         return this.readCurrent(manager, userId);
       }
       const isFresh = await this.isRunFresh(manager, userId, latestRun);
@@ -221,23 +297,26 @@ export class ProgramEnrollmentService {
         );
       }
 
-      await query(
-        manager,
-        `UPDATE workout_sessions SET status='ABANDONED'
-         WHERE user_id=$1 AND status='IN_PROGRESS'`,
-        [userId],
-      );
-      await query(
-        manager,
-        `UPDATE program_enrollments SET ended_at=now()
-         WHERE user_id=$1 AND ended_at IS NULL`,
-        [userId],
-      );
+      const origin: ReonboardingMode = active
+        ? mode === 'POST_COMPLETION'
+          ? 'POST_COMPLETION'
+          : 'CORRECTION'
+        : 'INITIAL';
+      if (active && origin !== 'INITIAL') {
+        await this.replaceActiveEnrollment(
+          manager,
+          userId,
+          recommendationRunId,
+          latestRun.selectedProgramVersionId,
+          origin,
+        );
+      }
       const { notification } = await this.createEnrollment(
         manager,
         userId,
         recommendationRunId,
         latestRun.selectedProgramVersionId,
+        origin,
       );
       pendingNotification = notification;
       return this.readCurrent(manager, userId);
@@ -428,43 +507,53 @@ export class ProgramEnrollmentService {
     userId: string,
     overrideTimezone?: string,
   ) {
-    const [assigned] = await query(
-      manager,
-      `SELECT e.id AS "enrollmentId", e.recommendation_run_id AS "recommendationRunId",
-              e.starts_on::text AS "startsOn",
-              COALESCE($2::text, up.timezone, e.timezone) AS timezone,
-              e.training_weekdays AS "trainingWeekdays",
-              (now() AT TIME ZONE COALESCE($2::text, up.timezone, e.timezone))::date::text AS "localToday",
-              pv.program_id AS "programId", pv.id AS "programVersionId",
-              pv.nutrition_plan_version_id AS "nutritionPlanVersionId", pv.title, pv.description
-       FROM program_enrollments e
-       LEFT JOIN user_profiles up ON up.user_id=e.user_id
-       JOIN program_versions pv ON pv.id=e.program_version_id
-       WHERE e.user_id=$1 AND e.ended_at IS NULL`,
-      [userId, overrideTimezone ?? null],
-    );
-    const [run] = await query(
-      manager,
-      `SELECT r.id,r.status,r.failure_code,r.decision->>'selectedProgramVersionId' AS "selectedProgramVersionId",
-              pv.title AS "selectedProgramTitle",
-              (pv.id IS NOT NULL AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL
-                AND pg.id IS NOT NULL AND NOT pg.archived AND pg.deleted_at IS NULL
-                AND (up.training_weekdays IS NULL OR cardinality(up.training_weekdays) = pv.training_days_per_week)) AS "targetEligible"
-       FROM recommendation_runs r
-       LEFT JOIN user_profiles up ON up.user_id=r.user_id
-       LEFT JOIN program_versions pv ON pv.id::text=r.decision->>'selectedProgramVersionId'
-       LEFT JOIN programs pg ON pg.id=pv.program_id
-       WHERE r.user_id=$1 AND r.kind='USER'
-       ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,
-      [userId],
-    );
+    const [assignedRows, activeContext, runRows] = await Promise.all([
+      query(
+        manager,
+        `SELECT e.id AS "enrollmentId", e.recommendation_run_id AS "recommendationRunId",
+                e.starts_on::text AS "startsOn",
+                e.origin AS "enrollmentOrigin",
+                COALESCE($2::text, up.timezone, e.timezone) AS timezone,
+                e.training_weekdays AS "trainingWeekdays",
+                pv.training_days_per_week AS "trainingDaysPerWeek",
+                (now() AT TIME ZONE COALESCE($2::text, up.timezone, e.timezone))::date::text AS "localToday",
+                pv.program_id AS "programId", pv.id AS "programVersionId",
+                pv.nutrition_plan_version_id AS "nutritionPlanVersionId", pv.title, pv.description
+         FROM program_enrollments e
+         LEFT JOIN user_profiles up ON up.user_id=e.user_id
+         JOIN program_versions pv ON pv.id=e.program_version_id
+         WHERE e.user_id=$1 AND e.ended_at IS NULL`,
+        [userId, overrideTimezone ?? null],
+      ),
+      loadActiveEnrollmentContext(manager, userId, overrideTimezone),
+      query(
+        manager,
+        `SELECT r.id,r.status,r.failure_code,r.decision->>'selectedProgramVersionId' AS "selectedProgramVersionId",
+                pv.title AS "selectedProgramTitle",
+                (pv.id IS NOT NULL AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL
+                  AND pg.id IS NOT NULL AND NOT pg.archived AND pg.deleted_at IS NULL
+                  AND (up.training_weekdays IS NULL OR cardinality(up.training_weekdays) = pv.training_days_per_week)) AS "targetEligible"
+         FROM recommendation_runs r
+         LEFT JOIN user_profiles up ON up.user_id=r.user_id
+         LEFT JOIN program_versions pv ON pv.id::text=r.decision->>'selectedProgramVersionId'
+         LEFT JOIN programs pg ON pg.id=pv.program_id
+         WHERE r.user_id=$1 AND r.kind='USER'
+         ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,
+        [userId],
+      ),
+    ]);
+    const assigned = assignedRows[0];
+    const run = runRows[0];
+    const reonboarding = computeReonboardingStatus(activeContext);
     if (assigned) {
       const pendingProposal =
+        reonboarding.allowed &&
         run &&
         run.status === 'MATCH' &&
         run.id !== assigned.recommendationRunId &&
         run.selectedProgramVersionId &&
-        run.selectedProgramVersionId !== assigned.programVersionId &&
+        (activeContext?.isCompleted ||
+          run.selectedProgramVersionId !== assigned.programVersionId) &&
         run.targetEligible
           ? {
               recommendationRunId: run.id,
@@ -472,7 +561,13 @@ export class ProgramEnrollmentService {
               title: run.selectedProgramTitle ?? null,
             }
           : null;
-      return { status: 'ASSIGNED', ...assigned, pendingProposal };
+      return {
+        status: 'ASSIGNED',
+        ...assigned,
+        programCompleted: activeContext?.isCompleted ?? false,
+        pendingProposal,
+        reonboarding,
+      };
     }
 
     const status =
@@ -486,6 +581,7 @@ export class ProgramEnrollmentService {
       enrollmentId: null,
       recommendationRunId: run?.id ?? null,
       failureCode: run?.failure_code ?? null,
+      reonboarding,
     };
   }
 
@@ -736,6 +832,9 @@ export class ProgramEnrollmentService {
     }
 
     if (!meta.isDue) {
+      const items = await this.hydrateDayExercises(exercises, {
+        allowVideo: false,
+      });
       return {
         ...summary,
         meals,
@@ -743,33 +842,7 @@ export class ProgramEnrollmentService {
           id: workoutRevisionId,
           title: workoutTitle,
           description: workoutDescription,
-          exercises: exercises.map(
-            ({
-              videoMediaId,
-              videoMime,
-              videoSize,
-              videoStatus,
-              videoStorageKey,
-              videoTitle,
-              videoDurationSeconds,
-              videoWidth,
-              videoHeight,
-              videoThumbnailStorageKey,
-              ...exercise
-            }) => {
-              void videoMediaId;
-              void videoMime;
-              void videoSize;
-              void videoStatus;
-              void videoStorageKey;
-              void videoTitle;
-              void videoDurationSeconds;
-              void videoWidth;
-              void videoHeight;
-              void videoThumbnailStorageKey;
-              return { ...exercise, restrictionStatus: null, video: null };
-            },
-          ),
+          exercises: items,
         },
         workoutSession,
         fitting: null,
@@ -792,67 +865,10 @@ export class ProgramEnrollmentService {
       'NEEDS_REVIEW',
       'NOT_REQUIRED',
     ].includes(fitting.status);
-    const items = await Promise.all(
-      exercises.map(
-        async ({
-          videoMediaId,
-          videoMime,
-          videoSize,
-          videoStatus,
-          videoStorageKey,
-          videoTitle,
-          videoDurationSeconds,
-          videoWidth,
-          videoHeight,
-          videoThumbnailStorageKey,
-          ...exercise
-        }) => {
-          const restrictionStatus = decisions.get(exercise.id) ?? null;
-          let video = null;
-          if (
-            videoMediaId &&
-            videoStorageKey &&
-            hasActionableDecisions &&
-            restrictionStatus === 'NO_IDENTIFIED_CONFLICT'
-          ) {
-            try {
-              const [signed, signedThumb] = await Promise.all([
-                this.media.presignReadyKey(videoStorageKey),
-                videoThumbnailStorageKey
-                  ? this.media
-                      .presignReadyKey(videoThumbnailStorageKey)
-                      .catch(() => null)
-                  : Promise.resolve(null),
-              ]);
-              video = {
-                id: videoMediaId,
-                mime: videoMime,
-                size: videoSize,
-                status: videoStatus,
-                ...(videoTitle ? { title: videoTitle } : {}),
-                ...(videoDurationSeconds != null
-                  ? { durationSeconds: Number(videoDurationSeconds) }
-                  : {}),
-                ...(videoWidth != null ? { width: Number(videoWidth) } : {}),
-                ...(videoHeight != null ? { height: Number(videoHeight) } : {}),
-                ...(signedThumb
-                  ? { thumbnailUrl: signedThumb.downloadUrl }
-                  : {}),
-                ...signed,
-              };
-            } catch (error) {
-              if (!(
-                error instanceof ApiError &&
-                error.code === 'STORAGE_NOT_CONFIGURED'
-              )) {
-                throw error;
-              }
-            }
-          }
-          return { ...exercise, restrictionStatus, video };
-        },
-      ),
-    );
+    const items = await this.hydrateDayExercises(exercises, {
+      allowVideo: hasActionableDecisions,
+      decisions,
+    });
     return {
       ...summary,
       meals,
@@ -869,5 +885,93 @@ export class ProgramEnrollmentService {
         failureCode: fitting.failureCode,
       },
     };
+  }
+
+  private async signExerciseThumbnail(
+    storageKey: string | null | undefined,
+  ): Promise<string | null> {
+    if (!storageKey) return null;
+    try {
+      const signed = await this.media.presignReadyKey(storageKey);
+      return signed.downloadUrl;
+    } catch {
+      return null;
+    }
+  }
+
+  private async hydrateDayExercises(
+    exercises: Array<Record<string, any>>,
+    options: {
+      allowVideo: boolean;
+      decisions?: Map<string, string>;
+    },
+  ) {
+    return Promise.all(
+      exercises.map(
+        async ({
+          videoMediaId,
+          videoMime,
+          videoSize,
+          videoStatus,
+          videoStorageKey,
+          videoTitle,
+          videoDurationSeconds,
+          videoWidth,
+          videoHeight,
+          videoThumbnailStorageKey,
+          ...exercise
+        }) => {
+          const restrictionStatus =
+            options.decisions?.get(exercise.id as string) ?? null;
+          const canPlayVideo = Boolean(
+            videoMediaId &&
+            videoStorageKey &&
+            options.allowVideo &&
+            restrictionStatus === 'NO_IDENTIFIED_CONFLICT',
+          );
+
+          const [thumbnailUrl, signedVideo] = await Promise.all([
+            this.signExerciseThumbnail(videoThumbnailStorageKey),
+            canPlayVideo
+              ? this.media
+                  .presignReadyKey(videoStorageKey)
+                  .catch((error: unknown) => {
+                    if (
+                      error instanceof ApiError &&
+                      error.code === 'STORAGE_NOT_CONFIGURED'
+                    ) {
+                      return null;
+                    }
+                    throw error;
+                  })
+              : Promise.resolve(null),
+          ]);
+
+          const video = signedVideo
+            ? {
+                id: videoMediaId,
+                mime: videoMime,
+                size: videoSize,
+                status: videoStatus,
+                ...(videoTitle ? { title: videoTitle } : {}),
+                ...(videoDurationSeconds != null
+                  ? { durationSeconds: Number(videoDurationSeconds) }
+                  : {}),
+                ...(videoWidth != null ? { width: Number(videoWidth) } : {}),
+                ...(videoHeight != null ? { height: Number(videoHeight) } : {}),
+                ...(thumbnailUrl ? { thumbnailUrl } : {}),
+                ...signedVideo,
+              }
+            : null;
+
+          return {
+            ...exercise,
+            restrictionStatus,
+            thumbnailUrl,
+            video,
+          };
+        },
+      ),
+    );
   }
 }
