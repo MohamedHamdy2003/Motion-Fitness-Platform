@@ -4,8 +4,10 @@ import { SEEDED_FAQ_ENTRIES, SEEDED_LEGAL_DOCUMENTS } from './support-content';
 export async function seedLookups(db: DataSource) {
   await db.transaction(async (m) => {
     for (const [code, label, order] of [
-      ['FAT_LOSS', 'Fat loss', 1],
-      ['STRENGTH_HYPERTROPHY', 'Strength & hypertrophy', 2],
+      ['FAT_LOSS', 'Lose Weight', 1],
+      ['STRENGTH_HYPERTROPHY', 'Build Muscle', 2],
+      ['GET_FIT_TONED', 'Get Fit & Toned', 3],
+      ['IMPROVE_ENDURANCE', 'Improve Endurance', 4],
     ] as const)
       await query(
         m,
@@ -110,7 +112,12 @@ export async function seedLookups(db: DataSource) {
       await query(
         m,
         `INSERT INTO legal_documents(id,type,version,locale,title,content,active)
-         VALUES($1,$2,$3,$4,$5,$6,true) ON CONFLICT(type,version,locale) DO NOTHING`,
+         SELECT $1,$2,$3,$4,$5,$6,
+                NOT EXISTS (
+                  SELECT 1 FROM legal_documents ld
+                  WHERE ld.type=$2 AND ld.locale=$4 AND ld.active
+                )
+         ON CONFLICT(type,version,locale) DO NOTHING`,
         [doc.id, doc.type, doc.version, doc.locale, doc.title, doc.content],
       );
   });

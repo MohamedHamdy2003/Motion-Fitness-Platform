@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Inject,
+  Optional,
   Param,
   Patch,
   Post,
@@ -22,6 +23,7 @@ import {
 } from '../../infrastructure/ai/rewriter.service';
 import * as dto from './profile.dto';
 import { ProfileService } from './profile.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 @Controller('me')
 @UseGuards(AuthGuard)
 export class ProfileController {
@@ -29,6 +31,9 @@ export class ProfileController {
     @Inject(ProfileService) private profiles: ProfileService,
     @Inject(RewriterService) private rewriter: RewriterService,
     @Inject(RateLimit) private rate: RateLimit,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private subscriptions?: SubscriptionsService,
   ) {}
   @Get() me(@Req() req: ApiRequest) {
     return this.profiles.me(req.principal.userId);
@@ -100,6 +105,7 @@ export class ProfileController {
     @Req() req: ApiRequest,
     @Body() b: unknown,
   ) {
+    await this.subscriptions?.assertActiveOrInitialAccess(req.principal.userId);
     const input = parse(rewriteInput, b);
     await this.rate.take('rewrite', req.principal.userId, 10, 60);
     await this.profiles.bodyArea(

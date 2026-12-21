@@ -23,10 +23,10 @@ export const SEEDED_FAQ_ENTRIES: SeededFaqEntry[] = [
     category: 'PROGRAMS',
     questionAr: 'كيف يتم اختيار برنامجي التدريبي والغذائي؟',
     answerAr:
-      'يحلل تطبيق Motion هدفك الأساسي، ومستوى لياقتك، وأيام تمرينك الأسبوعية في الجيم، وقياسات جسمك (الطول والوزن والوزن المستهدف) لمطابقتها تلقائياً مع أنسب برنامج تدريبي وغذائي منشور لمدة 12 أسبوعاً باستخدام قواعد مطابقة معتمدة ومدعومة بالذكاء الاصطناعي.',
+      'يحلل تطبيق Motion هدفك الأساسي، ومستوى لياقتك، وأيام تمرينك الأسبوعية في الجيم، وقياسات جسمك (الطول والوزن والوزن المستهدف) لمطابقتها تلقائياً مع أنسب برنامج تدريبي وغذائي منشور متعدّد الأسابيع (4 إلى 8 أسابيع أو أكثر) باستخدام قواعد مطابقة معتمدة ومدعومة بالذكاء الاصطناعي.',
     questionEn: 'How is my training and nutrition program selected?',
     answerEn:
-      'Motion evaluates your primary goal, fitness level, weekly gym training availability, and body metrics (height, current weight, and target weight) against published programs using an AI-assisted matching ruleset to assign the best-fitting 12-week training and nutrition program.',
+      'Motion evaluates your primary goal, fitness level, weekly gym training availability, and body metrics (height, current weight, and target weight) against published programs using an AI-assisted matching ruleset to assign the best-fitting multi-week (4 to 8+ week) training and nutrition program.',
     displayOrder: 1,
   },
   {
@@ -57,10 +57,10 @@ export const SEEDED_FAQ_ENTRIES: SeededFaqEntry[] = [
     category: 'NUTRITION',
     questionAr: 'كيف يحميني التطبيق من مسببات الحساسية والأطعمة غير المفضلة؟',
     answerAr:
-      'تتم مطابقة مسببات الحساسية المسجلة في ملفك الشخصي بشكل حتمي ومباشر مع مكونات كل طعام لإظهار تحذير واضح واستبعاد الأطعمة المتعارضة أو غير الموثّقة تلقائياً من قائمة البدائل. ومع ذلك، تبقى مسؤولاً عن مراجعة ملصقات ومكونات الطعام الفعلية قبل تناوله.',
+      'تتم مطابقة مسببات الحساسية المسجلة في ملفك الشخصي بشكل حتمي ومباشر مع مكونات كل طعام لإظهار تحذير واضح واستبعاد الأطعمة المتعارضة أو غير المفضلة تلقائياً من قائمة البدائل. ومع ذلك، تبقى مسؤولاً عن مراجعة ملصقات ومكونات الطعام الفعلية قبل تناوله.',
     questionEn: 'How does Motion handle food allergies and disliked foods?',
     answerEn:
-      'Your saved allergens are matched deterministically against every food’s verified ingredients to flag conflicts and automatically exclude allergens, disliked items, and unverified ingredients from swap alternatives. You should still always inspect real product labels and ingredients before eating.',
+      'Your saved allergens are matched deterministically against every food’s ingredients to flag conflicts and automatically exclude allergens and disliked items from swap alternatives. You should still always inspect real product labels and ingredients before eating.',
     displayOrder: 4,
   },
   {
@@ -127,7 +127,7 @@ Motion provides general gym workout programs, nutrition planning tools, hydratio
 • Participation in physical exercise carries inherent risks, and you assume full responsibility for your training decisions and execution.
 
 3. AI-Assisted Features & Food Allergen Safety
-Motion uses automated rules and artificial intelligence (including Google Gemini) to assist with rewriting injury notes for clarity, matching you to a suitable 12-week program, and screening daily exercises against reported injuries. Motion also uses deterministic ingredient-based matching to warn about reported food allergens and disliked foods.
+Motion uses automated rules and artificial intelligence (including Google Gemini) to assist with rewriting injury notes for clarity, matching you to a suitable multi-week gym program, and screening daily exercises against reported injuries. Motion also uses deterministic ingredient-based matching to warn about reported food allergens and disliked foods.
 • Safety screening and allergen flags rely strictly on the accuracy and completeness of the information you enter and on ingredient records in our catalog.
 • You remain solely responsible for verifying actual food labels, cross-contamination risks, and preparation ingredients before consuming any food, and for judging whether an exercise is safe for your body.
 
@@ -144,8 +144,10 @@ You agree not to:
 • Circumvent authentication, rate limits, or security controls.
 We reserve the right to suspend or terminate accounts that violate these Terms or threaten the security or integrity of the platform.
 
-6. Subscriptions, Payments & Third-Party App Stores
-Where paid plans or subscriptions are offered via the Apple App Store or Google Play Store, billing, renewal, cancellation, and refund terms are governed by the respective store’s terms and managed through your Apple ID or Google Play account settings. Deleting your Motion account does not automatically cancel an active Apple App Store or Google Play subscription.
+6. Free Trial, Subscriptions, Payments & Third-Party App Stores
+• 7-Day Free Trial: Eligible new Motion accounts receive a one-time 7-day free trial upon completing onboarding, with no payment card required during the trial period. Once the 7-day trial ends, continuing access to workouts, nutrition plans, and check-ins requires an active Motion Premium Monthly subscription. Each person/identity is eligible for only one free trial.
+• Auto-Renewing Monthly Subscription: Motion Premium Monthly is billed through your Apple App Store or Google Play Store account at the price shown in the app at purchase. Your subscription automatically renews each month unless canceled at least 24 hours before the end of the current billing period. Your store account is charged for renewal within 24 hours prior to the end of the current period.
+• Management, Cancellation & Refunds: You can manage or cancel your subscription at any time in your Apple ID or Google Play account settings. Billing, renewal, cancellation, and refund terms are governed by the respective store’s policies. Deleting your Motion account does not automatically cancel an active Apple App Store or Google Play subscription.
 
 7. Account Deletion & Termination
 You may stop using the Service and permanently delete your Motion account at any time from within the app (Settings → Delete Account). Account deletion immediately revokes active sessions and queues permanent erasure of your personal data as described in our Privacy Policy.
@@ -174,14 +176,15 @@ Motion ("Motion", "we", "our", or "us") respects your privacy and is committed t
 We collect only the data necessary to create your account, personalize your gym workout and nutrition plan, and track your progress:
 • Account & Authentication Data: Email address, securely hashed password (never stored in plain text), email verification / password reset codes, third-party sign-in identifiers (Google Sign-In or Sign in with Apple, if you choose them), and active session metadata.
 • Profile & Body Metrics: Full name, optional profile photo (avatar), phone number (optional), gender, date of birth (used to verify age eligibility over 18 and calculate fitness context), height, current weight, target weight, primary fitness goal, fitness level, weekly training days, preferred language, and timezone.
-• Health, Injury & Nutrition Preferences: Self-reported injury descriptions, affected body areas and severity, food allergies, and disliked foods/ingredients.
+• Health, Injury & Nutrition Preferences: Self-reported injury descriptions, affected body areas and side, food allergies, and disliked foods/ingredients.
+• Subscription & Entitlement Data: Free-trial status, subscription status, store platform (App Store or Google Play), renewal dates, and opaque store transaction identifiers synchronized through RevenueCat (we never receive or store your payment card number).
 • Activity, Workout & Nutrition Logs: Enrolled program schedule, completed workouts and exercise sets/weights, meal and food completion status, food/meal swaps, daily water intake, daily step counts, and periodic check-ins (weight logs, workout difficulty, nutrition adherence, and notes).
 • Device & Technical Data: Push notification device tokens (Firebase Cloud Messaging / Apple Push Notification service), device platform, app timezone header, and minimal security/request logs used to prevent abuse and diagnose technical errors.
 
 2. How We Use Your Information
 We use your information strictly to:
 • Authenticate your account, secure your sessions, and send transactional emails (verification and password reset OTPs);
-• Match you with a suitable 12-week training and nutrition program and personalize daily schedules to your local timezone;
+• Match you with a suitable multi-week training and nutrition program and personalize daily schedules to your local timezone;
 • Run daily exercise safety fitting against your active injuries and rewrite injury notes into clear structured descriptions;
 • Calculate scaled meal portions, show deterministic allergen and dislike warnings, and filter safe food/meal substitutions;
 • Track your workouts, meals, hydration, steps, and check-ins, and send reminders or notifications you enable;
@@ -195,7 +198,8 @@ We use your information strictly to:
 To operate the Service, we process limited data through carefully selected infrastructure and technology providers bound by confidentiality and data-protection obligations:
 • AI Processing (Google Gemini): When you use injury rewriting, program matching, or daily exercise safety fitting, relevant fitness metrics, injury details, and candidate program/exercise context are sent securely from our backend to Google Gemini solely to generate your personalization or safety assessment.
 • Cloud Infrastructure & Object Storage: Hosts our encrypted database and private access-controlled storage for profile avatars and exercise media.
-• Push Notifications (Firebase Cloud Messaging / APNs): Delivers workout, check-in, and hydration notifications to devices you register. You can disable push notifications at any time in your device OS settings or in-app settings.
+• Subscription Management (RevenueCat): Processes your opaque Motion user ID, app store purchase receipts, and subscription status events from Apple App Store and Google Play solely to verify and synchronize your Motion Premium entitlement across devices.
+• Push Notifications (Firebase Cloud Messaging / APNs): Delivers workout, trial-expiry, subscription, check-in, and hydration notifications to devices you register. You can disable push notifications at any time in your device OS settings or in-app settings.
 • Authentication & Email Delivery: Google or Apple authentication (only if you choose social sign-in) and transactional SMTP email delivery for security codes.
 • Legal Compliance: We may disclose information only if required by valid law, regulation, or binding legal process.
 
@@ -206,7 +210,7 @@ We protect your data using industry-standard technical and organizational safegu
 • We retain your personal data only for as long as your account remains active or as needed to provide the Service.
 • You can permanently delete your account and personal data directly inside the Motion app at any time via Settings → Delete Account.
 • Upon confirmation, all active sessions are immediately revoked, your account is locked for deletion, and our automated deletion workflow permanently erases your profile, health/injury records, workouts, nutrition logs, weight history, push tokens, and uploaded avatar files.
-• A temporary opaque deletion-status tracking record is kept for up to 30 days solely so you can verify completion, after which it is automatically purged.
+• A temporary opaque deletion-status tracking record is kept for up to 30 days solely so you can verify completion, after which it is automatically purged. We also retain a minimal one-way cryptographic hash (non-reversible) of previously trialed email/social identifiers solely to prevent repeated free-trial abuse.
 • Note on Store Subscriptions: Deleting your Motion account does not cancel paid subscriptions billed through the Apple App Store or Google Play; please cancel subscriptions directly in your Apple ID or Google Play account settings.
 
 7. Your Privacy Rights & Choices
@@ -244,7 +248,7 @@ const TERMS_AR = `الشروط والأحكام لتطبيق Motion
 • تنطوي التمارين البدنية بطبيعتها على مخاطر، وتتحمل وحدك المسؤولية الكاملة عن قراراتك التدريبية وطريقة أدائك للتمارين.
 
 3. الميزات المدعومة بالذكاء الاصطناعي وسلامة الحساسية الغذائية
-يستخدم تطبيق Motion قواعد آلية وتقنيات الذكاء الاصطناعي (بما في ذلك Google Gemini) للمساعدة في إعادة صياغة وصف الإصابات بوضوح، وترشيح البرنامج المناسب لمدة 12 أسبوعاً، وفحص التمارين اليومية مقابل الإصابات المسجلة. كما يعتمد التطبيق على مطابقة حتمية للمكونات لإظهار تحذيرات مسببات الحساسية والأطعمة غير المفضلة.
+يستخدم تطبيق Motion قواعد آلية وتقنيات الذكاء الاصطناعي (بما في ذلك Google Gemini) للمساعدة في إعادة صياغة وصف الإصابات بوضوح، وترشيح البرنامج التدريبي والغذائي المناسب متعدّد الأسابيع، وفحص التمارين اليومية مقابل الإصابات المسجلة. كما يعتمد التطبيق على مطابقة حتمية للمكونات لإظهار تحذيرات مسببات الحساسية والأطعمة غير المفضلة.
 • تعتمد نتائج الفحص وتحذيرات الحساسية كلياً على دقة واكتمال البيانات التي تدخلها وعلى بيانات المكونات المسجلة في النظام.
 • تبقى وحدك مسؤولاً عن مراجعة ملصقات ومكونات الأطعمة الفعلية واحتمالات التلوث المتبادل قبل تناول أي طعام، وعن تقييم مدى ملاءمة أي تمرين لحالتك الجسدية.
 
@@ -261,8 +265,10 @@ const TERMS_AR = `الشروط والأحكام لتطبيق Motion
 • محاولة تجاوز أنظمة الحماية أو حدود الاستخدام.
 نحتفظ بالحق في إيقاف أو إنهاء أي حساب يخالف هذه الشروط أو يهدد أمن وسلامة المنصة.
 
-6. الاشتراكات والمدفوعات ومتاجر التطبيقات
-في حال توفر خطط أو اشتراكات مدفوعة عبر Apple App Store أو Google Play، تخضع الفوترة والتجديد التلقائي والإلغاء والاسترداد لشروط المتجر المعني وتُدار مباشرةً من إعدادات حساب Apple ID أو Google Play الخاص بك. يُرجى ملاحظة أن حذف حساب Motion لا يلغي تلقائياً أي اشتراك نشط عبر App Store أو Google Play.
+6. التجربة المجانية والاشتراكات والمدفوعات ومتاجر التطبيقات
+• التجربة المجانية لمدة 7 أيام: يحصل المستخدم الجديد المؤهل على فترة تجربة مجانية لمرة واحدة لمدة 7 أيام فور إتمام الإعداد الأولي دون الحاجة لبطاقة دفع. بعد انتهاء الـ 7 أيام، يتطلب الاستمرار في الوصول للتمارين والخطط الغذائية والمتابعات الدورية اشتراكاً نشطاً في باقة Motion Premium الشهرية. يُمنح كل مستخدم/هوية تجربة مجانية واحدة فقط.
+• الاشتراك الشهري المتجدد تلقائياً: تُفرض رسوم اشتراك Motion Premium الشهري عبر حسابك في Apple App Store أو Google Play بالسعر المعروض داخل التطبيق وقت الشراء. يتجدد الاشتراك تلقائياً كل شهر ما لم يتم إلغاؤه قبل 24 ساعة على الأقل من نهاية فترة الفوترة الحالية، ويُخصم مبلغ التجديد خلال الـ 24 ساعة السابقة لنهاية الفترة الحالية.
+• الإدارة والإلغاء والاسترداد: يمكنك إدارة اشتراكك أو إلغاؤه في أي وقت من إعدادات حساب Apple ID أو Google Play الخاص بك، وتخضع الفوترة والتجديد والإلغاء والاسترداد لسياسات المتجر المعني. يُرجى ملاحظة أن حذف حساب Motion لا يلغي تلقائياً أي اشتراك نشط عبر App Store أو Google Play.
 
 7. حذف الحساب وإنهاء الاستخدام
 يمكنك التوقف عن استخدام الخدمة وحذف حسابك نهائياً في أي وقت من داخل التطبيق (الإعدادات ← حذف الحساب). يؤدي طلب الحذف إلى إبطال جميع الجلسات النشطة فوراً وتنفيذ مسح نهائي لبياناتك وفقاً لما هو موضح في سياسة الخصوصية.
@@ -291,14 +297,15 @@ const PRIVACY_AR = `سياسة الخصوصية لتطبيق Motion
 نجمع فقط البيانات اللازمة لإنشاء حسابك وتخصيص برنامجك التدريبي والغذائي ومتابعة تقدمك:
 • بيانات الحساب والمصادقة: البريد الإلكتروني، وكلمة المرور المشفرة (ولا تُحفظ أبداً كنص عادي)، ورموز التحقق واستعادة كلمة المرور، ومعرّفات تسجيل الدخول عبر Google أو Apple (في حال اختيارك لها)، وبيانات الجلسات النشطة.
 • بيانات الملف الشخصي وقياسات الجسم: الاسم، والصورة الشخصية (اختياري)، ورقم الهاتف (اختياري)، والنوع، وتاريخ الميلاد (للتحقق من الأهلية العمرية فوق 18 عاماً وضبط سياق البرنامج)، والطول، والوزن الحالي، والوزن المستهدف، والهدف الأساسي، ومستوى اللياقة، وأيام التدريب الأسبوعية، واللغة المفضلة، والمنطقة الزمنية.
-• البيانات الصحية والإصابات والتفضيلات الغذائية: أوصاف الإصابات المسجلة ومناطق الجسم المتأثرة ودرجة الشدة، ومسببات الحساسية الغذائية، والأطعمة والمكونات غير المفضلة.
+• البيانات الصحية والإصابات والتفضيلات الغذائية: أوصاف الإصابات المسجلة ومناطق الجسم المتأثرة والجانب المصاب، ومسببات الحساسية الغذائية، والأطعمة والمكونات غير المفضلة.
+• بيانات الاشتراك والصلاحيات: حالة التجربة المجانية، وحالة اشتراك Motion Premium، ومتجر الدفع (App Store أو Google Play)، وتواريخ التجديد والانتهاء، ومعرّفات المعاملات المجهّلة عبر RevenueCat (لا نستلم ولا نخزّن بيانات بطاقتك البنكية أبداً).
 • سجلات النشاط والتدريب والتغذية: جدول البرنامج المسجل، والتمارين والمجموعات والأوزان المكتملة، وإتمام الوجبات وتبديلات الأطعمة والوجبات، وشرب المياه اليومي، وعدد الخطوات اليومية، والمتابعات الدورية (الوزن، صعوبة التمرين، الالتزام الغذائي، والملاحظات).
 • البيانات التقنية وبيانات الجهاز: رموز إشعارات الجهاز (Firebase Cloud Messaging / APNs)، ومنصة الجهاز، والمنطقة الزمنية، وسجلات الأمان والتشخيص المحدودة لمنع إساءة الاستخدام وإصلاح الأعطال.
 
 2. كيفية استخدام بياناتك
 نستخدم بياناتك حصرياً للأغراض التالية:
 • مصادقة حسابك وتأمين جلساتك وإرسال رسائل التحقق واستعادة كلمة المرور؛
-• ترشيح برنامج تدريبي وغذائي مناسب لمدة 12 أسبوعاً وتنظيم الجداول اليومية وفق منطقتك الزمنية؛
+• ترشيح برنامج تدريبي وغذائي مناسب متعدّد الأسابيع وتنظيم الجداول اليومية وفق منطقتك الزمنية؛
 • تنفيذ الفحص اليومي لملاءمة التمارين مع إصاباتك النشطة وإعادة صياغة وصف الإصابة بوضوح؛
 • حساب حصص الوجبات وبدائل التبادل الغذائي وإظهار تحذيرات الحساسية والأطعمة غير المفضلة بشكل حتمي؛
 • تتبع تقدمك في التمارين والوجبات والمياه والخطوات والمتابعات الدورية، وإرسال الإشعارات والتذكيرات التي تفعّلها؛
@@ -312,7 +319,8 @@ const PRIVACY_AR = `سياسة الخصوصية لتطبيق Motion
 لتشغيل الخدمة بكفاءة، نعالج بيانات محددة عبر مزودي بنية تحتية وتقنية موثوقين وملتزمين بمعايير السرية وحماية البيانات:
 • المعالجة بالذكاء الاصطناعي (Google Gemini): عند استخدام إعادة صياغة الإصابة أو مطابقة البرنامج أو فحص أمان التمارين اليومية، تُرسل بيانات اللياقة والإصابة وسياق البرامج/التمارين بشكل مشفر من خادمنا إلى Google Gemini حصرياً لتوليد التخصيص أو تقييم الأمان المطلوب.
 • الاستضافة والتخزين السحابي: لاستضافة قاعدة البيانات المشفرة ومساحة التخزين الخاصة المحمية لصورتك الشخصية ووسائط التمارين.
-• الإشعارات الفورية (Firebase Cloud Messaging / APNs): لإرسال إشعارات التمارين والمتابعات وتذكيرات المياه إلى الأجهزة المسجلة. يمكنك إيقاف الإشعارات في أي وقت من إعدادات التطبيق أو إعدادات جهازك.
+• إدارة الاشتراكات (RevenueCat): تعالج معرّف حسابك الداخلي في Motion وإيصالات الشراء وأحداث حالة الاشتراك من Apple App Store و Google Play حصرياً للتحقق من صلاحية اشتراك Motion Premium ومزامنتها عبر أجهزتك.
+• الإشعارات الفورية (Firebase Cloud Messaging / APNs): لإرسال إشعارات التمارين وانتهاء التجربة المجانية والاشتراك والمتابعات وتذكيرات المياه إلى الأجهزة المسجلة. يمكنك إيقاف الإشعارات في أي وقت من إعدادات التطبيق أو إعدادات جهازك.
 • المصادقة والبريد الإلكتروني: خدمات Google أو Apple للدخول الاجتماعي (فقط عند اختيارك لها) وخدمة إرسال رسائل البريد الإلكتروني لرموز التحقق.
 • الامتثال القانوني: قد نفصح عن بيانات محددة فقط إذا تطلب ذلك قانون نافذ أو أمر قضائي ملزم.
 
@@ -323,7 +331,7 @@ const PRIVACY_AR = `سياسة الخصوصية لتطبيق Motion
 • نحتفظ ببياناتك الشخصية فقط طوال فترة نشاط حسابك أو بالقدر اللازم لتقديم الخدمة.
 • يمكنك حذف حسابك وبياناتك الشخصية نهائياً في أي وقت مباشرةً من داخل تطبيق Motion عبر: الإعدادات ← حذف الحساب.
 • بمجرد تأكيد الطلب، يتم إبطال جميع الجلسات النشطة فوراً وتنفيذ عملية حذف آلية دائمة تمسح بيانات ملفك الشخصي وإصاباتك وتمارينك وسجلات التغذية والوزن ورموز الإشعارات وصورتك الشخصية.
-• يُحتفظ مؤقتاً برمز تتبع غير تعريفي لحالة الحذف لمدة أقصاها 30 يوماً لتمكينك من التحقق من اكتمال الحذف، ثم يُمسح تلقائياً بعد انتهاء المدة.
+• يُحتفظ مؤقتاً برمز تتبع غير تعريفي لحالة الحذف لمدة أقصاها 30 يوماً لتمكينك من التحقق من اكتمال الحذف، ثم يُمسح تلقائياً بعد انتهاء المدة. كما نحتفظ ببصمة مشفّرة أحادية الاتجاه (غير قابلة للعكس) لمعرّفات الحسابات التي استخدمت التجربة المجانية حصرياً لمنع تكرار استغلال الفترة المجانية.
 • ملاحظة حول اشتراكات المتاجر: حذف حسابك في Motion لا يلغي الاشتراكات المدفوعة عبر Apple App Store أو Google Play؛ يُرجى إلغاؤها مباشرةً من إعدادات حساب Apple ID أو Google Play.
 
 7. حقوقك وخياراتك في الخصوصية

@@ -438,7 +438,24 @@ export class ProgramService {
            pe.program_version_id,
            pe.starts_on,
            pe.ended_at,
+           COALESCE(up.timezone, pe.timezone) AS tz,
            (now() AT TIME ZONE COALESCE(up.timezone, pe.timezone))::date AS local_today,
+           COALESCE(vm.month_count, 0) AS month_count,
+           (SELECT count(*)::int FROM completed_training_months cm WHERE cm.enrollment_id = pe.id) AS completed_months,
+           EXISTS (
+             SELECT 1 FROM scheduled_days sd
+             WHERE sd.enrollment_id = pe.id AND sd.status = 'SCHEDULED'
+           ) AS has_remaining_scheduled,
+           GREATEST(
+             COALESCE(vm.month_count, 0) -
+             (SELECT count(DISTINCT mp.id)::int
+              FROM scheduled_days sd
+              JOIN plan_days pd ON pd.id = sd.plan_day_id
+              JOIN plan_weeks pw ON pw.id = pd.week_id
+              JOIN monthly_plans mp ON mp.id = pw.monthly_plan_id
+              WHERE sd.enrollment_id = pe.id),
+             0
+           ) AS unscheduled_months,
            GREATEST(
              (pe.starts_on + GREATEST(npv.duration_days - 1, 0)),
              (
@@ -465,19 +482,35 @@ export class ProgramService {
          WHERE pe.program_version_id = ANY($1::uuid[])
        ),
        active_bounds AS (
-         SELECT *
+         SELECT
+           *,
+           GREATEST(expected_end_date, local_today + unscheduled_months * 28) AS effective_end_date
          FROM enrollment_bounds
          WHERE ended_at IS NULL
-           AND expected_end_date >= local_today
+           AND (
+             expected_end_date >= local_today
+             OR (month_count > 0 AND completed_months < month_count)
+             OR has_remaining_scheduled
+           )
        )
        SELECT
          eb.program_version_id,
          count(eb.id)::int AS total_enrollments,
          count(ab.id)::int AS active_enrollments,
          to_char(MAX(ab.starts_on), 'YYYY-MM-DD') AS latest_enrollment_starts_on,
-         to_char(MAX(ab.expected_end_date), 'YYYY-MM-DD') AS latest_enrollment_ends_on,
-         to_char((MAX(ab.expected_end_date) + 1), 'YYYY-MM-DD') AS earliest_deletable_on,
-         MAX(GREATEST(1, (ab.expected_end_date - ab.local_today + 1)::int)) AS days_remaining
+         to_char(MAX(ab.effective_end_date), 'YYYY-MM-DD') AS latest_enrollment_ends_on,
+         to_char(
+           (
+             (MAX(((ab.effective_end_date + 1)::timestamp AT TIME ZONE ab.tz)) AT TIME ZONE 'UTC')::date +
+             CASE
+               WHEN (MAX(((ab.effective_end_date + 1)::timestamp AT TIME ZONE ab.tz)) AT TIME ZONE 'UTC')::time > time '00:00:00'
+               THEN 1
+               ELSE 0
+             END
+           ),
+           'YYYY-MM-DD'
+         ) AS earliest_deletable_on,
+         MAX(GREATEST(1, (ab.effective_end_date - ab.local_today + 1)::int)) AS days_remaining
        FROM enrollment_bounds eb
        LEFT JOIN active_bounds ab ON ab.id = eb.id
        GROUP BY eb.program_version_id`,
@@ -1067,6 +1100,8 @@ export class ProgramService {
     const [version] = await query(
       this.db,
       `SELECT pv.title,pv.description,pv.primary_goal AS "primaryGoal",
+              ARRAY(SELECT primary_goal_code FROM program_version_supported_goals WHERE program_version_id=pv.id ORDER BY primary_goal_code) AS "supportedGoals",
+              pv.ideal_level AS "idealLevel",
               pv.training_days_per_week AS "trainingDaysPerWeek",
               pv.intended_audience AS "intendedAudience",
               ARRAY(SELECT fitness_level_code FROM program_version_supported_levels WHERE program_version_id=pv.id ORDER BY fitness_level_code) AS "supportedLevels"

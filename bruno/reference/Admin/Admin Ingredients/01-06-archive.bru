@@ -5,7 +5,7 @@ meta {
 }
 
 delete {
-  url: {{baseUrl}}/admin/ingredients/{{contentId}}
+  url: {{baseUrl}}/admin/ingredients/{{ingredientId}}
   body: json
   auth: bearer
 }
@@ -26,6 +26,6 @@ tests {
 
 docs {
   Contract version: v1 / 0.4.0.
-  See Swagger UI (/api/v1/docs) for response shapes and error codes.
+  Safely deletes an ingredient (HARD delete when unreferenced, SOFT delete if referenced only by retired food history; returns 409 INGREDIENT_IN_USE if used by active foods).
   Never commit populated credentials or runtime tokens.
 }

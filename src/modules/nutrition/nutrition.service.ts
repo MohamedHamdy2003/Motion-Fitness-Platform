@@ -1023,9 +1023,6 @@ export class UserNutritionService {
        WHERE fem.group_version_id=$1
          AND fem.id <> $2
          AND fgv.status='PUBLISHED'
-         AND fgv.deleted_at IS NULL
-         AND NOT fg.archived
-         AND fg.deleted_at IS NULL
          AND fv.status='PUBLISHED'
          AND fv.deleted_at IS NULL
          AND NOT f.archived
@@ -1299,7 +1296,11 @@ export class UserNutritionService {
           foodVersionId: row.foodVersionId,
           foodTitle: food.foodTitle,
           foodDescription: food.foodDescription,
+          preparation: food.preparation,
+          preparationState: food.preparationState,
+          prepMinutes: food.prepMinutes,
           exchangeUnits: Number(row.exchangeUnits),
+          portionGPerUnit: Number(row.portionGPerUnit),
           portionG,
           displayPortion: row.displayPortion,
           nutrients: this.computeItemNutrients(food, portionG),

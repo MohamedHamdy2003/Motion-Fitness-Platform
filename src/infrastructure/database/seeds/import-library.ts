@@ -111,13 +111,13 @@ export async function importLibrary(db: DataSource, path: string) {
         throw Error('Unknown allergen');
       await query(
         m,
-        `INSERT INTO food_reference_items(id,name,kind,description) VALUES($1,$2,'INGREDIENT',$3)`,
-        [item.id, ...Object.values(foodDisplay(c.title, c.description))],
+        `INSERT INTO food_reference_items(id,name,kind,description) VALUES($1,$2,'INGREDIENT',NULL)`,
+        [item.id, foodDisplay(c.title).name],
       );
       await query(
         m,
-        `INSERT INTO ingredients(id,slug,title,dietary_tags,verification_status) VALUES($1,$2,$3,$4,$5)`,
-        [item.id, item.slug, c.title, c.dietaryTags, c.verificationStatus],
+        `INSERT INTO ingredients(id,slug,title,dietary_tags,verification_status) VALUES($1,$2,$3,$4,'VERIFIED')`,
+        [item.id, item.slug, c.title, c.dietaryTags],
       );
       for (const code of codes)
         await query(m, `INSERT INTO ingredient_allergens VALUES($1,$2)`, [
@@ -145,7 +145,9 @@ export async function importLibrary(db: DataSource, path: string) {
           item.id,
           item.slug,
         ]);
-        await service.insertVersion(m, kind, item.id, 1, item.content);
+        await service.insertVersion(m, kind, item.id, 1, item.content, {
+          publish: kind === 'foods',
+        });
       }
     const memberIds = new Map<string, string>();
     for (const section of data.foodSections) {

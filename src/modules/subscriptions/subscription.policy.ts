@@ -42,16 +42,19 @@ export interface UserSubscriptionRow {
   canceled_at: string | Date | null;
   billing_issue_detected_at: string | Date | null;
   last_synced_at: string | Date | null;
+  last_event_occurred_at?: string | Date | null;
 }
 
 export interface SubscriptionPlanConfig {
   entitlementId: string;
   monthlyProductId: string;
   trialDays: number;
+  enforcementEnabled?: boolean;
 }
 
 export interface SubscriptionSummary {
   status: SubscriptionStatus;
+  enforcementEnabled: boolean;
   hasAccess: boolean;
   isTrial: boolean;
   isPremium: boolean;
@@ -104,6 +107,7 @@ export interface RevenueCatParsedWebhookEvent {
   transferredFrom: string[];
   transferredTo: string[];
   productId: string | null;
+  newProductId: string | null;
   entitlementIds: string[];
   store: SubscriptionStore | null;
   purchasedAt: Date | null;
@@ -138,11 +142,6 @@ export function toDateOrNull(value: unknown): Date | null {
     return Number.isNaN(d.getTime()) ? null : d;
   }
   return null;
-}
-
-export function toIsoOrNull(value: unknown): string | null {
-  const date = toDateOrNull(value);
-  return date ? date.toISOString() : null;
 }
 
 export function normalizeStore(raw: unknown): SubscriptionStore | null {
@@ -206,10 +205,13 @@ export function evaluateSubscriptionAccess(
     trialDays: config.trialDays,
   };
 
+  const enforcementEnabled = config.enforcementEnabled ?? true;
+
   if (!row) {
     return {
       status: 'NONE',
-      hasAccess: false,
+      enforcementEnabled,
+      hasAccess: !enforcementEnabled,
       isTrial: false,
       isPremium: false,
       trialEligible: config.trialDays > 0,
@@ -293,10 +295,11 @@ export function evaluateSubscriptionAccess(
   const isTrial = effectiveStatus === 'TRIALING';
   const isPremium =
     effectiveStatus === 'ACTIVE' || effectiveStatus === 'GRACE_PERIOD';
-  const hasAccess = isTrial || isPremium;
+  const hasEntitlementAccess = isTrial || isPremium;
+  const hasAccess = !enforcementEnabled || hasEntitlementAccess;
 
   const daysRemaining =
-    hasAccess && activeExpiry
+    hasEntitlementAccess && activeExpiry
       ? Math.max(1, Math.ceil((activeExpiry.getTime() - nowMs) / DAY_MS))
       : 0;
 
@@ -306,10 +309,16 @@ export function evaluateSubscriptionAccess(
 
   return {
     status: effectiveStatus,
+    enforcementEnabled,
     hasAccess,
     isTrial,
     isPremium,
-    trialEligible: !trialUsed && !isPremium && config.trialDays > 0,
+    trialEligible:
+      !trialUsed &&
+      !isPremium &&
+      row.provider === 'NONE' &&
+      row.status === 'NONE' &&
+      config.trialDays > 0,
     trialUsed,
     provider: row.provider,
     plan: basePlan,
@@ -321,7 +330,8 @@ export function evaluateSubscriptionAccess(
     gracePeriodEndsAt: graceEndsAt?.toISOString() ?? null,
     expiresAt: activeExpiry?.toISOString() ?? null,
     daysRemaining,
-    willRenew: hasAccess && isPremium ? Boolean(row.will_renew) : false,
+    willRenew:
+      hasEntitlementAccess && isPremium ? Boolean(row.will_renew) : false,
     canceledAt: canceledAt?.toISOString() ?? null,
     billingIssue,
     managementUrl: managementUrlForStore(row.store),
@@ -402,8 +412,11 @@ export function parseRevenueCatSubscriber(
   const nowMs = now.getTime();
   let status: SubscriptionStatus;
   let willRenew = false;
+  const isRefundCurrent =
+    Boolean(refundedAt) &&
+    (!purchaseDate || refundedAt!.getTime() >= purchaseDate.getTime());
 
-  if (refundedAt) {
+  if (isRefundCurrent) {
     status = 'REVOKED';
     willRenew = false;
   } else if (expiresDate && expiresDate.getTime() > nowMs) {
@@ -428,10 +441,10 @@ export function parseRevenueCatSubscriber(
     store,
     storeOriginalTransactionId: storeTx,
     currentPeriodStartsAt: purchaseDate,
-    currentPeriodEndsAt: refundedAt ?? expiresDate,
+    currentPeriodEndsAt: isRefundCurrent ? refundedAt : expiresDate,
     gracePeriodEndsAt: graceExpiresDate,
     willRenew,
-    canceledAt: refundedAt ?? unsubscribeDetectedAt,
+    canceledAt: isRefundCurrent ? refundedAt : unsubscribeDetectedAt,
     billingIssueDetectedAt,
   };
 }
@@ -443,10 +456,11 @@ const revenueCatWebhookSchema = z.object({
     type: z.string().trim().min(1).max(80),
     app_user_id: z.string().nullable().optional(),
     original_app_user_id: z.string().nullable().optional(),
-    aliases: z.array(z.string()).optional(),
-    transferred_from: z.array(z.string()).optional(),
-    transferred_to: z.array(z.string()).optional(),
+    aliases: z.array(z.string()).nullable().optional(),
+    transferred_from: z.array(z.string()).nullable().optional(),
+    transferred_to: z.array(z.string()).nullable().optional(),
     product_id: z.string().nullable().optional(),
+    new_product_id: z.string().nullable().optional(),
     entitlement_id: z.string().nullable().optional(),
     entitlement_ids: z.array(z.string()).nullable().optional(),
     store: z.string().nullable().optional(),
@@ -463,6 +477,7 @@ const revenueCatWebhookSchema = z.object({
 export function parseRevenueCatWebhookEvent(
   body: unknown,
   configuredEntitlementId: string,
+  configuredMonthlyProductId?: string,
 ): RevenueCatParsedWebhookEvent | null {
   const parsed = revenueCatWebhookSchema.safeParse(body);
   if (!parsed.success) return null;
@@ -480,9 +495,13 @@ export function parseRevenueCatWebhookEvent(
   );
 
   const productId = ev.product_id?.trim() || null;
+  const newProductId = ev.new_product_id?.trim() || null;
   const matchesConfiguredEntitlement =
-    entitlementIds.length === 0 ||
-    entitlementIds.includes(configuredEntitlementId);
+    entitlementIds.includes(configuredEntitlementId) ||
+    (entitlementIds.length === 0 &&
+      Boolean(configuredMonthlyProductId) &&
+      (productId === configuredMonthlyProductId ||
+        newProductId === configuredMonthlyProductId));
 
   return {
     id: ev.id,
@@ -497,6 +516,7 @@ export function parseRevenueCatWebhookEvent(
       .map((v) => v.trim())
       .filter(Boolean),
     productId,
+    newProductId,
     entitlementIds,
     store: normalizeStore(ev.store),
     purchasedAt: toDateOrNull(ev.purchased_at_ms),

@@ -8,7 +8,7 @@ export class ProgramEligibilityPolicy {
   ): Promise<Candidate[]> {
     return query(
       db,
-      `SELECT v.id,v.nutrition_plan_version_id AS "nutritionPlanVersionId",v.title,v.description,v.primary_goal AS "primaryGoal",v.training_days_per_week AS "trainingDaysPerWeek",v.intended_audience AS "intendedAudience",ARRAY(SELECT fitness_level_code FROM program_version_supported_levels WHERE program_version_id=v.id ORDER BY fitness_level_code) AS "supportedLevels",h.structured_hints AS "approvedHints"
+      `SELECT v.id,v.nutrition_plan_version_id AS "nutritionPlanVersionId",v.title,v.description,v.primary_goal AS "primaryGoal",ARRAY(SELECT primary_goal_code FROM program_version_supported_goals WHERE program_version_id=v.id ORDER BY primary_goal_code) AS "supportedGoals",v.ideal_level AS "idealLevel",v.training_days_per_week AS "trainingDaysPerWeek",v.intended_audience AS "intendedAudience",ARRAY(SELECT fitness_level_code FROM program_version_supported_levels WHERE program_version_id=v.id ORDER BY fitness_level_code) AS "supportedLevels",h.structured_hints AS "approvedHints"
  FROM program_versions v JOIN programs pg ON pg.id=v.program_id AND NOT pg.archived AND pg.deleted_at IS NULL JOIN nutrition_plan_versions n ON n.id=v.nutrition_plan_version_id AND n.status='PUBLISHED'
  LEFT JOIN program_hint_versions h ON h.id=v.approved_hint_version_id AND h.status='APPROVED'
  WHERE v.deleted_at IS NULL AND v.status='PUBLISHED'

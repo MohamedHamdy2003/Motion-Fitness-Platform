@@ -614,8 +614,11 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
             {[
               ['', 'كل الاشتراكات'],
               ['ACTIVE', 'Premium'],
+              ['GRACE_PERIOD', 'فترة سماح'],
               ['TRIALING', 'تجربة مجانية'],
               ['EXPIRED', 'منتهي'],
+              ['REVOKED', 'ملغي / مسترد'],
+              ['NONE', 'غير مشترك'],
             ].map(([val, label]) => (
               <button
                 key={val}

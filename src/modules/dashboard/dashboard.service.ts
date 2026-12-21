@@ -61,34 +61,45 @@ export class DashboardService {
     );
     if (!profileRow) throw new ApiError('NOT_FOUND', 404);
     const date = requestedDate ?? profileRow.today;
-    const [program, months, activity, checkInStatus, unreadRow, subscription] =
-      await Promise.all([
-        this.enrollment.current(userId, overrideTimezone),
-        this.enrollment.months(userId),
-        this.activity.daily(userId, date, overrideTimezone).catch((error) => {
-          if (
-            error instanceof ApiError &&
-            error.code === 'ACTIVITY_DATE_IN_FUTURE'
-          ) {
-            return null;
-          }
-          throw error;
-        }),
-        this.computeCheckInStatus(this.db, userId, profileRow.today),
-        query(
-          this.db,
-          `SELECT count(*) FILTER (WHERE read_at IS NULL)::integer AS "unreadCount"
-           FROM notifications WHERE user_id=$1`,
-          [userId],
-        ),
-        this.subscriptions
-          ? this.subscriptions.getSummary(userId)
-          : Promise.resolve(null),
-      ]);
+    const [
+      program,
+      months,
+      activity,
+      checkInStatus,
+      unreadRow,
+      subscription,
+      isAdmin,
+    ] = await Promise.all([
+      this.enrollment.current(userId, overrideTimezone),
+      this.enrollment.months(userId),
+      this.activity.daily(userId, date, overrideTimezone).catch((error) => {
+        if (
+          error instanceof ApiError &&
+          error.code === 'ACTIVITY_DATE_IN_FUTURE'
+        ) {
+          return null;
+        }
+        throw error;
+      }),
+      this.computeCheckInStatus(this.db, userId, profileRow.today),
+      query(
+        this.db,
+        `SELECT count(*) FILTER (WHERE read_at IS NULL)::integer AS "unreadCount"
+         FROM notifications WHERE user_id=$1`,
+        [userId],
+      ),
+      this.subscriptions
+        ? this.subscriptions.getSummary(userId)
+        : Promise.resolve(null),
+      this.subscriptions
+        ? this.subscriptions.isAdminUser(userId)
+        : Promise.resolve(false),
+    ]);
 
     let todayWorkout = null;
     let todayNutrition = null;
     const allowProgramContent =
+      isAdmin ||
       !subscription ||
       subscription.hasAccess ||
       environment().SUBSCRIPTION_ENFORCEMENT_ENABLED !== 'true';
@@ -240,8 +251,10 @@ export class DashboardService {
                 coalesce(sum(l.actual_reps) FILTER (WHERE l.status='COMPLETED'),0)::integer AS "recordedReps"
          FROM workout_sessions s
          JOIN scheduled_days sd ON sd.id=s.scheduled_day_id
+         JOIN program_enrollments e ON e.id=sd.enrollment_id
          LEFT JOIN workout_set_logs l ON l.session_id=s.id
          WHERE s.user_id=$1
+           AND e.ended_at IS NULL
            AND s.status <> 'ABANDONED'
            AND sd.local_date BETWEEN $2::date AND $3::date`,
         [userId, from, to],
@@ -490,16 +503,19 @@ export class DashboardService {
       );
       if (!user) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
 
+      // Anchor check-in dates to the user's persisted profile timezone to prevent
+      // client X-Timezone spoofing of the 3-day check-in cadence.
+      void overrideTimezone;
       const [profileRow] = await query(
         manager,
         `SELECT weight_kg AS "previousWeightKg", target_weight_kg AS "targetWeightKg",
                 primary_goal AS "primaryGoal",
-                COALESCE($2::text, timezone) AS timezone,
-                (now() AT TIME ZONE COALESCE($2::text, timezone))::date::text AS today,
-                ((now() AT TIME ZONE COALESCE($2::text, timezone))::date + 3)::text AS "nextCheckInDate",
-                ((now() AT TIME ZONE COALESCE($2::text, timezone))::date - 2)::text AS "windowStart"
+                timezone,
+                (now() AT TIME ZONE timezone)::date::text AS today,
+                ((now() AT TIME ZONE timezone)::date + 3)::text AS "nextCheckInDate",
+                ((now() AT TIME ZONE timezone)::date - 2)::text AS "windowStart"
          FROM user_profiles WHERE user_id=$1 FOR UPDATE`,
-        [userId, overrideTimezone ?? null],
+        [userId],
       );
       if (!profileRow) throw new ApiError('NOT_FOUND', 404);
 
@@ -510,6 +526,15 @@ export class DashboardService {
       );
       if (existingToday) {
         throw new ApiError('CHECK_IN_ALREADY_SUBMITTED', 409);
+      }
+
+      const currentCadence = await this.computeCheckInStatus(
+        manager,
+        userId,
+        profileRow.today,
+      );
+      if (currentCadence.status === 'UPCOMING') {
+        throw new ApiError('CHECK_IN_NOT_DUE', 409, undefined, currentCadence);
       }
 
       const [enrollmentRow] = await query(

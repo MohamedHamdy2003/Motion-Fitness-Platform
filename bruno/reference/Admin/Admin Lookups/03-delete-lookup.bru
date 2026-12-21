@@ -20,5 +20,5 @@ tests {
 }
 
 docs {
-  Admin only. Set lookupTable to genders, primary-goals, fitness-levels, allergens or body-areas-injuries, and lookupCode to the value's code. Soft-deletes the lookup value by setting active=false. Existing profiles/program references are retained, but new requests cannot select the inactive code. Roles are fixed and cannot be modified through admin lookup endpoints.
+  Admin only. Set lookupTable to genders, primary-goals, fitness-levels, allergens or body-areas-injuries, and lookupCode to the value's code. For allergens, permanently deletes the allergen when unreferenced (returns 409 LOOKUP_VALUE_IN_USE if linked to active ingredients or user profiles). For other tables, deactivates by setting active=false. Roles cannot be modified.
 }

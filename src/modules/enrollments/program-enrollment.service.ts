@@ -98,8 +98,13 @@ export class ProgramEnrollmentService {
     runId: string,
     programVersionId: string,
     triggerReason: ReonboardingMode = 'INITIAL',
+    runCreatedAt?: Date,
   ): Promise<PushNotificationPayload | null> {
-    const active = await loadActiveEnrollmentContext(manager, userId);
+    const active = await loadActiveEnrollmentContext(
+      manager,
+      userId,
+      runCreatedAt,
+    );
     if (!active) {
       const { notification } = await this.createEnrollment(
         manager,
@@ -209,8 +214,8 @@ export class ProgramEnrollmentService {
   }> {
     const [enrollment] = await query(
       manager,
-      `INSERT INTO program_enrollments(id,user_id,recommendation_run_id,program_version_id,starts_on,timezone,training_weekdays,origin)
-       SELECT $1,p.user_id,r.id,pv.id,(now() AT TIME ZONE p.timezone)::date,p.timezone,p.training_weekdays,$5
+      `INSERT INTO program_enrollments(id,user_id,recommendation_run_id,program_version_id,starts_on,timezone,initial_timezone,training_weekdays,origin)
+       SELECT $1,p.user_id,r.id,pv.id,(now() AT TIME ZONE p.timezone)::date,p.timezone,p.timezone,p.training_weekdays,$5
        FROM user_profiles p
        JOIN recommendation_runs r ON r.id=$3 AND r.user_id=p.user_id AND r.kind='USER' AND r.status='MATCH'
        JOIN program_versions pv ON pv.id=$4 AND r.decision->>'selectedProgramVersionId'=pv.id::text AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL
@@ -256,6 +261,7 @@ export class ProgramEnrollmentService {
         [userId],
       );
       if (!user) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
+      await this.subscriptions?.assertActiveOrInitialAccess(userId, manager);
 
       const active = await loadActiveEnrollmentContext(manager, userId);
       if (active?.recommendationRunId === recommendationRunId) {
@@ -345,7 +351,11 @@ export class ProgramEnrollmentService {
   }
 
   // The caller holds the user lock around the final workout resolution.
-  async scheduleNextMonth(manager: EntityManager, userId: string) {
+  async scheduleNextMonth(
+    manager: EntityManager,
+    userId: string,
+    overrideTimezone?: string,
+  ) {
     const [month] = await query(
       manager,
       `SELECT e.id AS enrollment_id,current_month.id AS monthly_plan_id,next_month.position,
@@ -359,13 +369,13 @@ export class ProgramEnrollmentService {
        LEFT JOIN monthly_plans next_month ON next_month.program_version_id=e.program_version_id AND next_month.position=current_month.position+1
        JOIN LATERAL (
          SELECT count(*) FILTER (WHERE sd.status='SCHEDULED') AS remaining,
-                max((sd.resolved_at AT TIME ZONE COALESCE(up.timezone, e.timezone))::date) AS resolved_date
+                max((sd.resolved_at AT TIME ZONE COALESCE($2::text, up.timezone, e.timezone))::date) AS resolved_date
          FROM scheduled_days sd JOIN plan_days pd ON pd.id=sd.plan_day_id
          JOIN plan_weeks pw ON pw.id=pd.week_id
          WHERE sd.enrollment_id=e.id AND pw.monthly_plan_id=current_month.id AND pd.kind='TRAINING'
        ) resolution ON resolution.remaining=0
        WHERE e.user_id=$1 AND e.ended_at IS NULL`,
-      [userId],
+      [userId, overrideTimezone ?? null],
     );
     if (!month) return;
 
@@ -530,20 +540,31 @@ export class ProgramEnrollmentService {
          WHERE e.user_id=$1 AND e.ended_at IS NULL`,
         [userId, overrideTimezone ?? null],
       ),
-      loadActiveEnrollmentContext(manager, userId, overrideTimezone),
+      loadActiveEnrollmentContext(manager, userId),
       query(
         manager,
-        `SELECT r.id,r.status,r.failure_code,r.decision->>'selectedProgramVersionId' AS "selectedProgramVersionId",
+        `WITH latest_run AS (
+           SELECT r.id, r.user_id, r.status, r.failure_code,
+                  r.decision->>'selectedProgramVersionId' AS selected_pv_text
+           FROM recommendation_runs r
+           WHERE r.user_id=$1 AND r.kind='USER'
+           ORDER BY r.created_at DESC, r.id DESC
+           LIMIT 1
+         )
+         SELECT r.id, r.status, r.failure_code,
+                r.selected_pv_text AS "selectedProgramVersionId",
                 pv.title AS "selectedProgramTitle",
                 (pv.id IS NOT NULL AND pv.status='PUBLISHED' AND pv.deleted_at IS NULL
                   AND pg.id IS NOT NULL AND NOT pg.archived AND pg.deleted_at IS NULL
                   AND (up.training_weekdays IS NULL OR cardinality(up.training_weekdays) = pv.training_days_per_week)) AS "targetEligible"
-         FROM recommendation_runs r
+         FROM latest_run r
          LEFT JOIN user_profiles up ON up.user_id=r.user_id
-         LEFT JOIN program_versions pv ON pv.id::text=r.decision->>'selectedProgramVersionId'
-         LEFT JOIN programs pg ON pg.id=pv.program_id
-         WHERE r.user_id=$1 AND r.kind='USER'
-         ORDER BY r.created_at DESC,r.id DESC LIMIT 1`,
+         LEFT JOIN program_versions pv ON pv.id = CASE
+           WHEN r.selected_pv_text ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+           THEN r.selected_pv_text::uuid
+           ELSE NULL
+         END
+         LEFT JOIN programs pg ON pg.id=pv.program_id`,
         [userId],
       ),
     ]);
@@ -750,7 +771,7 @@ export class ProgramEnrollmentService {
 
         const meals = await query(
           manager,
-          `SELECT ms.id,ms.position,ms.meal_type AS "mealType",ms.local_time::text AS "localTime",
+          `SELECT ms.id,ms.position,ms.meal_type AS "mealType",to_char(ms.local_time, 'HH24:MI') AS "localTime",
                   COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id) AS "mealVersionId",
                   mv.title,
                   sm.id AS "scheduledMealId",
@@ -836,7 +857,12 @@ export class ProgramEnrollmentService {
       };
     }
 
-    if (!meta.isDue) {
+    const allowResolvedOrActiveRead =
+      day.status === 'COMPLETED' ||
+      day.status === 'EXEMPT' ||
+      day.sessionStatus === 'IN_PROGRESS';
+
+    if (!meta.isDue && !allowResolvedOrActiveRead) {
       const items = await this.hydrateDayExercises(exercises, {
         allowVideo: false,
       });
@@ -870,12 +896,17 @@ export class ProgramEnrollmentService {
       'NEEDS_REVIEW',
       'NOT_REQUIRED',
     ].includes(fitting.status);
+    const hasPlayableExercises =
+      !hasActionableDecisions ||
+      decisions.size === 0 ||
+      [...decisions.values()].includes('NO_IDENTIFIED_CONFLICT');
     const items = await this.hydrateDayExercises(exercises, {
       allowVideo: hasActionableDecisions,
       decisions,
     });
     return {
       ...summary,
+      canStartWorkout: summary.canStartWorkout && hasPlayableExercises,
       meals,
       workout: {
         id: workoutRevisionId,

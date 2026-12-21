@@ -5539,7 +5539,11 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .set(headers)
       .send({})
       .expect(200);
-    expect(deletedIng.body).toEqual({ id: ingB.body.id, deleted: true });
+    expect(deletedIng.body).toEqual({
+      id: ingB.body.id,
+      deleted: true,
+      deletionMode: 'HARD',
+    });
     await api
       .get(prefix + '/admin/ingredients/' + ingB.body.id)
       .set(headers)
@@ -5749,6 +5753,20 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         weightKg: 83,
       })
       .expect(402);
+    await api
+      .get(prefix + '/me/workouts/current')
+      .set(headers)
+      .expect(402);
+    await api
+      .post(prefix + '/me/injuries/rewrite')
+      .set(headers)
+      .send({
+        description: 'My left shoulder aches during overhead pressing',
+        body_area_code: 'SHOULDER',
+        side: 'LEFT',
+        draftVersion: 1,
+      })
+      .expect(402);
 
     const lockedDash = await api
       .get(prefix + '/me/dashboard')
@@ -5904,6 +5922,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         .expect(402);
 
       // RENEWAL re-activates Premium
+      const renewalOccurredAt = Date.now();
       await api
         .post(prefix + '/webhooks/revenuecat')
         .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
@@ -5916,11 +5935,60 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
             product_id: 'motion_premium_monthly',
             entitlement_ids: ['premium'],
             store: 'APP_STORE',
-            purchased_at_ms: Date.now(),
-            expiration_at_ms: Date.now() + 30 * 86_400_000,
+            event_timestamp_ms: renewalOccurredAt,
+            purchased_at_ms: renewalOccurredAt,
+            expiration_at_ms: renewalOccurredAt + 30 * 86_400_000,
           },
         })
         .expect(200);
+
+      // Out-of-order older EXPIRATION webhook is safely ignored without revoking renewed Premium
+      const staleExpire = await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
+        .send({
+          api_version: '1.0',
+          event: {
+            id: 'evt_stale_expire_1',
+            type: 'EXPIRATION',
+            app_user_id: userId,
+            product_id: 'motion_premium_monthly',
+            entitlement_ids: ['premium'],
+            store: 'APP_STORE',
+            event_timestamp_ms: renewalOccurredAt - 60_000,
+            expiration_at_ms: renewalOccurredAt - 60_000,
+          },
+        })
+        .expect(200);
+      expect(staleExpire.body.ignored).toBe(true);
+      expect(staleExpire.body.reason).toBe('STALE_EVENT');
+
+      // Unmapped product with empty entitlement_ids is ignored
+      const unmappedEvt = await api
+        .post(prefix + '/webhooks/revenuecat')
+        .set('Authorization', 'Bearer test-rc-webhook-secret-98765')
+        .send({
+          api_version: '1.0',
+          event: {
+            id: 'evt_unmapped_product_1',
+            type: 'EXPIRATION',
+            app_user_id: userId,
+            product_id: 'other_unrelated_product',
+            entitlement_ids: [],
+            store: 'APP_STORE',
+            event_timestamp_ms: renewalOccurredAt + 1000,
+          },
+        })
+        .expect(200);
+      expect(unmappedEvt.body.ignored).toBe(true);
+      expect(unmappedEvt.body.reason).toBe('ENTITLEMENT_MISMATCH');
+
+      const stillActiveAfterGuards = await api
+        .get(prefix + '/me/subscription')
+        .set(headers)
+        .expect(200);
+      expect(stillActiveAfterGuards.body.status).toBe('ACTIVE');
+      expect(stillActiveAfterGuards.body.hasAccess).toBe(true);
 
       // 7. Admin read-only trainees list exposes subscription status and KPI counts
       const adminUsers = await api
