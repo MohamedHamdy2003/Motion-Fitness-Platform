@@ -14,6 +14,7 @@ import {
 
 type DaySnapshot = {
   due: boolean;
+  hasInProgressSession: boolean;
   kind: 'TRAINING' | 'REST';
   state: string;
   injuryRevision: number;
@@ -75,6 +76,10 @@ export class ExerciseFittingService {
       m,
       `
       SELECT sd.local_date <= (now() AT TIME ZONE COALESCE($3::text, up.timezone, en.timezone))::date AS due,
+        EXISTS (
+          SELECT 1 FROM workout_sessions ws
+          WHERE ws.scheduled_day_id = sd.id AND ws.status = 'IN_PROGRESS'
+        ) AS "hasInProgressSession",
         sd.status AS state,
         sd.exemption_fitting_run_id AS "exemptionRunId",
         sd.completion_fitting_run_id AS "completionRunId",
@@ -144,7 +149,14 @@ export class ExerciseFittingService {
   ): Promise<ExerciseFittingResult> {
     const day = await this.snapshot(m, userId, dayId, overrideTimezone);
     if (!day) throw new ApiError('NOT_FOUND', 404);
-    if (!day.due) throw new ApiError('WORKOUT_DAY_NOT_DUE', 409);
+    if (
+      !day.due &&
+      day.state !== 'COMPLETED' &&
+      day.state !== 'EXEMPT' &&
+      !day.hasInProgressSession
+    ) {
+      throw new ApiError('WORKOUT_DAY_NOT_DUE', 409);
+    }
 
     if (day.state === 'COMPLETED') {
       if (day.completionRunId) {

@@ -242,7 +242,7 @@ const SETTINGS_EXAMPLE = {
 
 const FOOD_PREFS_EXAMPLE = {
   revision: 1,
-  allergen_codes: ['PEANUTS'],
+  allergen_codes: ['PEANUT'],
   disliked_food_ids: [UUID_3],
 };
 
@@ -284,6 +284,7 @@ const REONBOARDING_STATUS_EXAMPLE = {
 
 const SUBSCRIPTION_SUMMARY_EXAMPLE = {
   status: 'TRIALING',
+  enforcementEnabled: true,
   hasAccess: true,
   isTrial: true,
   isPremium: false,
@@ -1687,7 +1688,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
     description: 'Active allergen taxonomy values',
     example: {
       items: [
-        { code: 'PEANUTS', label: 'Peanuts', display_order: 1 },
+        { code: 'PEANUT', label: 'Peanut', display_order: 3 },
         { code: 'DAIRY', label: 'Dairy', display_order: 2 },
       ],
     },
@@ -1935,7 +1936,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
 
   // 04. INJURIES & AI REWRITE
   'GET /me/injuries': {
-    description: 'Paginated list of reported injuries (active and removed)',
+    description: 'Paginated list of currently active reported injuries',
     example: { items: [INJURY_EXAMPLE], limit: 20, offset: 0 },
   },
   'POST /me/injuries': {
@@ -2523,7 +2524,12 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
               foodTitle: 'Cooked Wild Atlantic Salmon',
               foodDescription:
                 'Wild Atlantic salmon cooked with dry heat, rich in protein and omega-3 fatty acids.',
+              preparation:
+                'Bake or grill skin-side down for 10–12 minutes until flaky.',
+              preparationState: 'COOKED',
+              prepMinutes: 15,
               exchangeUnits: 2,
+              portionGPerUnit: 70,
               portionG: 140,
               displayPortion: '140 g cooked',
               nutrients: SCHEDULED_MEAL_ITEM_EXAMPLE.nutrients,
@@ -3587,10 +3593,11 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
   },
   'DELETE /admin/ingredients/:id': {
     description:
-      'Ingredient permanently deleted (blocked with 409 INGREDIENT_IN_USE if referenced by any food)',
+      'Ingredient safely deleted (HARD when unreferenced, SOFT if referenced only by retired food history; blocked with 409 INGREDIENT_IN_USE if referenced by active foods)',
     example: {
       id: UUID_1,
       deleted: true,
+      deletionMode: 'HARD',
     },
     errors: {
       '409': {
@@ -3662,6 +3669,9 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           status: 'PUBLISHED',
           deleted_at: null,
           ...VERSION_LIFECYCLE_EXAMPLE,
+          requires_archive: false,
+          can_delete: true,
+          block_reason: null,
           members: [
             {
               id: UUID_3,
@@ -3879,6 +3889,9 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
           availability_status: 'AVAILABLE',
           deleted_at: null,
           ...VERSION_LIFECYCLE_EXAMPLE,
+          requires_archive: false,
+          can_delete: true,
+          block_reason: null,
           items: [
             {
               meal_version_id: UUID_2,
@@ -4173,7 +4186,7 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
   // ADMIN LOOKUPS
   'GET /admin/lookups/:table': {
     description:
-      'All lookup values (active and inactive); allergens also include linked non-archived ingredient counts and details',
+      'Lookup values (active-only for allergens with linked non-archived ingredient counts and details; active and inactive for other tables)',
     example: {
       items: [
         {

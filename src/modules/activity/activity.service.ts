@@ -177,7 +177,7 @@ export class ActivityService {
     const [saved] = await query(
       this.db,
       `
-      UPDATE user_settings SET water_goal_ml=coalesce($2,2500),steps_goal=coalesce($3,10000)
+      UPDATE user_settings SET water_goal_ml=coalesce($2,2500),steps_goal=coalesce($3,10000),version=version+1
       WHERE user_id=$1 RETURNING water_goal_ml AS "waterGoalMl",steps_goal AS "stepsGoal"
     `,
       [userId, input.waterGoalMl, input.stepsGoal],

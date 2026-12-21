@@ -181,7 +181,7 @@ export function assertReonboardingAllowed(
 export async function loadActiveEnrollmentContext(
   db: DataSource | EntityManager,
   userId: string,
-  overrideTimezone?: string,
+  referenceTimestamp?: Date,
 ): Promise<ActiveEnrollmentContext | null> {
   const [row] = await query(
     db,
@@ -190,8 +190,8 @@ export async function loadActiveEnrollmentContext(
        e.recommendation_run_id AS "recommendationRunId",
        e.program_version_id AS "programVersionId",
        e.starts_on::text AS "startsOn",
-       COALESCE($2::text, up.timezone, e.timezone) AS timezone,
-       (now() AT TIME ZONE COALESCE($2::text, up.timezone, e.timezone))::date::text AS "localToday",
+       COALESCE(e.initial_timezone, e.timezone) AS timezone,
+       (COALESCE($2::timestamptz, now()) AT TIME ZONE COALESCE(e.initial_timezone, e.timezone))::date::text AS "localToday",
        pv.training_days_per_week AS "programTrainingDaysPerWeek",
        e.origin,
        COALESCE(up.program_change_count, 0)::integer AS "programChangeCount",
@@ -204,7 +204,7 @@ export async function loadActiveEnrollmentContext(
      WHERE e.user_id = $1 AND e.ended_at IS NULL
      ORDER BY e.created_at DESC
      LIMIT 1`,
-    [userId, overrideTimezone ?? null],
+    [userId, referenceTimestamp ?? null],
   );
   if (!row) return null;
   const totalMonthsCount = Number(row.totalMonthsCount ?? 0);

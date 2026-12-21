@@ -47,6 +47,7 @@ const schema = z.object({
     .max(100000)
     .default(600),
   SWAGGER_ENABLED: z.enum(['true', 'false']).default('true'),
+  SWAGGER_ADMIN_ENABLED: z.enum(['true', 'false']).optional(),
   S3_ENDPOINT: z.string().default(''),
   S3_PUBLIC_ENDPOINT: z.string().default(''),
   S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),

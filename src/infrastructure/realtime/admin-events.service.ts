@@ -97,9 +97,13 @@ export function routeToRealtimeTopics(
   }
   if (
     path === '/api/v1/auth/register' ||
+    path === '/api/v1/auth/google' ||
+    path === '/api/v1/auth/apple' ||
     path === '/api/v1/auth/verify-email' ||
     path === '/api/v1/me' ||
     path === '/api/v1/me/onboarding' ||
+    path === '/api/v1/me/push-tokens' ||
+    path.startsWith('/api/v1/me/push-tokens/') ||
     path === '/api/v1/me/account-deletion' ||
     path === '/api/v1/me/program/change/accept' ||
     path === '/api/v1/me/subscription/sync' ||

@@ -48,8 +48,9 @@ export class ContentService {
       params.push(filters.status);
       conditions.push(`NOT i.archived AND v.status = $${params.length}`);
     } else if (
-      filters.includeArchived === false ||
-      (kind === 'foods' && filters.includeArchived !== true)
+      !hasIds &&
+      (filters.includeArchived === false ||
+        (kind === 'foods' && filters.includeArchived !== true))
     ) {
       conditions.push('NOT i.archived');
     }
@@ -361,13 +362,44 @@ export class ContentService {
   }
   async archive(kind: Kind, id: string) {
     return this.db.transaction(async (m) => {
-      const [items] = tables[kind];
+      const [items, versions, fk] = tables[kind];
       const [item] = await query(
         m,
         `SELECT * FROM ${items} WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
         [id],
       );
       if (!item) throw new ApiError('NOT_FOUND', 404);
+      if (kind === 'foods') {
+        const visibleVersions = await query(
+          m,
+          `SELECT id, version, status FROM ${versions} WHERE ${fk}=$1 AND deleted_at IS NULL ORDER BY version DESC FOR UPDATE`,
+          [id],
+        );
+        const enriched = await enrichLibraryVersions(
+          m,
+          'food',
+          Boolean(item.archived),
+          visibleVersions,
+        );
+        const blocking = enriched.find(
+          (row) =>
+            row.active_enrollment_count > 0 || row.referenced_by_count > 0,
+        );
+        if (blocking) {
+          const msg =
+            blocking.active_enrollment_count > 0
+              ? `This food has ${blocking.active_enrollment_count} active trainee enrollment(s) and cannot be archived.`
+              : `This food is still referenced by ${blocking.referenced_by_count} active item(s) and cannot be archived.`;
+          throw new ApiError('CONTENT_VERSION_IN_USE', 409, msg, {
+            blockReason: blocking.block_reason,
+            activeEnrollments: blocking.active_enrollment_count,
+            referencedByCount: blocking.referenced_by_count,
+            referencedBy: blocking.referenced_by,
+            earliestDeletableOn: blocking.earliest_deletable_on,
+            daysRemaining: blocking.days_remaining,
+          });
+        }
+      }
       await query(m, `UPDATE ${items} SET archived=true WHERE id=$1`, [id]);
       return { id, archived: true };
     });
@@ -459,6 +491,11 @@ export class ContentService {
         const hasTotal = Number(remainingTotal?.count ?? 0) > 0;
         let blockedByUserPref = false;
         if (!hasTotal && kind === 'foods') {
+          await query(
+            m,
+            `SELECT id FROM food_reference_items WHERE id=$1 FOR UPDATE`,
+            [id],
+          );
           const [pref] = await query(
             m,
             `SELECT EXISTS(SELECT 1 FROM user_disliked_foods WHERE food_id=$1) AS used`,
@@ -588,11 +625,13 @@ export class ContentService {
   ) {
     return this.db.transaction(async (m) => {
       const codes = [...new Set(data.allergenCodes)];
-      const known = await query(
-        m,
-        `SELECT code FROM allergens WHERE active AND code=ANY($1::text[])`,
-        [codes],
-      );
+      const known = codes.length
+        ? await query(
+            m,
+            `SELECT code FROM allergens WHERE active AND code=ANY($1::text[]) FOR SHARE`,
+            [codes],
+          )
+        : [];
       const knownCodes = new Set(
         known.map((row: { code: string }) => row.code),
       );
@@ -630,10 +669,11 @@ export class ContentService {
         );
       } else {
         id = randomUUID();
+        const display = foodDisplay(data.title, data.description);
         await query(
           m,
           `INSERT INTO food_reference_items(id,name,kind,description) VALUES($1,$2,'INGREDIENT',$3)`,
-          [id, ...Object.values(foodDisplay(data.title, data.description))],
+          [id, display.name, display.description],
         );
         await query(
           m,
@@ -713,11 +753,21 @@ export class ContentService {
         [id],
       );
       if (Number(anyFoodRef?.count || 0) > 0) {
+        await query(
+          m,
+          `DELETE FROM ingredient_allergens WHERE ingredient_id=$1`,
+          [id],
+        );
         await query(m, `UPDATE ingredients SET archived=true WHERE id=$1`, [
           id,
         ]);
-        return { id, deleted: true };
+        return { id, deleted: true, deletionMode: 'SOFT' as const };
       }
+      await query(
+        m,
+        `SELECT id FROM food_reference_items WHERE id=$1 FOR UPDATE`,
+        [id],
+      );
       await query(
         m,
         `DELETE FROM ingredient_allergens WHERE ingredient_id=$1`,
@@ -726,7 +776,7 @@ export class ContentService {
       await query(m, `DELETE FROM user_disliked_foods WHERE food_id=$1`, [id]);
       await query(m, `DELETE FROM ingredients WHERE id=$1`, [id]);
       await query(m, `DELETE FROM food_reference_items WHERE id=$1`, [id]);
-      return { id, deleted: true };
+      return { id, deleted: true, deletionMode: 'HARD' as const };
     });
   }
 }

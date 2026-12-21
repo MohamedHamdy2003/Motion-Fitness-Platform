@@ -29,6 +29,7 @@ import { VerifyAllIngredientsAndPublishDraftFoods1793448044000 } from './migrati
 import { ReonboardingWindowAndProgramLock1793448045000 } from './migrations/1793448045000-ReonboardingWindowAndProgramLock';
 import { RenameProgramTitlesAndDescriptions1793448046000 } from './migrations/1793448046000-RenameProgramTitlesAndDescriptions';
 import { SubscriptionsAndTrialReminders1793448047000 } from './migrations/1793448047000-SubscriptionsAndTrialReminders';
+import { AuditHardeningAndIndexes1793448048000 } from './migrations/1793448048000-AuditHardeningAndIndexes';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -126,6 +127,7 @@ export function databaseOptions(): DataSourceOptions {
       ReonboardingWindowAndProgramLock1793448045000,
       RenameProgramTitlesAndDescriptions1793448046000,
       SubscriptionsAndTrialReminders1793448047000,
+      AuditHardeningAndIndexes1793448048000,
     ],
     synchronize: false,
     migrationsRun: false,

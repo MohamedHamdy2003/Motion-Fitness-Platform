@@ -1,4 +1,6 @@
 import { ProgramMatchingService } from '../matching/program-matching.service';
+import { ProgramEligibilityPolicy } from '../matching/program-eligibility.policy';
+import { matchingProfile } from '../matching/matching.contract';
 import { MediaService } from '../media/media.service';
 import { query } from '../../infrastructure/database/query';
 import { Inject, Injectable, Optional } from '@nestjs/common';
@@ -246,7 +248,7 @@ export class ProfileService {
       Array.isArray(input.training_days_per_week) &&
       input.training_days_per_week.length > 0
     ) {
-      await query(
+      const updatedEnrollments = (await query(
         m,
         `UPDATE program_enrollments e
          SET training_weekdays = $2
@@ -254,9 +256,18 @@ export class ProfileService {
          WHERE e.program_version_id = pv.id
            AND e.user_id = $1
            AND e.ended_at IS NULL
-           AND pv.training_days_per_week = cardinality($2::text[])`,
-        [id, input.training_days_per_week],
-      );
+           AND pv.training_days_per_week = cardinality($2::text[])
+         RETURNING e.id, (now() AT TIME ZONE COALESCE($3::text, e.timezone))::date::text AS "localToday"`,
+        [id, input.training_days_per_week, p.timezone],
+      )) as Array<{ id: string; localToday: string }>;
+      if (updatedEnrollments[0]) {
+        await this.rescheduleFutureScheduledDays(
+          m,
+          updatedEnrollments[0].id,
+          updatedEnrollments[0].localToday,
+          input.training_days_per_week as string[],
+        );
+      }
     }
     if (input.weight_kg !== undefined && p.weight_kg !== null) {
       await query(
@@ -271,6 +282,106 @@ export class ProfileService {
     await this.event(m, id, 'PROFILE_UPDATED', p.profile_revision);
     return this.profileResponse(p);
   }
+  private async rescheduleFutureScheduledDays(
+    m: EntityManager,
+    enrollmentId: string,
+    localToday: string,
+    trainingWeekdays: string[],
+  ) {
+    // Remap remaining future unstarted weeks (and eligible partial current weeks)
+    // while keeping local_date and nutrition_template_day_id anchored to calendar order.
+    const rows = (await query(
+      m,
+      `SELECT sd.id, sd.local_date::text AS date, sd.plan_day_id AS "planDayId",
+              sd.status, d.week_id AS "weekId", d.kind, d.position AS "dayPosition",
+              (ARRAY['SUNDAY','MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY'])
+                [1 + extract(dow FROM sd.local_date)::int] AS weekday,
+              EXISTS (
+                SELECT 1 FROM workout_sessions ws
+                WHERE ws.scheduled_day_id = sd.id AND ws.status IN ('IN_PROGRESS', 'COMPLETED')
+              ) AS "hasSession"
+       FROM scheduled_days sd
+       JOIN plan_days d ON d.id = sd.plan_day_id
+       WHERE sd.enrollment_id = $1
+       ORDER BY sd.local_date ASC`,
+      [enrollmentId],
+    )) as Array<{
+      id: string;
+      date: string;
+      planDayId: string;
+      status: string;
+      weekId: string;
+      kind: 'TRAINING' | 'REST';
+      dayPosition: number;
+      weekday: string;
+      hasSession: boolean;
+    }>;
+
+    const weekdaySet = new Set(trainingWeekdays);
+    const byWeek = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = byWeek.get(row.weekId) ?? [];
+      list.push(row);
+      byWeek.set(row.weekId, list);
+    }
+
+    const updates: Array<{ id: string; planDayId: string }> = [];
+    for (const weekRows of byWeek.values()) {
+      const editable = weekRows.filter(
+        (r) => r.date > localToday && r.status === 'SCHEDULED' && !r.hasSession,
+      );
+      if (editable.length < 2) continue;
+
+      const desiredTrainingDays = editable.filter((r) =>
+        weekdaySet.has(r.weekday),
+      );
+      const desiredRestDays = editable.filter(
+        (r) => !weekdaySet.has(r.weekday),
+      );
+      const templateTraining = editable
+        .filter((r) => r.kind === 'TRAINING')
+        .sort((a, b) => a.dayPosition - b.dayPosition);
+      const templateRest = editable
+        .filter((r) => r.kind === 'REST')
+        .sort((a, b) => a.dayPosition - b.dayPosition);
+
+      // Only swap when counts match exactly (always true for full future weeks,
+      // and true for partial current weeks whenever remaining slots align).
+      if (
+        desiredTrainingDays.length !== templateTraining.length ||
+        desiredRestDays.length !== templateRest.length
+      ) {
+        continue;
+      }
+
+      for (let i = 0; i < desiredTrainingDays.length; i += 1) {
+        const target = desiredTrainingDays[i];
+        const nextPlanDayId = templateTraining[i].planDayId;
+        if (target.planDayId !== nextPlanDayId) {
+          updates.push({ id: target.id, planDayId: nextPlanDayId });
+        }
+      }
+      for (let i = 0; i < desiredRestDays.length; i += 1) {
+        const target = desiredRestDays[i];
+        const nextPlanDayId = templateRest[i].planDayId;
+        if (target.planDayId !== nextPlanDayId) {
+          updates.push({ id: target.id, planDayId: nextPlanDayId });
+        }
+      }
+    }
+
+    if (updates.length > 0) {
+      await query(
+        m,
+        `UPDATE scheduled_days sd
+         SET plan_day_id = u.plan_day_id
+         FROM unnest($1::uuid[], $2::uuid[]) AS u(id, plan_day_id)
+         WHERE sd.id = u.id`,
+        [updates.map((u) => u.id), updates.map((u) => u.planDayId)],
+      );
+    }
+  }
+
   private async eraseObsoleteMedia(keys: string[]) {
     if (!this.media || !keys.length) return;
     for (const key of keys) {
@@ -358,13 +469,50 @@ export class ProfileService {
     const obsoleteMediaKeys: string[] = [];
     const result = await this.db.transaction(async (m) => {
       await this.lock(m, id);
-      const activeContext = await loadActiveEnrollmentContext(
-        m,
-        id,
-        input.timezone,
-      );
+      const activeContext = await loadActiveEnrollmentContext(m, id);
       const reonboarding = computeReonboardingStatus(activeContext);
       const mode = assertReonboardingAllowed(reonboarding);
+      if (mode !== 'INITIAL') {
+        await this.subscriptions?.assertActiveOrInitialAccess(id, m);
+      }
+
+      // When re-onboarding while enrolled, ensure at least one published eligible
+      // program exists BEFORE mutating locked profile fields so profile & enrollment
+      // can never desync on an unmatchable combination.
+      if (activeContext) {
+        const dateParts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: input.timezone,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).formatToParts(new Date());
+        const part = (type: string) =>
+          dateParts.find((v) => v.type === type)!.value;
+        const today = `${part('year')}-${part('month')}-${part('day')}`;
+        let age =
+          Number(part('year')) - Number(input.date_of_birth.slice(0, 4));
+        if (today.slice(5) < input.date_of_birth.slice(5)) age -= 1;
+        const candidateProfile = matchingProfile.safeParse({
+          primaryGoal: input.primary_goal,
+          fitnessLevel: input.fitness_level,
+          trainingDaysPerWeek: input.training_days_per_week.length,
+          age,
+          heightCm: Number(input.height_cm),
+          weightKg: Number(input.weight_kg),
+          targetWeightKg: Number(input.target_weight_kg),
+          gender: input.gender,
+        });
+        if (candidateProfile.success) {
+          const candidates = await new ProgramEligibilityPolicy().candidates(
+            m,
+            candidateProfile.data,
+          );
+          if (candidates.length === 0) {
+            throw new ApiError('NO_ELIGIBLE_PROGRAM', 422);
+          }
+        }
+      }
+
       const { food_preferences, ...profile } = input;
       await this.updateProfile(m, id, profile, 'ONBOARDING', obsoleteMediaKeys);
       await this.savePreferences(m, id, food_preferences);
@@ -377,7 +525,7 @@ export class ProfileService {
       return {
         status: 'COMPLETED',
         mode,
-        matching: await this.matching.triggerUser(id, false, m, {
+        matching: await this.matching.triggerUser(id, true, m, {
           triggerReason: mode,
         }),
       };
@@ -458,18 +606,19 @@ export class ProfileService {
     if (!p) throw new ApiError('NOT_FOUND', 404);
     const allergenCodes = [...new Set(input.allergen_codes)];
     if (allergenCodes.length) {
-      const validAllergens = await query(
+      const lockedAllergens = (await query(
         m,
-        `SELECT code FROM allergens WHERE code = ANY($1::text[]) AND active`,
+        `SELECT code, active FROM allergens WHERE code = ANY($1::text[]) FOR SHARE`,
         [allergenCodes],
-      );
+      )) as Array<{ code: string; active: boolean }>;
+      const validAllergens = lockedAllergens.filter((row) => row.active);
       const existingAllergens = await query(
         m,
         `SELECT allergen_code AS code FROM user_allergies WHERE user_id = $1`,
         [id],
       );
       const knownAllergens = new Set([
-        ...validAllergens.map((row: { code: string }) => row.code),
+        ...validAllergens.map((row) => row.code),
         ...existingAllergens.map((row: { code: string }) => row.code),
       ]);
       const invalidCode = allergenCodes.find(

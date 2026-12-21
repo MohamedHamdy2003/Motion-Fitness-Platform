@@ -54,6 +54,7 @@ jobs:
           bash -n deployment/deploy-hostinger.sh
           bash -n deployment/update-hostinger.sh
           bash -n deployment/backup-postgres.sh
+          bash -n deployment/backup-storage.sh
           cp deployment/hostinger.env.example .env.hostinger
           MOTION_IMAGE=motion-api:ci docker compose --env-file .env.hostinger -f deployment/compose.hostinger.yaml config --quiet
           rm .env.hostinger

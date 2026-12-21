@@ -726,13 +726,12 @@ export function AnalyticsStudio({ api, realtimeTick = 0 }) {
                   {
                     title: 'البريد الإلكتروني (OTP)',
                     Icon: Mail,
-                    meta:
-                      uptime.integrations.email === 'CONFIGURED_SMTP'
-                        ? 'SMTP'
-                        : uptime.integrations.email === 'CONFIGURED_RESEND'
-                          ? 'Resend'
-                          : integrationStatusMeta(uptime.integrations.email)
-                              .label,
+                    meta: uptime.integrations.email?.includes('SMTP')
+                      ? 'SMTP'
+                      : uptime.integrations.email?.includes('RESEND')
+                        ? 'Resend'
+                        : integrationStatusMeta(uptime.integrations.email)
+                            .label,
                     status: uptime.integrations.email,
                   },
                   {

@@ -28,6 +28,7 @@ interface RouteDoc {
   summary: string;
   description?: string;
   auth?: 'bearer' | 'none';
+  subscriptionRequired?: boolean;
   params?: ParamSpec[];
   bodyExample?: Record<string, unknown>;
   bodyDescription?: string;
@@ -212,7 +213,8 @@ const ROUTES: RouteDoc[] = [
     path: '/auth/change-password',
     audience: 'customer',
     tag: '01. Authentication',
-    summary: 'Change current password and revoke other sessions',
+    summary:
+      'Change current password and revoke all sessions (requires fresh sign-in)',
     auth: 'bearer',
     bodyExample: {
       currentPassword: 'StrongPassword!123',
@@ -387,7 +389,10 @@ const ROUTES: RouteDoc[] = [
     tag: '02. References & Lookups',
     summary: 'List selectable foods and ingredients for dislike preferences',
     auth: 'none',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by food name or description'),
+    ],
   },
   {
     method: 'get',
@@ -396,7 +401,10 @@ const ROUTES: RouteDoc[] = [
     tag: '02. References & Lookups',
     summary: 'List published reference ingredients',
     auth: 'none',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by ingredient title or slug'),
+    ],
   },
   {
     method: 'get',
@@ -453,7 +461,7 @@ const ROUTES: RouteDoc[] = [
     tag: '03. Profile, Onboarding & Settings',
     summary: 'Update user profile fields',
     description:
-      'Updates profile fields, logs weight snapshots automatically when weight_kg changes, and triggers AI program rematching if matching criteria changed.',
+      'Updates editable profile fields and logs weight snapshots when weight_kg changes. Once enrolled in a program, program-defining fields (gender, date_of_birth, height_cm, primary_goal, fitness_level, and training day count) are locked (409 ONBOARDING_FIELDS_LOCKED / TRAINING_DAYS_COUNT_LOCKED); swapping training weekdays with the same count updates future scheduled days.',
     auth: 'bearer',
     bodyExample: {
       name: 'Mohamed',
@@ -468,8 +476,9 @@ const ROUTES: RouteDoc[] = [
     audience: 'customer',
     tag: '03. Profile, Onboarding & Settings',
     summary:
-      'Complete initial onboarding and queue automatic AI program matching',
+      'Complete initial onboarding or allowed re-onboarding and queue automatic AI program matching',
     auth: 'bearer',
+    subscriptionRequired: true,
     bodyExample: {
       name: 'Mohamed',
       gender: 'MALE',
@@ -593,6 +602,7 @@ const ROUTES: RouteDoc[] = [
     description:
       'Preview-only rewrite that clarifies user injury text without saving until confirmed.',
     auth: 'bearer',
+    subscriptionRequired: true,
     bodyExample: {
       body_area_code: 'KNEE',
       side: 'LEFT',
@@ -620,6 +630,7 @@ const ROUTES: RouteDoc[] = [
     tag: '05. Program, Matching & Schedule',
     summary: 'Retry failed or stale AI program matching',
     auth: 'bearer',
+    subscriptionRequired: true,
   },
   {
     method: 'get',
@@ -639,6 +650,7 @@ const ROUTES: RouteDoc[] = [
     tag: '05. Program, Matching & Schedule',
     summary: 'Accept and activate a pending replacement program recommendation',
     auth: 'bearer',
+    subscriptionRequired: true,
     bodyExample: {
       recommendationRunId: '00000000-0000-4000-8000-000000000001',
     },
@@ -678,8 +690,9 @@ const ROUTES: RouteDoc[] = [
     tag: '05. Program, Matching & Schedule',
     summary: 'Get complete daily training & meal overview for a specific date',
     description:
-      'Automatically runs daily injury exercise fitting for due training days and returns restriction statuses, `displayStatus`, `canStartWorkout`, and presigned video URLs.',
+      'Automatically runs daily injury exercise fitting for due training days and returns restriction statuses, `displayStatus`, `canStartWorkout`, and presigned video/thumbnail URLs.',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [
       datePathParam('date', 'Local date in YYYY-MM-DD format'),
       timezoneHeaderParam(),
@@ -696,6 +709,7 @@ const ROUTES: RouteDoc[] = [
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Get the currently in-progress workout session (if any)',
     auth: 'bearer',
+    subscriptionRequired: true,
   },
   {
     method: 'get',
@@ -705,6 +719,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Get or trigger daily AI injury exercise fitting for a scheduled day',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
@@ -715,6 +730,7 @@ const ROUTES: RouteDoc[] = [
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Retry failed daily AI exercise fitting for a due day',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
   {
@@ -724,6 +740,7 @@ const ROUTES: RouteDoc[] = [
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Start a workout session for a due scheduled training day',
     auth: 'bearer',
+    subscriptionRequired: true,
     successStatus: 201,
     params: [uuidParam('dayId', 'Scheduled day ID'), timezoneHeaderParam()],
   },
@@ -743,6 +760,7 @@ const ROUTES: RouteDoc[] = [
     tag: '06. Daily Workouts & Exercise Fitting',
     summary: 'Log or update a set inside an active workout session',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [
       uuidParam('sessionId', 'Workout session ID'),
       uuidParam('exerciseId', 'Workout exercise occurrence ID'),
@@ -770,6 +788,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Mark an entire exercise as completed or incomplete in the session',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [
       uuidParam('sessionId', 'Workout session ID'),
       uuidParam('exerciseId', 'Workout exercise occurrence ID'),
@@ -786,6 +805,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Complete an active workout session (and unlock next month when eligible)',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [
       uuidParam('sessionId', 'Workout session ID'),
       timezoneHeaderParam(),
@@ -822,6 +842,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Get scheduled meals, scaled macros, and allergen/dislike flags for a date',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [datePathParam('date', 'Local date (YYYY-MM-DD)')],
   },
   {
@@ -831,6 +852,7 @@ const ROUTES: RouteDoc[] = [
     tag: '07. Daily Nutrition & Swaps',
     summary: 'Get detailed scheduled meal with items and macro breakdown',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [uuidParam('mealId', 'Scheduled meal ID')],
   },
   {
@@ -840,6 +862,7 @@ const ROUTES: RouteDoc[] = [
     tag: '07. Daily Nutrition & Swaps',
     summary: 'Mark an entire scheduled meal as completed or pending',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [uuidParam('mealId', 'Scheduled meal ID')],
     bodyExample: { completed: true },
   },
@@ -851,6 +874,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'List same-section replacement meal alternatives filtered by user allergies',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [uuidParam('mealId', 'Scheduled meal ID')],
   },
   {
@@ -860,6 +884,7 @@ const ROUTES: RouteDoc[] = [
     tag: '07. Daily Nutrition & Swaps',
     summary: 'Swap an entire scheduled meal with a same-section alternative',
     auth: 'bearer',
+    subscriptionRequired: true,
     successStatus: 201,
     params: [uuidParam('mealId', 'Scheduled meal ID')],
     bodyExample: {
@@ -873,6 +898,7 @@ const ROUTES: RouteDoc[] = [
     tag: '07. Daily Nutrition & Swaps',
     summary: 'Toggle completion of a single item inside a scheduled meal',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [uuidParam('itemId', 'Scheduled meal item ID')],
     bodyExample: { completed: true },
   },
@@ -883,6 +909,7 @@ const ROUTES: RouteDoc[] = [
     tag: '07. Daily Nutrition & Swaps',
     summary: 'List same-food-section swap alternatives with scaled portions',
     auth: 'bearer',
+    subscriptionRequired: true,
     params: [uuidParam('itemId', 'Scheduled meal item ID')],
   },
   {
@@ -893,6 +920,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Swap a single meal item with a portion-scaled alternative from its exchange group',
     auth: 'bearer',
+    subscriptionRequired: true,
     successStatus: 201,
     params: [uuidParam('itemId', 'Scheduled meal item ID')],
     bodyExample: {
@@ -1059,6 +1087,7 @@ const ROUTES: RouteDoc[] = [
     summary:
       'Submit a periodic 3-day check-in and receive an automated progress summary',
     auth: 'bearer',
+    subscriptionRequired: true,
     successStatus: 201,
     params: [timezoneHeaderParam()],
     bodyExample: {
@@ -1417,7 +1446,11 @@ const ROUTES: RouteDoc[] = [
     tag: '02. Admin — Programs & Hints',
     summary: 'List all training & nutrition programs',
     auth: 'bearer',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by program title or slug'),
+      queryParam('status', 'Filter by status (DRAFT | PUBLISHED | ARCHIVED)'),
+    ],
   },
   {
     method: 'post',
@@ -1427,6 +1460,17 @@ const ROUTES: RouteDoc[] = [
     summary: 'Create a new draft paired training and nutrition program',
     auth: 'bearer',
     successStatus: 201,
+    bodyExample: {
+      slug: 'lean-start-3d',
+      title: 'Lean Start',
+      description: '3-day full-body gym fat loss program.',
+      primaryGoal: 'FAT_LOSS',
+      supportedGoals: ['FAT_LOSS'],
+      supportedLevels: ['BEGINNER'],
+      idealLevel: 'BEGINNER',
+      trainingDaysPerWeek: 3,
+      intendedAudience: 'Beginner gym trainees',
+    },
   },
   {
     method: 'get',
@@ -1446,6 +1490,10 @@ const ROUTES: RouteDoc[] = [
       'Update draft program or create a new draft version from a published one',
     auth: 'bearer',
     params: [uuidParam('id', 'Program ID')],
+    bodyExample: {
+      title: 'Lean Start',
+      description: 'Updated program description.',
+    },
   },
   {
     method: 'post',
@@ -1574,6 +1622,14 @@ const ROUTES: RouteDoc[] = [
         schema: { type: 'string', enum: ['exercises', 'foods'] },
       },
       ...paginationParams(),
+      queryParam('search', 'Filter by title or slug'),
+      queryParam('status', 'Filter by status (DRAFT | PUBLISHED | ARCHIVED)'),
+      queryParam('includeArchived', 'Include archived items (true | false)'),
+      queryParam(
+        'preferPublished',
+        'Prefer latest published version (true | false)',
+      ),
+      queryParam('ids', 'Comma-separated item or version UUIDs'),
       queryParam(
         'hasVideo',
         'For exercises only: filter by video attachment (true | false)',
@@ -1585,7 +1641,7 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/:kind',
     audience: 'admin',
     tag: '03. Admin — Exercises & Foods (Versioned Content)',
-    summary: 'Create a new draft exercise or food',
+    summary: 'Create a new exercise (DRAFT) or food (immediately PUBLISHED)',
     auth: 'bearer',
     successStatus: 201,
     params: [
@@ -1597,6 +1653,28 @@ const ROUTES: RouteDoc[] = [
         schema: { type: 'string', enum: ['exercises', 'foods'] },
       },
     ],
+    bodyExample: {
+      slug: 'grilled-chicken-breast',
+      content: {
+        title: 'Grilled Chicken Breast',
+        description: 'Lean skinless chicken breast grilled without added oil.',
+        preparation:
+          'Season lightly and grill 5–6 minutes per side until cooked through.',
+        preparationState: 'COOKED',
+        prepMinutes: 15,
+        energyKcal100g: 165,
+        proteinG100g: 31,
+        carbohydrateG100g: 0,
+        fatG100g: 3.6,
+        fiberG100g: 0,
+        ingredients: [
+          {
+            ingredientId: '00000000-0000-4000-8000-000000000001',
+            quantityG: 100,
+          },
+        ],
+      },
+    },
   },
   {
     method: 'get',
@@ -1622,7 +1700,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '03. Admin — Exercises & Foods (Versioned Content)',
     summary:
-      'Revise an exercise or food (updates draft or creates new draft version)',
+      'Revise an exercise (updates/creates DRAFT) or food (creates new auto-published version)',
     auth: 'bearer',
     params: [
       {
@@ -1634,6 +1712,12 @@ const ROUTES: RouteDoc[] = [
       },
       uuidParam('id', 'Exercise or Food ID'),
     ],
+    bodyExample: {
+      content: {
+        title: 'Grilled Chicken Breast',
+        description: 'Lean skinless chicken breast grilled with herbs.',
+      },
+    },
   },
   {
     method: 'post',
@@ -1641,7 +1725,8 @@ const ROUTES: RouteDoc[] = [
     successStatus: 201,
     audience: 'admin',
     tag: '03. Admin — Exercises & Foods (Versioned Content)',
-    summary: 'Publish the latest draft version of an exercise or food',
+    summary:
+      'Publish the latest draft exercise revision (foods auto-publish on create/edit)',
     auth: 'bearer',
     params: [
       {
@@ -1659,7 +1744,8 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/:kind/:id',
     audience: 'admin',
     tag: '03. Admin — Exercises & Foods (Versioned Content)',
-    summary: 'Archive an exercise or food',
+    summary:
+      'Archive an exercise (or unused food; blocks in-use foods with 409 CONTENT_VERSION_IN_USE)',
     auth: 'bearer',
     params: [
       {
@@ -1678,7 +1764,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '03. Admin — Exercises & Foods (Versioned Content)',
     summary:
-      'Safely delete an exercise revision or food version. Active published versions require archiving first (409 CONTENT_MUST_BE_ARCHIVED); referenced versions return 409 CONTENT_VERSION_IN_USE with referencing items and active trainee countdown. Hard-deletes unused versions and soft-deletes versions with retired history.',
+      'Safely delete an exercise revision or food version. Live published exercises require archiving first (409 CONTENT_MUST_BE_ARCHIVED); foods can be deleted directly without archiving when unreferenced. Referenced versions return 409 CONTENT_VERSION_IN_USE with referencing items and active trainee countdown.',
     auth: 'bearer',
     params: [
       {
@@ -1701,16 +1787,30 @@ const ROUTES: RouteDoc[] = [
     tag: '04. Admin — Ingredients',
     summary: 'List all ingredients and allergen tags',
     auth: 'bearer',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by title or slug'),
+      queryParam('status', 'Filter by status'),
+      queryParam('includeArchived', 'Include archived items (true | false)'),
+      queryParam('ids', 'Comma-separated ingredient UUIDs'),
+    ],
   },
   {
     method: 'post',
     path: '/admin/ingredients',
     audience: 'admin',
     tag: '04. Admin — Ingredients',
-    summary: 'Create a new ingredient with allergen metadata',
+    summary: 'Create a new ingredient with dietary tags and allergen links',
     auth: 'bearer',
     successStatus: 201,
+    bodyExample: {
+      slug: 'rolled-oats',
+      content: {
+        title: 'Rolled Oats',
+        dietaryTags: ['VEGAN'],
+        allergenCodes: [],
+      },
+    },
   },
   {
     method: 'get',
@@ -1729,13 +1829,21 @@ const ROUTES: RouteDoc[] = [
     summary: 'Update an ingredient',
     auth: 'bearer',
     params: [uuidParam('id', 'Ingredient ID')],
+    bodyExample: {
+      content: {
+        title: 'Organic Rolled Oats',
+        dietaryTags: ['VEGAN'],
+        allergenCodes: [],
+      },
+    },
   },
   {
     method: 'delete',
     path: '/admin/ingredients/:id',
     audience: 'admin',
     tag: '04. Admin — Ingredients',
-    summary: 'Archive an ingredient',
+    summary:
+      'Safely delete an ingredient (HARD delete when unreferenced, SOFT delete if referenced only by retired food history; 409 INGREDIENT_IN_USE if used by active foods)',
     auth: 'bearer',
     params: [uuidParam('id', 'Ingredient ID')],
   },
@@ -1748,7 +1856,13 @@ const ROUTES: RouteDoc[] = [
     tag: '05. Admin — Food Sections',
     summary: 'List all food exchange sections',
     auth: 'bearer',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by title or slug'),
+      queryParam('status', 'Filter by status (DRAFT | PUBLISHED)'),
+      queryParam('includeArchived', 'Include archived sections (true | false)'),
+      queryParam('ids', 'Comma-separated food section UUIDs'),
+    ],
   },
   {
     method: 'post',
@@ -1758,6 +1872,17 @@ const ROUTES: RouteDoc[] = [
     summary: 'Create a new draft food exchange section',
     auth: 'bearer',
     successStatus: 201,
+    bodyExample: {
+      slug: 'lean-proteins',
+      title: 'Lean Proteins',
+      members: [
+        {
+          foodVersionId: '00000000-0000-4000-8000-000000000001',
+          portionGPerUnit: 75,
+          displayPortion: '75 g cooked',
+        },
+      ],
+    },
   },
   {
     method: 'get',
@@ -1776,6 +1901,16 @@ const ROUTES: RouteDoc[] = [
     summary: 'Revise a food exchange section',
     auth: 'bearer',
     params: [uuidParam('id', 'Food section ID')],
+    bodyExample: {
+      title: 'Lean Proteins',
+      members: [
+        {
+          foodVersionId: '00000000-0000-4000-8000-000000000001',
+          portionGPerUnit: 75,
+          displayPortion: '75 g cooked',
+        },
+      ],
+    },
   },
   {
     method: 'post',
@@ -1793,7 +1928,8 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/food-sections/:id',
     audience: 'admin',
     tag: '05. Admin — Food Sections',
-    summary: 'Archive a food exchange section',
+    summary:
+      'Archive an unused food exchange section (blocks in-use sections with 409 CONTENT_VERSION_IN_USE)',
     auth: 'bearer',
     params: [uuidParam('id', 'Food section ID')],
   },
@@ -1803,7 +1939,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '05. Admin — Food Sections',
     summary:
-      'Safely delete a food exchange section version (409 CONTENT_MUST_BE_ARCHIVED if live published, 409 CONTENT_VERSION_IN_USE with referencing meals and active trainee countdown). Hard-deletes unused versions and soft-deletes versions with retired history.',
+      'Safely delete a food exchange section version directly without archiving (409 CONTENT_VERSION_IN_USE with referencing meals and active trainee countdown when in use). Hard-deletes unused versions and soft-deletes versions with retired history.',
     auth: 'bearer',
     params: [
       uuidParam('id', 'Food section ID'),
@@ -1843,7 +1979,13 @@ const ROUTES: RouteDoc[] = [
     tag: '06. Admin — Meal Sections',
     summary: 'List all meal sections',
     auth: 'bearer',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by title or slug'),
+      queryParam('status', 'Filter by status'),
+      queryParam('includeArchived', 'Include archived sections (true | false)'),
+      queryParam('ids', 'Comma-separated meal section UUIDs'),
+    ],
   },
   {
     method: 'post',
@@ -1875,13 +2017,18 @@ const ROUTES: RouteDoc[] = [
     summary: 'Update a meal section',
     auth: 'bearer',
     params: [uuidParam('id', 'Meal section ID')],
+    bodyExample: {
+      slug: 'high-protein-breakfast',
+      title: 'High-Protein Breakfast',
+    },
   },
   {
     method: 'delete',
     path: '/admin/meal-sections/:id',
     audience: 'admin',
     tag: '06. Admin — Meal Sections',
-    summary: 'Archive a meal section',
+    summary:
+      'Safely delete a meal section (HARD delete when unreferenced, SOFT delete if referenced only by retired meal history; 409 MEAL_SECTION_IN_USE if used by active meals)',
     auth: 'bearer',
     params: [uuidParam('id', 'Meal section ID')],
   },
@@ -1894,7 +2041,17 @@ const ROUTES: RouteDoc[] = [
     tag: '07. Admin — Meals & Meal Items',
     summary: 'List all shared meals',
     auth: 'bearer',
-    params: paginationParams(),
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by title or slug'),
+      queryParam('status', 'Filter by status (DRAFT | PUBLISHED)'),
+      queryParam('includeArchived', 'Include archived meals (true | false)'),
+      queryParam(
+        'preferPublished',
+        'Prefer latest published version (true | false)',
+      ),
+      queryParam('ids', 'Comma-separated meal or version UUIDs'),
+    ],
   },
   {
     method: 'post',
@@ -1904,6 +2061,18 @@ const ROUTES: RouteDoc[] = [
     summary: 'Create a new draft shared meal',
     auth: 'bearer',
     successStatus: 201,
+    bodyExample: {
+      slug: 'chicken-rice-bowl',
+      sectionId: '00000000-0000-4000-8000-000000000001',
+      title: 'Grilled Chicken & Brown Rice Bowl',
+      items: [
+        {
+          memberId: '00000000-0000-4000-8000-000000000002',
+          exchangeUnits: 2,
+          position: 1,
+        },
+      ],
+    },
   },
   {
     method: 'get',
@@ -1922,6 +2091,17 @@ const ROUTES: RouteDoc[] = [
     summary: 'Revise a shared meal',
     auth: 'bearer',
     params: [uuidParam('id', 'Meal ID')],
+    bodyExample: {
+      sectionId: '00000000-0000-4000-8000-000000000001',
+      title: 'Grilled Chicken & Brown Rice Bowl',
+      items: [
+        {
+          memberId: '00000000-0000-4000-8000-000000000002',
+          exchangeUnits: 2,
+          position: 1,
+        },
+      ],
+    },
   },
   {
     method: 'post',
@@ -1938,7 +2118,8 @@ const ROUTES: RouteDoc[] = [
     path: '/admin/meals/:id',
     audience: 'admin',
     tag: '07. Admin — Meals & Meal Items',
-    summary: 'Archive a shared meal',
+    summary:
+      'Archive an unused shared meal (blocks in-use meals with 409 CONTENT_VERSION_IN_USE)',
     auth: 'bearer',
     params: [uuidParam('id', 'Meal ID')],
   },
@@ -1948,7 +2129,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '07. Admin — Meals & Meal Items',
     summary:
-      'Safely delete a shared meal version (409 CONTENT_MUST_BE_ARCHIVED if live published, 409 CONTENT_VERSION_IN_USE with referencing programs and active trainee countdown). Hard-deletes unused versions and soft-deletes versions with retired history.',
+      'Safely delete a shared meal version directly without archiving (409 CONTENT_VERSION_IN_USE with referencing programs and active trainee countdown when in use). Hard-deletes unused versions and soft-deletes versions with retired history.',
     auth: 'bearer',
     params: [
       uuidParam('id', 'Meal ID'),
@@ -2208,7 +2389,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '10. Admin — Reference Lookups',
     summary:
-      'List all entries (active and inactive) in a reference lookup table; for allergens also includes linked non-archived ingredients',
+      'List entries in a reference lookup table (active-only for allergens with linked non-archived ingredients; active and inactive for other tables)',
     auth: 'bearer',
     params: [
       {
@@ -2257,6 +2438,12 @@ const ROUTES: RouteDoc[] = [
         },
       },
     ],
+    bodyExample: {
+      code: 'LUPIN',
+      label: 'Lupin',
+      display_order: 10,
+      ingredient_ids: [],
+    },
   },
   {
     method: 'patch',
@@ -2282,13 +2469,19 @@ const ROUTES: RouteDoc[] = [
         schema: { type: 'string' },
       },
     ],
+    bodyExample: {
+      label: 'Lupin Beans',
+      display_order: 10,
+      ingredient_ids: [],
+    },
   },
   {
     method: 'delete',
     path: '/admin/lookups/:table/:code',
     audience: 'admin',
     tag: '10. Admin — Reference Lookups',
-    summary: 'Deactivate a reference lookup entry',
+    summary:
+      'Permanently delete an unreferenced allergen, or deactivate an entry in other reference lookup tables',
     auth: 'bearer',
     params: [
       {
@@ -2316,6 +2509,12 @@ const ROUTES: RouteDoc[] = [
     tag: '11. Admin — Support, FAQ & Legal',
     summary: 'List all FAQ entries (including inactive drafts)',
     auth: 'bearer',
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by Arabic or English question/answer'),
+      queryParam('category', 'Filter by FAQ category'),
+      queryParam('status', 'Filter by status (ACTIVE | INACTIVE)'),
+    ],
   },
   {
     method: 'post',
@@ -2344,6 +2543,10 @@ const ROUTES: RouteDoc[] = [
     summary: 'Update an FAQ entry',
     auth: 'bearer',
     params: [uuidParam('id', 'FAQ entry ID')],
+    bodyExample: {
+      active: true,
+      displayOrder: 5,
+    },
   },
   {
     method: 'delete',
@@ -2361,6 +2564,12 @@ const ROUTES: RouteDoc[] = [
     tag: '11. Admin — Support, FAQ & Legal',
     summary: 'List all legal document versions (Terms & Privacy)',
     auth: 'bearer',
+    params: [
+      ...paginationParams(),
+      queryParam('search', 'Filter by title, version, or content'),
+      queryParam('type', 'Filter by document type (TERMS | PRIVACY)'),
+      queryParam('locale', 'Filter by locale (en | ar)'),
+    ],
   },
   {
     method: 'post',
@@ -2387,7 +2596,7 @@ const ROUTES: RouteDoc[] = [
     audience: 'admin',
     tag: '13. Admin — Trainees & Accounts',
     summary:
-      'List non-admin trainees with conversion funnel, goal/level distributions, top programs, and engagement analytics',
+      'List non-admin trainees with read-only subscription status/KPIs, goal/level distributions, top programs, and engagement analytics',
     auth: 'bearer',
     params: [
       ...paginationParams(10),
@@ -2554,7 +2763,7 @@ export function buildOpenApiDocument(audience: SwaggerAudience) {
     if (route.auth === 'bearer' || responseDoc?.errors?.['401']) {
       responses['401'] = errorResponse('401');
     }
-    if (responseDoc?.errors?.['402']) {
+    if (route.subscriptionRequired || responseDoc?.errors?.['402']) {
       responses['402'] = errorResponse('402');
     }
     if (route.auth === 'bearer' || responseDoc?.errors?.['403']) {

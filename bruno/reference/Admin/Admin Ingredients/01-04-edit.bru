@@ -5,7 +5,7 @@ meta {
 }
 
 patch {
-  url: {{baseUrl}}/admin/ingredients/{{contentId}}
+  url: {{baseUrl}}/admin/ingredients/{{ingredientId}}
   body: json
   auth: bearer
 }
@@ -31,6 +31,6 @@ tests {
 
 docs {
   Contract version: v1 / 0.4.0.
-  description is optional: omit it to preserve the saved description, send a string to replace it, or null to clear it. Other content fields shown above remain required. Success includes the saved ingredient and description.
+  Updates ingredient title, dietaryTags, and allergenCodes (ingredients are always verified and have no description field). Set ingredientId to an ID returned by GET /admin/ingredients.
   Never commit populated credentials or runtime tokens.
 }

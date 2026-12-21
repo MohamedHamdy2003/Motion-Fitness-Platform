@@ -61,17 +61,17 @@ export function estimateGeminiCostUsd(
     inputPerMillion = 0.75;
     outputPerMillion = 3.75;
   } else if (
-    normalized.includes('3.5-flash-lite') ||
-    normalized.includes('2.5-flash')
-  ) {
-    inputPerMillion = 0.3;
-    outputPerMillion = 2.5;
-  } else if (
     normalized.includes('2.5-flash-lite') ||
     normalized.includes('2.0-flash')
   ) {
     inputPerMillion = 0.1;
     outputPerMillion = 0.4;
+  } else if (
+    normalized.includes('3.5-flash-lite') ||
+    normalized.includes('2.5-flash')
+  ) {
+    inputPerMillion = 0.3;
+    outputPerMillion = 2.5;
   }
   const cost =
     (Math.max(0, inputTokens) / 1_000_000) * inputPerMillion +

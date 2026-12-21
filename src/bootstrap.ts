@@ -28,6 +28,29 @@ export async function createApp() {
   server.disable('x-powered-by');
   if (e.TRUST_PROXY === 'true') server.set('trust proxy', 1);
 
+  const origins = e.CORS_ORIGINS.split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (origins.length)
+    app.enableCors({
+      origin: origins,
+      allowedHeaders: [
+        'Authorization',
+        'Content-Type',
+        'If-None-Match',
+        'X-Deletion-Token',
+        'X-Timezone',
+      ],
+      exposedHeaders: [
+        'ETag',
+        'X-Request-Id',
+        'X-RateLimit-Limit',
+        'X-RateLimit-Remaining',
+        'X-RateLimit-Reset',
+        'Retry-After',
+      ],
+    });
+
   const edgeBuckets = new Map<string, EdgeBucket>();
   const windowSeconds = 60;
   const maxRequestsPerWindow = e.API_RATE_LIMIT_PER_MINUTE;
@@ -37,6 +60,10 @@ export async function createApp() {
     (req: ApiRequest, res: express.Response, next: express.NextFunction) => {
       req.requestId = randomUUID();
       res.setHeader('x-request-id', req.requestId);
+      if (req.method === 'OPTIONS') {
+        next();
+        return;
+      }
       const isPublicCacheable =
         req.method === 'GET' &&
         (req.path.startsWith('/api/v1/references/') ||
@@ -125,28 +152,6 @@ export async function createApp() {
   app.useGlobalFilters(new ErrorFilter());
   app.setGlobalPrefix('api/v1');
   if (e.SWAGGER_ENABLED === 'true') setupSwagger(app);
-  const origins = e.CORS_ORIGINS.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  if (origins.length)
-    app.enableCors({
-      origin: origins,
-      allowedHeaders: [
-        'Authorization',
-        'Content-Type',
-        'If-None-Match',
-        'X-Deletion-Token',
-        'X-Timezone',
-      ],
-      exposedHeaders: [
-        'ETag',
-        'X-Request-Id',
-        'X-RateLimit-Limit',
-        'X-RateLimit-Remaining',
-        'X-RateLimit-Reset',
-        'Retry-After',
-      ],
-    });
   app.enableShutdownHooks();
   await app.init();
   app.get(AdminEventsService).attachToHttpServer(app.getHttpServer());

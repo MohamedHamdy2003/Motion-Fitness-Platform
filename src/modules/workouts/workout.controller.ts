@@ -28,6 +28,7 @@ export class WorkoutController {
   ) {}
 
   @Get('current')
+  @UseGuards(SubscriptionGuard)
   current(@Req() req: ApiRequest) {
     return this.workouts.current(req.principal.userId);
   }

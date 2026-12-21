@@ -124,6 +124,7 @@ export class MediaService {
     size: number,
     library = false,
     metadata?: MediaMetadataInput,
+    manager?: EntityManager,
   ) {
     const client = this.presignClient();
     const mediaId = randomUUID();
@@ -139,7 +140,7 @@ export class MediaService {
       { expiresIn: 300 },
     );
     await query(
-      this.db,
+      manager ?? this.db,
       `INSERT INTO media_assets(
          id,owner_user_id,storage_key,upload_key,mime,size,status,library_asset,
          title,description,muscle_groups,equipment,duration_seconds,width,height,thumbnail_media_id
@@ -370,7 +371,16 @@ export class MediaService {
       };
     }
     if (metadata && Object.keys(metadata).length > 0) {
-      await this.updateMetadata(id, metadata);
+      const safeMeta = optimizedMeta
+        ? (({ width: _w, height: _h, ...rest }) => {
+            void _w;
+            void _h;
+            return rest;
+          })(metadata)
+        : metadata;
+      if (Object.keys(safeMeta).length > 0) {
+        await this.updateMetadata(id, safeMeta);
+      }
     }
     await this.erase(media.upload_key).catch(() => undefined);
     const [fresh] = await query(

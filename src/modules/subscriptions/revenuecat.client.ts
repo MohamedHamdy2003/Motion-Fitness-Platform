@@ -12,10 +12,6 @@ export class RevenueCatClient {
     return environment().REVENUECAT_SECRET_API_KEY.trim().length > 0;
   }
 
-  isWebhookConfigured(): boolean {
-    return environment().REVENUECAT_WEBHOOK_AUTH.trim().length > 0;
-  }
-
   verifyWebhookAuth(authorizationHeader: string | undefined): void {
     const secret = environment().REVENUECAT_WEBHOOK_AUTH.trim();
     if (!secret) {

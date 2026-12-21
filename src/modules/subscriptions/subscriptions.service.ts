@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { ApiError } from '../../common/http';
 import { environment } from '../../config/environment';
@@ -15,6 +15,7 @@ import {
   isUuidString,
   parseRevenueCatSubscriber,
   parseRevenueCatWebhookEvent,
+  RevenueCatParsedSubscriber,
   RevenueCatParsedWebhookEvent,
   SubscriptionPlanConfig,
   SubscriptionStore,
@@ -42,7 +43,95 @@ export class SubscriptionsService {
       monthlyProductId:
         env.REVENUECAT_MONTHLY_PRODUCT_ID.trim() || 'motion_premium_monthly',
       trialDays: env.SUBSCRIPTION_TRIAL_DAYS,
+      enforcementEnabled: env.SUBSCRIPTION_ENFORCEMENT_ENABLED === 'true',
     };
+  }
+
+  private trialIdentityHash(
+    kind: 'EMAIL' | 'GOOGLE' | 'APPLE',
+    value: string,
+  ): string {
+    return createHmac('sha256', environment().JWT_SECRET)
+      .update(`motion:trial-grant:v1:${kind}:${value.trim().toLowerCase()}`)
+      .digest('hex');
+  }
+
+  private async collectUserTrialIdentityHashes(
+    runner: DataSource | EntityManager,
+    userId: string,
+  ): Promise<Array<{ hash: string; kind: 'EMAIL' | 'GOOGLE' | 'APPLE' }>> {
+    const [user] = (await query(
+      runner,
+      `SELECT email_normalized FROM users WHERE id = $1`,
+      [userId],
+    )) as Array<{ email_normalized: string | null }>;
+    const identities = (await query(
+      runner,
+      `SELECT provider, provider_subject
+       FROM auth_identities
+       WHERE user_id = $1 AND provider IN ('GOOGLE', 'APPLE')`,
+      [userId],
+    )) as Array<{ provider: 'GOOGLE' | 'APPLE'; provider_subject: string }>;
+
+    const result: Array<{ hash: string; kind: 'EMAIL' | 'GOOGLE' | 'APPLE' }> =
+      [];
+    if (user?.email_normalized) {
+      result.push({
+        kind: 'EMAIL',
+        hash: this.trialIdentityHash('EMAIL', user.email_normalized),
+      });
+    }
+    for (const ident of identities) {
+      if (ident.provider_subject) {
+        result.push({
+          kind: ident.provider,
+          hash: this.trialIdentityHash(ident.provider, ident.provider_subject),
+        });
+      }
+    }
+    return result;
+  }
+
+  private async findPriorTrialGrant(
+    runner: DataSource | EntityManager,
+    userId: string,
+  ): Promise<Date | null> {
+    const hashes = await this.collectUserTrialIdentityHashes(runner, userId);
+    if (hashes.length === 0) return null;
+    const [existingGrant] = (await query(
+      runner,
+      `SELECT granted_at
+       FROM trial_grants
+       WHERE identity_hash = ANY($1::text[])
+       ORDER BY granted_at ASC
+       LIMIT 1`,
+      [hashes.map((h) => h.hash)],
+    )) as Array<{ granted_at: string | Date }>;
+    return existingGrant?.granted_at
+      ? new Date(existingGrant.granted_at)
+      : null;
+  }
+
+  async recordTrialGrantsForUser(
+    manager: EntityManager,
+    userId: string,
+  ): Promise<void> {
+    const row = await this.readRow(manager, userId);
+    if (!row?.trial_started_at) return;
+    const hashes = await this.collectUserTrialIdentityHashes(manager, userId);
+    if (hashes.length === 0) return;
+    await query(
+      manager,
+      `INSERT INTO trial_grants (identity_hash, kind, granted_at)
+       SELECT h, k, $3
+       FROM unnest($1::text[], $2::text[]) AS t(h, k)
+       ON CONFLICT (identity_hash) DO NOTHING`,
+      [
+        hashes.map((h) => h.hash),
+        hashes.map((h) => h.kind),
+        new Date(row.trial_started_at),
+      ],
+    );
   }
 
   private async readRow(
@@ -55,7 +144,8 @@ export class SubscriptionsService {
               store_original_transaction_id, trial_started_at, trial_ends_at,
               trial_reminder_sent_at, current_period_starts_at,
               current_period_ends_at, grace_period_ends_at, will_renew,
-              canceled_at, billing_issue_detected_at, last_synced_at
+              canceled_at, billing_issue_detected_at, last_synced_at,
+              last_event_occurred_at
        FROM user_subscriptions
        WHERE user_id = $1`,
       [userId],
@@ -70,6 +160,29 @@ export class SubscriptionsService {
     const config = this.planConfig();
     if (config.trialDays <= 0) return false;
 
+    const [adminRole] = await query(
+      manager,
+      `SELECT 1 FROM user_roles WHERE user_id = $1 AND role_code = 'ADMIN' LIMIT 1`,
+      [userId],
+    );
+    if (adminRole) return false;
+
+    const priorGrant = await this.findPriorTrialGrant(manager, userId);
+    if (priorGrant) {
+      await query(
+        manager,
+        `INSERT INTO user_subscriptions (
+           user_id, status, provider, entitlement_id,
+           trial_started_at, trial_ends_at, trial_reminder_sent_at,
+           created_at, updated_at
+         )
+         VALUES ($1, 'EXPIRED', 'APP_TRIAL', $2, $3, $3, now(), now(), now())
+         ON CONFLICT (user_id) DO NOTHING`,
+        [userId, config.entitlementId, priorGrant],
+      );
+      return false;
+    }
+
     const [inserted] = await query(
       manager,
       `INSERT INTO user_subscriptions (
@@ -80,11 +193,36 @@ export class SubscriptionsService {
          $1, 'TRIALING', 'APP_TRIAL', $2,
          now(), now() + ($3 * interval '1 day'), now(), now()
        )
-       ON CONFLICT (user_id) DO NOTHING
+       ON CONFLICT (user_id) DO UPDATE SET
+         status = 'TRIALING',
+         provider = 'APP_TRIAL',
+         entitlement_id = EXCLUDED.entitlement_id,
+         trial_started_at = EXCLUDED.trial_started_at,
+         trial_ends_at = EXCLUDED.trial_ends_at,
+         updated_at = now()
+       WHERE user_subscriptions.status = 'NONE'
+         AND user_subscriptions.provider = 'NONE'
+         AND user_subscriptions.trial_started_at IS NULL
        RETURNING user_id, trial_started_at, trial_ends_at`,
       [userId, config.entitlementId, config.trialDays],
     );
     if (!inserted) return false;
+
+    const hashes = await this.collectUserTrialIdentityHashes(manager, userId);
+    if (hashes.length > 0) {
+      await query(
+        manager,
+        `INSERT INTO trial_grants (identity_hash, kind, granted_at)
+         SELECT h, k, $3
+         FROM unnest($1::text[], $2::text[]) AS t(h, k)
+         ON CONFLICT (identity_hash) DO NOTHING`,
+        [
+          hashes.map((h) => h.hash),
+          hashes.map((h) => h.kind),
+          inserted.trial_started_at,
+        ],
+      );
+    }
 
     await query(
       manager,
@@ -110,8 +248,21 @@ export class SubscriptionsService {
     userId: string,
     manager?: EntityManager,
   ): Promise<SubscriptionSummary> {
-    const row = await this.readRow(manager ?? this.db, userId);
-    return evaluateSubscriptionAccess(row, new Date(), this.planConfig());
+    const runner = manager ?? this.db;
+    const config = this.planConfig();
+    const row = await this.readRow(runner, userId);
+    const summary = evaluateSubscriptionAccess(row, new Date(), config);
+    if (!row && summary.trialEligible) {
+      const priorGrant = await this.findPriorTrialGrant(runner, userId);
+      if (priorGrant) {
+        return {
+          ...summary,
+          trialEligible: false,
+          trialUsed: true,
+        };
+      }
+    }
+    return summary;
   }
 
   async isActivePaidSubscription(
@@ -129,25 +280,48 @@ export class SubscriptionsService {
     };
   }
 
+  async isAdminUser(
+    userId: string,
+    runner: DataSource | EntityManager = this.db,
+  ): Promise<boolean> {
+    const [adminRole] = await query(
+      runner,
+      `SELECT 1 FROM user_roles WHERE user_id = $1 AND role_code = 'ADMIN' LIMIT 1`,
+      [userId],
+    );
+    return Boolean(adminRole);
+  }
+
   async assertHasAccess(userId: string): Promise<SubscriptionSummary> {
     const summary = await this.getSummary(userId);
     if (environment().SUBSCRIPTION_ENFORCEMENT_ENABLED !== 'true') {
       return summary;
     }
     if (summary.hasAccess) return summary;
+    if (await this.isAdminUser(userId)) return summary;
 
-    const [adminRole] = await query(
-      this.db,
-      `SELECT 1 FROM user_roles WHERE user_id = $1 AND role_code = 'ADMIN' LIMIT 1`,
-      [userId],
-    );
-    if (adminRole) return summary;
+    throw new ApiError('SUBSCRIPTION_REQUIRED', 402, undefined, summary);
+  }
+
+  // Allows first-time (NONE) users to complete initial onboarding/matching, while
+  // blocking expired or revoked accounts from burning paid AI or changing programs.
+  async assertActiveOrInitialAccess(
+    userId: string,
+    manager?: EntityManager,
+  ): Promise<SubscriptionSummary> {
+    const summary = await this.getSummary(userId, manager);
+    if (environment().SUBSCRIPTION_ENFORCEMENT_ENABLED !== 'true') {
+      return summary;
+    }
+    if (summary.hasAccess || summary.status === 'NONE') return summary;
+    if (await this.isAdminUser(userId, manager ?? this.db)) return summary;
 
     throw new ApiError('SUBSCRIPTION_REQUIRED', 402, undefined, summary);
   }
 
   async syncFromRevenueCat(userId: string): Promise<SubscriptionSummary> {
     const config = this.planConfig();
+    const fetchedAt = new Date();
     const rawSubscriber = await this.revenueCat.fetchSubscriber(userId);
     const parsed = parseRevenueCatSubscriber(
       rawSubscriber,
@@ -156,6 +330,7 @@ export class SubscriptionsService {
     );
 
     let pendingPush: PushNotificationPayload | null = null;
+    let stateChanged = false;
     const summary = await this.db.transaction(async (manager) => {
       const [user] = await query(
         manager,
@@ -169,6 +344,16 @@ export class SubscriptionsService {
       if (!user) throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
 
       const existing = await this.readRow(manager, userId);
+
+      // Avoid overwriting a newer webhook state committed while fetchSubscriber was in flight.
+      if (
+        existing?.last_event_occurred_at &&
+        new Date(existing.last_event_occurred_at).getTime() >
+          fetchedAt.getTime()
+      ) {
+        return this.getSummary(userId, manager);
+      }
+
       const wasPremium = existing
         ? evaluateSubscriptionAccess(existing, new Date(), config).isPremium
         : false;
@@ -179,12 +364,14 @@ export class SubscriptionsService {
             existing.provider === 'REVENUECAT' &&
             (existing.status === 'ACTIVE' || existing.status === 'GRACE_PERIOD')
           ) {
+            stateChanged = true;
             await query(
               manager,
               `UPDATE user_subscriptions
                SET status = 'EXPIRED',
                    will_renew = false,
                    grace_period_ends_at = NULL,
+                   current_period_ends_at = LEAST(COALESCE(current_period_ends_at, now()), now()),
                    last_synced_at = now(),
                    updated_at = now()
                WHERE user_id = $1`,
@@ -203,92 +390,51 @@ export class SubscriptionsService {
         return this.getSummary(userId, manager);
       }
 
-      // Preserve an active 7-day App Trial if RevenueCat only holds an old expired record.
+      // Preserve an active 7-day App Trial cleanly without polluting it with expired store data.
       const keepActiveTrial =
         existing?.status === 'TRIALING' &&
         existing.trial_ends_at &&
         new Date(existing.trial_ends_at).getTime() > Date.now() &&
-        parsed.status === 'EXPIRED';
+        (parsed.status === 'EXPIRED' || parsed.status === 'REVOKED');
 
-      const targetStatus = keepActiveTrial ? 'TRIALING' : parsed.status;
-      const targetProvider = keepActiveTrial ? 'APP_TRIAL' : 'REVENUECAT';
+      if (keepActiveTrial) {
+        await query(
+          manager,
+          `UPDATE user_subscriptions
+           SET last_synced_at = now(), updated_at = now()
+           WHERE user_id = $1`,
+          [userId],
+        );
+        return this.getSummary(userId, manager);
+      }
 
-      await query(
-        manager,
-        `INSERT INTO user_subscriptions (
-           user_id, status, provider, entitlement_id, product_id, store,
-           store_original_transaction_id, current_period_starts_at,
-           current_period_ends_at, grace_period_ends_at, will_renew,
-           canceled_at, billing_issue_detected_at, last_synced_at,
-           created_at, updated_at
-         )
-         VALUES (
-           $1, $2, $3, $4, $5, $6,
-           $7, $8,
-           $9, $10, $11,
-           $12, $13, now(),
-           now(), now()
-         )
-         ON CONFLICT (user_id) DO UPDATE SET
-           status = EXCLUDED.status,
-           provider = EXCLUDED.provider,
-           entitlement_id = EXCLUDED.entitlement_id,
-           product_id = COALESCE(EXCLUDED.product_id, user_subscriptions.product_id),
-           store = COALESCE(EXCLUDED.store, user_subscriptions.store),
-           store_original_transaction_id = COALESCE(
-             EXCLUDED.store_original_transaction_id,
-             user_subscriptions.store_original_transaction_id
-           ),
-           current_period_starts_at = COALESCE(
-             EXCLUDED.current_period_starts_at,
-             user_subscriptions.current_period_starts_at
-           ),
-           current_period_ends_at = EXCLUDED.current_period_ends_at,
-           grace_period_ends_at = EXCLUDED.grace_period_ends_at,
-           will_renew = EXCLUDED.will_renew,
-           canceled_at = EXCLUDED.canceled_at,
-           billing_issue_detected_at = EXCLUDED.billing_issue_detected_at,
-           last_synced_at = now(),
-           updated_at = now()`,
-        [
-          userId,
-          targetStatus,
-          targetProvider,
-          parsed.entitlementId,
-          parsed.productId,
-          parsed.store,
-          parsed.storeOriginalTransactionId,
-          parsed.currentPeriodStartsAt,
-          parsed.currentPeriodEndsAt,
-          parsed.gracePeriodEndsAt,
-          parsed.willRenew,
-          parsed.canceledAt,
-          parsed.billingIssueDetectedAt,
-        ],
-      );
+      stateChanged = this.didParsedStateChange(existing, parsed);
+      await this.upsertFromParsedSubscriber(manager, userId, parsed);
 
-      await query(
-        manager,
-        `INSERT INTO subscription_events (
-           id, provider, external_event_id, user_id, event_type,
-           product_id, store, store_transaction_id, payload
-         )
-         VALUES ($1, 'REVENUECAT', $2, $3, 'CLIENT_SYNC', $4, $5, $6, $7::jsonb)`,
-        [
-          randomUUID(),
-          `sync:${userId}:${randomUUID()}`,
-          userId,
-          parsed.productId,
-          parsed.store,
-          parsed.storeOriginalTransactionId,
-          JSON.stringify({
-            status: targetStatus,
-            willRenew: parsed.willRenew,
-            currentPeriodEndsAt:
-              parsed.currentPeriodEndsAt?.toISOString() ?? null,
-          }),
-        ],
-      );
+      if (stateChanged) {
+        await query(
+          manager,
+          `INSERT INTO subscription_events (
+             id, provider, external_event_id, user_id, event_type,
+             product_id, store, store_transaction_id, payload
+           )
+           VALUES ($1, 'REVENUECAT', $2, $3, 'CLIENT_SYNC', $4, $5, $6, $7::jsonb)`,
+          [
+            randomUUID(),
+            `sync:${userId}:${randomUUID()}`,
+            userId,
+            parsed.productId,
+            parsed.store,
+            parsed.storeOriginalTransactionId,
+            JSON.stringify({
+              status: parsed.status,
+              willRenew: parsed.willRenew,
+              currentPeriodEndsAt:
+                parsed.currentPeriodEndsAt?.toISOString() ?? null,
+            }),
+          ],
+        );
+      }
 
       const updatedSummary = await this.getSummary(userId, manager);
       if (!wasPremium && updatedSummary.isPremium) {
@@ -309,7 +455,9 @@ export class SubscriptionsService {
     if (pendingPush) {
       this.push?.dispatchAsync(userId, pendingPush);
     }
-    this.adminEvents?.emit(['users', 'analytics']);
+    if (stateChanged) {
+      this.adminEvents?.emit(['users', 'analytics']);
+    }
     return summary;
   }
 
@@ -326,7 +474,11 @@ export class SubscriptionsService {
   }> {
     this.revenueCat.verifyWebhookAuth(authorizationHeader);
     const config = this.planConfig();
-    const event = parseRevenueCatWebhookEvent(rawBody, config.entitlementId);
+    const event = parseRevenueCatWebhookEvent(
+      rawBody,
+      config.entitlementId,
+      config.monthlyProductId,
+    );
     if (!event) {
       throw new ApiError(
         'VALIDATION_ERROR',
@@ -335,11 +487,30 @@ export class SubscriptionsService {
       );
     }
 
+    // For TRANSFER events lacking inline expiration, prefetch recipient subscriber state
+    // BEFORE committing deduplication so transient RevenueCat 5xx errors return 503 for retry.
+    const prefetchedRecipients = new Map<string, RevenueCatParsedSubscriber>();
+    if (
+      event.type === 'TRANSFER' &&
+      (!event.expirationAt || event.expirationAt.getTime() <= Date.now()) &&
+      this.revenueCat.isApiConfigured()
+    ) {
+      const toIds = Array.from(
+        new Set(event.transferredTo.filter(isUuidString)),
+      );
+      for (const recipientId of toIds) {
+        const rawSub = await this.revenueCat.fetchSubscriber(recipientId);
+        prefetchedRecipients.set(
+          recipientId,
+          parseRevenueCatSubscriber(rawSub, config.entitlementId, new Date()),
+        );
+      }
+    }
+
     const pushesToSend: Array<{
       userId: string;
       notification: PushNotificationPayload;
     }> = [];
-    const usersToSyncAfterTransfer: string[] = [];
 
     const outcome = await this.db.transaction(async (manager) => {
       const targetUser = await this.resolveWebhookUser(manager, event);
@@ -358,16 +529,23 @@ export class SubscriptionsService {
           event.id,
           targetUser?.id ?? null,
           event.type,
-          event.productId,
+          event.newProductId ?? event.productId,
           event.store,
           event.originalTransactionId ?? event.transactionId,
           JSON.stringify({
             type: event.type,
             entitlementIds: event.entitlementIds,
             productId: event.productId,
+            newProductId: event.newProductId,
             store: event.store,
             cancelReason: event.cancelReason,
             expirationAt: event.expirationAt?.toISOString() ?? null,
+            ...(event.type === 'TRANSFER'
+              ? {
+                  transferredFrom: event.transferredFrom,
+                  transferredTo: event.transferredTo,
+                }
+              : {}),
           }),
           event.occurredAt,
         ],
@@ -391,44 +569,73 @@ export class SubscriptionsService {
       }
 
       if (event.type === 'TRANSFER') {
-        const fromIds = event.transferredFrom.filter(isUuidString);
-        const toIds = event.transferredTo.filter(isUuidString);
-        if (fromIds.length > 0) {
-          await query(
+        const fromIds = Array.from(
+          new Set(event.transferredFrom.filter(isUuidString)),
+        );
+        const toIds = Array.from(
+          new Set(event.transferredTo.filter(isUuidString)),
+        );
+        const toIdSet = new Set(toIds);
+        const allIds = Array.from(new Set([...fromIds, ...toIds])).sort();
+        if (allIds.length > 0) {
+          const lockedUsers = (await query(
             manager,
-            `UPDATE user_subscriptions
-             SET status = 'EXPIRED',
-                 will_renew = false,
-                 grace_period_ends_at = NULL,
-                 current_period_ends_at = LEAST(COALESCE(current_period_ends_at, now()), now()),
-                 store_original_transaction_id = NULL,
-                 last_synced_at = now(),
-                 updated_at = now()
-             WHERE user_id = ANY($1::uuid[])
-               AND provider = 'REVENUECAT'`,
-            [fromIds],
+            `SELECT id, status
+             FROM users
+             WHERE id = ANY($1::uuid[])
+             ORDER BY id ASC
+             FOR UPDATE`,
+            [allIds],
+          )) as Array<{ id: string; status: string }>;
+          const activeUserIds = new Set(
+            lockedUsers.filter((u) => u.status === 'ACTIVE').map((u) => u.id),
           );
-        }
-        if (toIds.length > 0) {
-          const validRecipients = (await query(
-            manager,
-            `SELECT id FROM users WHERE id = ANY($1::uuid[]) AND status = 'ACTIVE'`,
-            [toIds],
-          )) as Array<{ id: string }>;
-          for (const recipient of validRecipients) {
+          const lockedUserIds = new Set(lockedUsers.map((u) => u.id));
+
+          const revokeFromIds = fromIds.filter(
+            (id) => lockedUserIds.has(id) && !toIdSet.has(id),
+          );
+          if (revokeFromIds.length > 0) {
+            await query(
+              manager,
+              `UPDATE user_subscriptions
+               SET status = 'EXPIRED',
+                   will_renew = false,
+                   grace_period_ends_at = NULL,
+                   current_period_ends_at = LEAST(COALESCE(current_period_ends_at, now()), now()),
+                   store_original_transaction_id = NULL,
+                   last_event_occurred_at = GREATEST(COALESCE(last_event_occurred_at, $2), $2),
+                   last_synced_at = now(),
+                   updated_at = now()
+               WHERE user_id = ANY($1::uuid[])
+                 AND provider = 'REVENUECAT'`,
+              [revokeFromIds, event.occurredAt],
+            );
+          }
+
+          for (const recipientId of toIds) {
+            if (!activeUserIds.has(recipientId)) continue;
             if (
               event.expirationAt &&
               event.expirationAt.getTime() > Date.now()
             ) {
               await this.upsertActivePaidRow(
                 manager,
-                recipient.id,
+                recipientId,
                 config,
                 event,
                 true,
               );
             } else {
-              usersToSyncAfterTransfer.push(recipient.id);
+              const prefetched = prefetchedRecipients.get(recipientId);
+              if (prefetched?.found) {
+                await this.upsertFromParsedSubscriber(
+                  manager,
+                  recipientId,
+                  prefetched,
+                  event.occurredAt,
+                );
+              }
             }
           }
         }
@@ -459,11 +666,48 @@ export class SubscriptionsService {
         };
       }
 
-      const userId = targetUser.id;
-      const locale = targetUser.locale;
-      await query(manager, `SELECT id FROM users WHERE id = $1 FOR UPDATE`, [
-        userId,
-      ]);
+      const [lockedUser] = (await query(
+        manager,
+        `SELECT u.id, u.status, p.locale
+         FROM users u
+         LEFT JOIN user_profiles p ON p.user_id = u.id
+         WHERE u.id = $1
+         FOR UPDATE OF u`,
+        [targetUser.id],
+      )) as Array<{ id: string; status: string; locale: string | null }>;
+      if (!lockedUser) {
+        return {
+          ok: true as const,
+          ignored: true,
+          reason: 'USER_NOT_FOUND',
+          eventId: event.id,
+          eventType: event.type,
+        };
+      }
+
+      const userId = lockedUser.id;
+      const locale = lockedUser.locale;
+      const isActiveUser = lockedUser.status === 'ACTIVE';
+      const existing = await this.readRow(manager, userId);
+
+      // Ignore out-of-order webhook events older than the last applied event timestamp.
+      if (
+        existing?.last_event_occurred_at &&
+        event.occurredAt.getTime() <
+          new Date(existing.last_event_occurred_at).getTime()
+      ) {
+        return {
+          ok: true as const,
+          ignored: true,
+          reason: 'STALE_EVENT',
+          eventId: event.id,
+          eventType: event.type,
+        };
+      }
+
+      const wasPremium = existing
+        ? evaluateSubscriptionAccess(existing, new Date(), config).isPremium
+        : false;
 
       switch (event.type) {
         case 'INITIAL_PURCHASE':
@@ -472,8 +716,25 @@ export class SubscriptionsService {
         case 'PRODUCT_CHANGE':
         case 'NON_RENEWING_PURCHASE':
         case 'SUBSCRIPTION_EXTENDED':
-        case 'TEMPORARY_ENTITLEMENT_GRANT': {
-          const willRenew = event.type !== 'NON_RENEWING_PURCHASE';
+        case 'TEMPORARY_ENTITLEMENT_GRANT':
+        case 'REFUND_REVERSED': {
+          const isNonRenewing = event.type === 'NON_RENEWING_PURCHASE';
+          const willRenew = !isNonRenewing;
+          // Never write ACTIVE with a NULL current_period_ends_at for renewing subscriptions
+          // (which would accidentally grant permanent lifetime access).
+          if (
+            !isNonRenewing &&
+            !event.expirationAt &&
+            !existing?.current_period_ends_at
+          ) {
+            return {
+              ok: true as const,
+              ignored: true,
+              reason: 'MISSING_EXPIRATION',
+              eventId: event.id,
+              eventType: event.type,
+            };
+          }
           await this.upsertActivePaidRow(
             manager,
             userId,
@@ -481,14 +742,22 @@ export class SubscriptionsService {
             event,
             willRenew,
           );
-          if (event.type === 'INITIAL_PURCHASE') {
+          if (
+            (event.type === 'INITIAL_PURCHASE' ||
+              event.type === 'REFUND_REVERSED') &&
+            !wasPremium &&
+            isActiveUser
+          ) {
             const notif = await this.insertSubscriptionNotification(
               manager,
               userId,
               locale,
               'SUBSCRIPTION_ACTIVATED',
               {
-                productId: event.productId ?? config.monthlyProductId,
+                productId:
+                  event.newProductId ??
+                  event.productId ??
+                  config.monthlyProductId,
                 expiresAt: event.expirationAt?.toISOString() ?? null,
               },
             );
@@ -505,9 +774,10 @@ export class SubscriptionsService {
               `INSERT INTO user_subscriptions (
                  user_id, status, provider, entitlement_id, product_id, store,
                  store_original_transaction_id, current_period_ends_at,
-                 will_renew, canceled_at, last_synced_at, created_at, updated_at
+                 will_renew, canceled_at, last_event_occurred_at, last_synced_at,
+                 created_at, updated_at
                )
-               VALUES ($1, 'REVOKED', 'REVENUECAT', $2, $3, $4, $5, $6, false, $6, now(), now(), now())
+               VALUES ($1, 'REVOKED', 'REVENUECAT', $2, $3, $4, $5, $6, false, $6, $6, now(), now(), now())
                ON CONFLICT (user_id) DO UPDATE SET
                  status = 'REVOKED',
                  provider = 'REVENUECAT',
@@ -517,6 +787,10 @@ export class SubscriptionsService {
                  grace_period_ends_at = NULL,
                  will_renew = false,
                  canceled_at = EXCLUDED.canceled_at,
+                 last_event_occurred_at = GREATEST(
+                   COALESCE(user_subscriptions.last_event_occurred_at, EXCLUDED.last_event_occurred_at),
+                   EXCLUDED.last_event_occurred_at
+                 ),
                  last_synced_at = now(),
                  updated_at = now()`,
               [
@@ -529,58 +803,190 @@ export class SubscriptionsService {
               ],
             );
           } else {
+            // Do not let an already-expired prior cycle's CANCELLATION modify a newer active cycle.
+            const currentEndMs = existing?.current_period_ends_at
+              ? new Date(existing.current_period_ends_at).getTime()
+              : 0;
+            const eventEndMs = event.expirationAt?.getTime() ?? 0;
+            if (
+              existing?.status === 'ACTIVE' &&
+              eventEndMs > 0 &&
+              eventEndMs <= Date.now() &&
+              currentEndMs > Date.now()
+            ) {
+              return {
+                ok: true as const,
+                ignored: true,
+                reason: 'STALE_CANCELLATION',
+                eventId: event.id,
+                eventType: event.type,
+              };
+            }
+            const nextStatus =
+              event.expirationAt && event.expirationAt.getTime() > Date.now()
+                ? 'ACTIVE'
+                : 'EXPIRED';
             await query(
               manager,
-              `UPDATE user_subscriptions
-               SET will_renew = false,
-                   canceled_at = COALESCE(canceled_at, $2),
-                   current_period_ends_at = COALESCE($3, current_period_ends_at),
-                   last_synced_at = now(),
-                   updated_at = now()
-               WHERE user_id = $1`,
-              [userId, event.occurredAt, event.expirationAt],
+              `INSERT INTO user_subscriptions (
+                 user_id, status, provider, entitlement_id, product_id, store,
+                 store_original_transaction_id, current_period_ends_at,
+                 will_renew, canceled_at, last_event_occurred_at, last_synced_at,
+                 created_at, updated_at
+               )
+               VALUES ($1, $2, 'REVENUECAT', $3, $4, $5, $6, $7, false, $8, $8, now(), now(), now())
+               ON CONFLICT (user_id) DO UPDATE SET
+                 will_renew = false,
+                 canceled_at = COALESCE(user_subscriptions.canceled_at, EXCLUDED.canceled_at),
+                 current_period_ends_at = COALESCE(
+                   CASE
+                     WHEN EXCLUDED.current_period_ends_at IS NOT NULL
+                      AND (user_subscriptions.current_period_ends_at IS NULL
+                           OR EXCLUDED.current_period_ends_at >= user_subscriptions.current_period_ends_at)
+                     THEN EXCLUDED.current_period_ends_at
+                     ELSE user_subscriptions.current_period_ends_at
+                   END,
+                   EXCLUDED.current_period_ends_at
+                 ),
+                 last_event_occurred_at = GREATEST(
+                   COALESCE(user_subscriptions.last_event_occurred_at, EXCLUDED.last_event_occurred_at),
+                   EXCLUDED.last_event_occurred_at
+                 ),
+                 last_synced_at = now(),
+                 updated_at = now()`,
+              [
+                userId,
+                nextStatus,
+                config.entitlementId,
+                event.productId ?? config.monthlyProductId,
+                event.store,
+                event.originalTransactionId ?? event.transactionId,
+                event.expirationAt,
+                event.occurredAt,
+              ],
             );
           }
           break;
         }
 
-        case 'BILLING_ISSUE': {
-          const hasFutureGrace =
-            event.gracePeriodExpirationAt &&
-            event.gracePeriodExpirationAt.getTime() > Date.now();
+        case 'SUBSCRIPTION_PAUSED': {
           await query(
             manager,
             `UPDATE user_subscriptions
-             SET status = CASE WHEN $2::boolean THEN 'GRACE_PERIOD' ELSE status END,
-                 grace_period_ends_at = COALESCE($3, grace_period_ends_at),
-                 billing_issue_detected_at = $4,
+             SET will_renew = false,
+                 last_event_occurred_at = GREATEST(COALESCE(last_event_occurred_at, $2), $2),
                  last_synced_at = now(),
                  updated_at = now()
-             WHERE user_id = $1`,
+             WHERE user_id = $1 AND provider = 'REVENUECAT'`,
+            [userId, event.occurredAt],
+          );
+          break;
+        }
+
+        case 'BILLING_ISSUE': {
+          const isActiveAppTrial =
+            existing?.status === 'TRIALING' &&
+            existing.provider === 'APP_TRIAL' &&
+            existing.trial_ends_at &&
+            new Date(existing.trial_ends_at).getTime() > Date.now();
+          if (existing?.status === 'REVOKED' || isActiveAppTrial) {
+            return {
+              ok: true as const,
+              ignored: true,
+              reason:
+                existing.status === 'REVOKED'
+                  ? 'ALREADY_REVOKED'
+                  : 'ACTIVE_APP_TRIAL',
+              eventId: event.id,
+              eventType: event.type,
+            };
+          }
+          const hasFutureGrace = Boolean(
+            event.gracePeriodExpirationAt &&
+            event.gracePeriodExpirationAt.getTime() > Date.now(),
+          );
+          const insertStatus = hasFutureGrace
+            ? 'GRACE_PERIOD'
+            : event.expirationAt && event.expirationAt.getTime() > Date.now()
+              ? 'ACTIVE'
+              : 'EXPIRED';
+          await query(
+            manager,
+            `INSERT INTO user_subscriptions (
+               user_id, status, provider, entitlement_id, product_id, store,
+               store_original_transaction_id, current_period_ends_at,
+               grace_period_ends_at, billing_issue_detected_at,
+               last_event_occurred_at, last_synced_at, created_at, updated_at
+             )
+             VALUES ($1, $2, 'REVENUECAT', $3, $4, $5, $6, $7, $8, $9, $9, now(), now(), now())
+             ON CONFLICT (user_id) DO UPDATE SET
+               status = CASE WHEN $10::boolean THEN 'GRACE_PERIOD' ELSE user_subscriptions.status END,
+               provider = 'REVENUECAT',
+               product_id = COALESCE(EXCLUDED.product_id, user_subscriptions.product_id),
+               store = COALESCE(EXCLUDED.store, user_subscriptions.store),
+               grace_period_ends_at = COALESCE(EXCLUDED.grace_period_ends_at, user_subscriptions.grace_period_ends_at),
+               billing_issue_detected_at = EXCLUDED.billing_issue_detected_at,
+               last_event_occurred_at = GREATEST(
+                 COALESCE(user_subscriptions.last_event_occurred_at, EXCLUDED.last_event_occurred_at),
+                 EXCLUDED.last_event_occurred_at
+               ),
+               last_synced_at = now(),
+               updated_at = now()`,
             [
               userId,
-              Boolean(hasFutureGrace),
+              insertStatus,
+              config.entitlementId,
+              event.productId ?? config.monthlyProductId,
+              event.store,
+              event.originalTransactionId ?? event.transactionId,
+              event.expirationAt,
               event.gracePeriodExpirationAt,
               event.occurredAt,
+              hasFutureGrace,
             ],
           );
-          const notif = await this.insertSubscriptionNotification(
-            manager,
-            userId,
-            locale,
-            'SUBSCRIPTION_BILLING_ISSUE',
-            {
-              productId: event.productId ?? config.monthlyProductId,
-              gracePeriodEndsAt:
-                event.gracePeriodExpirationAt?.toISOString() ?? null,
-            },
-          );
-          if (notif) pushesToSend.push({ userId, notification: notif });
+          if (isActiveUser) {
+            const notif = await this.insertSubscriptionNotification(
+              manager,
+              userId,
+              locale,
+              'SUBSCRIPTION_BILLING_ISSUE',
+              {
+                productId: event.productId ?? config.monthlyProductId,
+                gracePeriodEndsAt:
+                  event.gracePeriodExpirationAt?.toISOString() ?? null,
+              },
+            );
+            if (notif) pushesToSend.push({ userId, notification: notif });
+          }
           break;
         }
 
         case 'EXPIRATION': {
-          const existing = await this.readRow(manager, userId);
+          // Do not overwrite a refund revocation or an active 7-day App Trial.
+          if (existing?.status === 'REVOKED') {
+            return {
+              ok: true as const,
+              ignored: true,
+              reason: 'ALREADY_REVOKED',
+              eventId: event.id,
+              eventType: event.type,
+            };
+          }
+          if (
+            existing?.status === 'TRIALING' &&
+            existing.trial_ends_at &&
+            new Date(existing.trial_ends_at).getTime() > Date.now()
+          ) {
+            return {
+              ok: true as const,
+              ignored: true,
+              reason: 'ACTIVE_APP_TRIAL',
+              eventId: event.id,
+              eventType: event.type,
+            };
+          }
+
           // Ignore stale EXPIRATION if a newer renewal period is already active.
           const currentEndMs = existing?.current_period_ends_at
             ? new Date(existing.current_period_ends_at).getTime()
@@ -607,9 +1013,10 @@ export class SubscriptionsService {
             `INSERT INTO user_subscriptions (
                user_id, status, provider, entitlement_id, product_id, store,
                store_original_transaction_id, current_period_ends_at,
-               grace_period_ends_at, will_renew, last_synced_at, created_at, updated_at
+               grace_period_ends_at, will_renew, last_event_occurred_at,
+               last_synced_at, created_at, updated_at
              )
-             VALUES ($1, 'EXPIRED', 'REVENUECAT', $2, $3, $4, $5, $6, NULL, false, now(), now(), now())
+             VALUES ($1, 'EXPIRED', 'REVENUECAT', $2, $3, $4, $5, $6, NULL, false, $7, now(), now(), now())
              ON CONFLICT (user_id) DO UPDATE SET
                status = 'EXPIRED',
                provider = 'REVENUECAT',
@@ -618,6 +1025,10 @@ export class SubscriptionsService {
                current_period_ends_at = COALESCE(EXCLUDED.current_period_ends_at, user_subscriptions.current_period_ends_at),
                grace_period_ends_at = NULL,
                will_renew = false,
+               last_event_occurred_at = GREATEST(
+                 COALESCE(user_subscriptions.last_event_occurred_at, EXCLUDED.last_event_occurred_at),
+                 EXCLUDED.last_event_occurred_at
+               ),
                last_synced_at = now(),
                updated_at = now()`,
             [
@@ -627,19 +1038,24 @@ export class SubscriptionsService {
               event.store,
               event.originalTransactionId ?? event.transactionId,
               event.expirationAt ?? event.occurredAt,
+              event.occurredAt,
             ],
           );
-          const notif = await this.insertSubscriptionNotification(
-            manager,
-            userId,
-            locale,
-            'SUBSCRIPTION_EXPIRED',
-            {
-              productId: event.productId ?? config.monthlyProductId,
-              expiredAt: (event.expirationAt ?? event.occurredAt).toISOString(),
-            },
-          );
-          if (notif) pushesToSend.push({ userId, notification: notif });
+          if (isActiveUser) {
+            const notif = await this.insertSubscriptionNotification(
+              manager,
+              userId,
+              locale,
+              'SUBSCRIPTION_EXPIRED',
+              {
+                productId: event.productId ?? config.monthlyProductId,
+                expiredAt: (
+                  event.expirationAt ?? event.occurredAt
+                ).toISOString(),
+              },
+            );
+            if (notif) pushesToSend.push({ userId, notification: notif });
+          }
           break;
         }
 
@@ -664,15 +1080,6 @@ export class SubscriptionsService {
       this.push?.dispatchAsync(item.userId, item.notification);
     }
 
-    if (
-      usersToSyncAfterTransfer.length > 0 &&
-      this.revenueCat.isApiConfigured()
-    ) {
-      for (const recipientId of usersToSyncAfterTransfer) {
-        await this.syncFromRevenueCat(recipientId).catch(() => undefined);
-      }
-    }
-
     if (!outcome.deduplicated && !outcome.ignored) {
       this.adminEvents?.emit(['users', 'analytics']);
     }
@@ -682,64 +1089,204 @@ export class SubscriptionsService {
 
   async processTrialReminders(): Promise<{ sent: number }> {
     const config = this.planConfig();
+    if (!config.enforcementEnabled) {
+      return { sent: 0 };
+    }
+
     const dispatched: Array<{
       userId: string;
       notification: PushNotificationPayload;
     }> = [];
 
-    await this.db.transaction(async (manager) => {
-      const dueRows = (await query(
-        manager,
-        `UPDATE user_subscriptions us
-         SET trial_reminder_sent_at = now(),
-             updated_at = now()
-         WHERE us.user_id IN (
-           SELECT s.user_id
-           FROM user_subscriptions s
-           JOIN users u ON u.id = s.user_id
-           WHERE s.status = 'TRIALING'
-             AND s.trial_reminder_sent_at IS NULL
-             AND s.trial_ends_at IS NOT NULL
-             AND s.trial_ends_at > now()
-             AND s.trial_ends_at <= now() + interval '24 hours'
-             AND u.status = 'ACTIVE'
-           ORDER BY s.trial_ends_at ASC
-           LIMIT 50
-           FOR UPDATE OF s SKIP LOCKED
-         )
-         RETURNING us.user_id AS "userId",
-                   us.trial_ends_at AS "trialEndsAt",
-                   (SELECT p.locale FROM user_profiles p WHERE p.user_id = us.user_id) AS locale`,
-      )) as Array<{
-        userId: string;
-        trialEndsAt: string | Date;
-        locale: string | null;
-      }>;
-
-      for (const row of dueRows) {
-        const trialEndsAtIso = new Date(row.trialEndsAt).toISOString();
-        const notif = await this.insertSubscriptionNotification(
+    for (let batch = 0; batch < 20; batch += 1) {
+      let batchCount = 0;
+      await this.db.transaction(async (manager) => {
+        const dueRows = (await query(
           manager,
-          row.userId,
-          row.locale,
-          'TRIAL_EXPIRING',
-          {
-            trialEndsAt: trialEndsAtIso,
-            entitlementId: config.entitlementId,
-            productId: config.monthlyProductId,
-          },
-        );
-        if (notif) {
-          dispatched.push({ userId: row.userId, notification: notif });
+          `UPDATE user_subscriptions us
+           SET trial_reminder_sent_at = now(),
+               updated_at = now()
+           WHERE us.user_id IN (
+             SELECT s.user_id
+             FROM user_subscriptions s
+             JOIN users u ON u.id = s.user_id
+             WHERE s.status = 'TRIALING'
+               AND s.trial_reminder_sent_at IS NULL
+               AND s.trial_ends_at IS NOT NULL
+               AND s.trial_ends_at > now()
+               AND s.trial_ends_at <= now() + interval '24 hours'
+               AND u.status = 'ACTIVE'
+               AND NOT EXISTS (
+                 SELECT 1 FROM user_roles ur
+                 WHERE ur.user_id = s.user_id AND ur.role_code = 'ADMIN'
+               )
+             ORDER BY s.trial_ends_at ASC
+             LIMIT 50
+             FOR UPDATE OF s SKIP LOCKED
+           )
+           RETURNING us.user_id AS "userId",
+                     us.trial_ends_at AS "trialEndsAt",
+                     (SELECT p.locale FROM user_profiles p WHERE p.user_id = us.user_id) AS locale`,
+        )) as Array<{
+          userId: string;
+          trialEndsAt: string | Date;
+          locale: string | null;
+        }>;
+
+        batchCount = dueRows.length;
+        if (dueRows.length === 0) return;
+
+        const ids: string[] = [];
+        const userIds: string[] = [];
+        const titles: string[] = [];
+        const bodies: string[] = [];
+        const payloads: string[] = [];
+
+        for (const row of dueRows) {
+          const isArabic =
+            typeof row.locale === 'string' &&
+            row.locale.toLowerCase().startsWith('ar');
+          const copy = notificationCopy(
+            'TRIAL_EXPIRING',
+            isArabic,
+            config.trialDays,
+          );
+          ids.push(randomUUID());
+          userIds.push(row.userId);
+          titles.push(copy.title);
+          bodies.push(copy.body);
+          payloads.push(
+            JSON.stringify({
+              trialEndsAt: new Date(row.trialEndsAt).toISOString(),
+              entitlementId: config.entitlementId,
+              productId: config.monthlyProductId,
+            }),
+          );
         }
-      }
-    });
+
+        const inserted = (await query(
+          manager,
+          `INSERT INTO notifications (id, user_id, type, title, body, payload)
+           SELECT id, user_id, 'TRIAL_EXPIRING', title, body, payload::jsonb
+           FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[])
+             AS t(id, user_id, title, body, payload)
+           RETURNING id, user_id AS "userId", type, title, body, payload`,
+          [ids, userIds, titles, bodies, payloads],
+        )) as Array<PushNotificationPayload & { userId: string }>;
+
+        for (const notif of inserted) {
+          dispatched.push({
+            userId: notif.userId,
+            notification: {
+              id: notif.id,
+              type: notif.type,
+              title: notif.title,
+              body: notif.body,
+              payload: notif.payload,
+            },
+          });
+        }
+      });
+
+      if (batchCount < 50) break;
+    }
 
     for (const item of dispatched) {
       this.push?.dispatchAsync(item.userId, item.notification);
     }
 
     return { sent: dispatched.length };
+  }
+
+  private didParsedStateChange(
+    existing: UserSubscriptionRow | null,
+    parsed: RevenueCatParsedSubscriber,
+  ): boolean {
+    if (!existing) return true;
+    const sameDate = (a: string | Date | null, b: Date | null) =>
+      (a ? new Date(a).getTime() : null) === (b ? b.getTime() : null);
+    return (
+      existing.status !== parsed.status ||
+      existing.provider !== 'REVENUECAT' ||
+      existing.product_id !== parsed.productId ||
+      existing.store !== parsed.store ||
+      Boolean(existing.will_renew) !== parsed.willRenew ||
+      !sameDate(existing.current_period_ends_at, parsed.currentPeriodEndsAt) ||
+      !sameDate(existing.grace_period_ends_at, parsed.gracePeriodEndsAt) ||
+      !sameDate(existing.canceled_at, parsed.canceledAt) ||
+      !sameDate(
+        existing.billing_issue_detected_at,
+        parsed.billingIssueDetectedAt,
+      )
+    );
+  }
+
+  private async upsertFromParsedSubscriber(
+    manager: EntityManager,
+    userId: string,
+    parsed: RevenueCatParsedSubscriber,
+    occurredAt?: Date,
+  ): Promise<void> {
+    await query(
+      manager,
+      `INSERT INTO user_subscriptions (
+         user_id, status, provider, entitlement_id, product_id, store,
+         store_original_transaction_id, current_period_starts_at,
+         current_period_ends_at, grace_period_ends_at, will_renew,
+         canceled_at, billing_issue_detected_at, last_event_occurred_at,
+         last_synced_at, created_at, updated_at
+       )
+       VALUES (
+         $1, $2, 'REVENUECAT', $3, $4, $5,
+         $6, $7,
+         $8, $9, $10,
+         $11, $12, $13,
+         now(), now(), now()
+       )
+       ON CONFLICT (user_id) DO UPDATE SET
+         status = EXCLUDED.status,
+         provider = 'REVENUECAT',
+         entitlement_id = EXCLUDED.entitlement_id,
+         product_id = COALESCE(EXCLUDED.product_id, user_subscriptions.product_id),
+         store = COALESCE(EXCLUDED.store, user_subscriptions.store),
+         store_original_transaction_id = COALESCE(
+           EXCLUDED.store_original_transaction_id,
+           user_subscriptions.store_original_transaction_id
+         ),
+         current_period_starts_at = COALESCE(
+           EXCLUDED.current_period_starts_at,
+           user_subscriptions.current_period_starts_at
+         ),
+         current_period_ends_at = EXCLUDED.current_period_ends_at,
+         grace_period_ends_at = EXCLUDED.grace_period_ends_at,
+         will_renew = EXCLUDED.will_renew,
+         canceled_at = EXCLUDED.canceled_at,
+         billing_issue_detected_at = EXCLUDED.billing_issue_detected_at,
+         last_event_occurred_at = CASE
+           WHEN EXCLUDED.last_event_occurred_at IS NOT NULL THEN GREATEST(
+             COALESCE(user_subscriptions.last_event_occurred_at, EXCLUDED.last_event_occurred_at),
+             EXCLUDED.last_event_occurred_at
+           )
+           ELSE user_subscriptions.last_event_occurred_at
+         END,
+         last_synced_at = now(),
+         updated_at = now()`,
+      [
+        userId,
+        parsed.status,
+        parsed.entitlementId,
+        parsed.productId,
+        parsed.store,
+        parsed.storeOriginalTransactionId,
+        parsed.currentPeriodStartsAt,
+        parsed.currentPeriodEndsAt,
+        parsed.gracePeriodEndsAt,
+        parsed.willRenew,
+        parsed.canceledAt,
+        parsed.billingIssueDetectedAt,
+        occurredAt ?? null,
+      ],
+    );
   }
 
   private async upsertActivePaidRow(
@@ -749,21 +1296,27 @@ export class SubscriptionsService {
     event: RevenueCatParsedWebhookEvent,
     willRenew: boolean,
   ): Promise<void> {
+    const resolvedProductId =
+      event.type === 'PRODUCT_CHANGE'
+        ? (event.newProductId ?? event.productId ?? config.monthlyProductId)
+        : (event.productId ?? config.monthlyProductId);
+    const allowShorterPeriod = event.type === 'PRODUCT_CHANGE';
+
     await query(
       manager,
       `INSERT INTO user_subscriptions (
          user_id, status, provider, entitlement_id, product_id, store,
          store_original_transaction_id, current_period_starts_at,
          current_period_ends_at, grace_period_ends_at, will_renew,
-         canceled_at, billing_issue_detected_at, last_synced_at,
-         created_at, updated_at
+         canceled_at, billing_issue_detected_at, last_event_occurred_at,
+         last_synced_at, created_at, updated_at
        )
        VALUES (
          $1, 'ACTIVE', 'REVENUECAT', $2, $3, $4,
          $5, $6,
          $7, NULL, $8,
-         NULL, NULL, now(),
-         now(), now()
+         NULL, NULL, $9,
+         now(), now(), now()
        )
        ON CONFLICT (user_id) DO UPDATE SET
          status = 'ACTIVE',
@@ -779,25 +1332,33 @@ export class SubscriptionsService {
            EXCLUDED.current_period_starts_at,
            user_subscriptions.current_period_starts_at
          ),
-         current_period_ends_at = COALESCE(
-           EXCLUDED.current_period_ends_at,
-           user_subscriptions.current_period_ends_at
-         ),
+         current_period_ends_at = CASE
+           WHEN EXCLUDED.current_period_ends_at IS NULL THEN user_subscriptions.current_period_ends_at
+           WHEN $10::boolean OR user_subscriptions.current_period_ends_at IS NULL
+             THEN EXCLUDED.current_period_ends_at
+           ELSE GREATEST(user_subscriptions.current_period_ends_at, EXCLUDED.current_period_ends_at)
+         END,
          grace_period_ends_at = NULL,
          will_renew = EXCLUDED.will_renew,
          canceled_at = NULL,
          billing_issue_detected_at = NULL,
+         last_event_occurred_at = GREATEST(
+           COALESCE(user_subscriptions.last_event_occurred_at, EXCLUDED.last_event_occurred_at),
+           EXCLUDED.last_event_occurred_at
+         ),
          last_synced_at = now(),
          updated_at = now()`,
       [
         userId,
         config.entitlementId,
-        event.productId ?? config.monthlyProductId,
+        resolvedProductId,
         event.store,
         event.originalTransactionId ?? event.transactionId,
         event.purchasedAt ?? event.occurredAt,
         event.expirationAt,
         willRenew,
+        event.occurredAt,
+        allowShorterPeriod,
       ],
     );
   }
@@ -813,21 +1374,37 @@ export class SubscriptionsService {
         ),
       ),
     );
-    if (candidates.length === 0) return null;
+    if (candidates.length > 0) {
+      const rows = (await query(
+        manager,
+        `SELECT u.id, p.locale
+         FROM users u
+         LEFT JOIN user_profiles p ON p.user_id = u.id
+         WHERE u.id = ANY($1::uuid[])`,
+        [candidates],
+      )) as Array<{ id: string; locale: string | null }>;
 
-    const rows = (await query(
-      manager,
-      `SELECT u.id, p.locale
-       FROM users u
-       LEFT JOIN user_profiles p ON p.user_id = u.id
-       WHERE u.id = ANY($1::uuid[])`,
-      [candidates],
-    )) as Array<{ id: string; locale: string | null }>;
-
-    for (const candidate of candidates) {
-      const match = rows.find((r) => r.id === candidate);
-      if (match) return match;
+      for (const candidate of candidates) {
+        const match = rows.find((r) => r.id === candidate);
+        if (match) return match;
+      }
     }
+
+    const txId = event.originalTransactionId ?? event.transactionId;
+    if (txId) {
+      const [byTx] = (await query(
+        manager,
+        `SELECT u.id, p.locale
+         FROM user_subscriptions us
+         JOIN users u ON u.id = us.user_id
+         LEFT JOIN user_profiles p ON p.user_id = u.id
+         WHERE us.store_original_transaction_id = $1
+         LIMIT 1`,
+        [txId],
+      )) as Array<{ id: string; locale: string | null }>;
+      if (byTx) return byTx;
+    }
+
     return null;
   }
 
@@ -844,7 +1421,7 @@ export class SubscriptionsService {
   ): Promise<PushNotificationPayload | null> {
     const isArabic =
       typeof locale === 'string' && locale.toLowerCase().startsWith('ar');
-    const copy = notificationCopy(type, isArabic);
+    const copy = notificationCopy(type, isArabic, this.planConfig().trialDays);
     const [inserted] = (await query(
       manager,
       `INSERT INTO notifications (id, user_id, type, title, body, payload)
@@ -870,6 +1447,7 @@ function notificationCopy(
     | 'SUBSCRIPTION_BILLING_ISSUE'
     | 'SUBSCRIPTION_EXPIRED',
   isArabic: boolean,
+  trialDays = 7,
 ): { title: string; body: string } {
   switch (type) {
     case 'TRIAL_EXPIRING':
@@ -880,7 +1458,7 @@ function notificationCopy(
           }
         : {
             title: 'Your free trial ends tomorrow',
-            body: 'Less than 24 hours remain in your 7-day Motion free trial. Subscribe to Motion Premium to keep your training and nutrition plan uninterrupted.',
+            body: `Less than 24 hours remain in your ${trialDays}-day Motion free trial. Subscribe to Motion Premium to keep your training and nutrition plan uninterrupted.`,
           };
     case 'SUBSCRIPTION_ACTIVATED':
       return isArabic

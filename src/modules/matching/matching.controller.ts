@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   Inject,
+  Optional,
   Param,
   Post,
   Query,
@@ -26,18 +27,23 @@ import {
   rulesetInput,
 } from './matching.contract';
 import { ProgramMatchingService } from './program-matching.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 @Controller('me/matching')
 @UseGuards(AuthGuard)
 export class MatchingController {
   constructor(
     @Inject(ProgramMatchingService) private matching: ProgramMatchingService,
     @Inject(RateLimit) private rate: RateLimit,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private subscriptions?: SubscriptionsService,
   ) {}
   @Get('status') status(@Req() req: ApiRequest) {
     return this.matching.status(req.principal.userId);
   }
   @Post('retry') async retry(@Req() req: ApiRequest, @Body() body: unknown) {
     parse(z.object({}).strict().optional(), body);
+    await this.subscriptions?.assertActiveOrInitialAccess(req.principal.userId);
     await this.rate.take('matching-retry', req.principal.userId, 3, 900);
     return this.matching.triggerUser(req.principal.userId, true);
   }

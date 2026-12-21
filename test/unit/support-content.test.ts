@@ -48,17 +48,36 @@ describe('App Store & Google Play compliant legal documents and FAQ', () => {
     // English store compliance checks
     expect(termsEn.content).toMatch(/NOT a medical device/i);
     expect(termsEn.content).toMatch(/does not automatically cancel/i);
+    expect(termsEn.content).toMatch(/7-Day Free Trial/i);
+    expect(termsEn.content).toMatch(/automatically renews/i);
+    expect(termsEn.content).not.toMatch(/12-week/i);
     expect(privacyEn.content).toMatch(/NEVER sell/i);
     expect(privacyEn.content).toMatch(/Google Gemini/i);
+    expect(privacyEn.content).toMatch(/RevenueCat/i);
     expect(privacyEn.content).toMatch(/Delete Account/i);
     expect(privacyEn.content).toMatch(/30 days/i);
+    expect(privacyEn.content).not.toMatch(/12-week/i);
+    expect(privacyEn.content).not.toMatch(/severity/i);
 
     // Arabic store compliance checks
     expect(termsAr.content).toContain('ليس جهازاً طبياً');
     expect(termsAr.content).toContain('لا يلغي تلقائياً');
+    expect(termsAr.content).toContain('7 أيام');
+    expect(termsAr.content).toContain('يتجدد الاشتراك تلقائياً');
+    expect(termsAr.content).not.toContain('12 أسبوعاً');
     expect(privacyAr.content).toContain('لا نبيع');
     expect(privacyAr.content).toContain('Google Gemini');
+    expect(privacyAr.content).toContain('RevenueCat');
     expect(privacyAr.content).toContain('حذف الحساب');
     expect(privacyAr.content).toContain('30 يوماً');
+    expect(privacyAr.content).not.toContain('12 أسبوعاً');
+    expect(privacyAr.content).not.toContain('درجة الشدة');
+
+    for (const faq of SEEDED_FAQ_ENTRIES) {
+      expect(faq.answerEn).not.toMatch(/12-week/i);
+      expect(faq.answerEn).not.toMatch(/unverified ingredients/i);
+      expect(faq.answerAr).not.toContain('12 أسبوعاً');
+      expect(faq.answerAr).not.toContain('غير الموثّقة');
+    }
   });
 });

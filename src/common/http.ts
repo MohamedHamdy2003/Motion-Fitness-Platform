@@ -122,8 +122,6 @@ const apiErrorMessages: Record<string, string> = {
   STORAGE_INVALID_RESPONSE:
     'Storage returned an invalid response while verifying the file.',
   CHECK_IN_ALREADY_SUBMITTED: 'A check-in has already been submitted today.',
-  PROGRAM_CHANGE_STALE:
-    'The proposed program recommendation is no longer current. Please retry matching.',
   ONBOARDING_FIELDS_LOCKED:
     'Program-defining profile fields cannot be modified via PATCH /me while a program is active.',
   TRAINING_DAYS_COUNT_LOCKED:
@@ -166,12 +164,16 @@ const apiErrorMessages: Record<string, string> = {
   FITTING_INVALID_OUTPUT:
     'The exercise safety fitting service returned an invalid response. Please retry.',
   SUBSCRIPTION_REQUIRED:
-    'Your 7-day free trial has ended. Subscribe to Motion Premium to continue accessing workouts, nutrition plans, and check-ins.',
+    'Your free trial has ended. Subscribe to Motion Premium to continue accessing workouts, nutrition plans, and check-ins.',
   REVENUECAT_NOT_CONFIGURED:
     'Subscription verification is not configured on this server yet.',
   REVENUECAT_SYNC_FAILED:
     'Could not verify subscription status with the billing provider. Please try again shortly.',
   INVALID_WEBHOOK_SIGNATURE: 'Invalid webhook authorization header.',
+  NO_ELIGIBLE_PROGRAM:
+    'No published program currently matches this goal, fitness level, and weekly schedule combination.',
+  CHECK_IN_NOT_DUE:
+    'A check-in was already recorded recently. Please wait until your next scheduled check-in date.',
 };
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const r = schema.safeParse(value);

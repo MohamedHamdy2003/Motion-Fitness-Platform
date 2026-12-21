@@ -208,8 +208,10 @@ export class ContentMediaController {
     const b = parse(uploadIntentSchema, body);
     const { mime, size, ...rawMeta } = b;
     const meta = normalizeMetadata(rawMeta);
-    await this.ensureValidThumbnail(meta.thumbnailMediaId);
-    return this.media.intent(req.principal.userId, mime, size, true, meta);
+    return this.db.transaction(async (m) => {
+      await this.ensureValidThumbnail(meta.thumbnailMediaId, undefined, m);
+      return this.media.intent(req.principal.userId, mime, size, true, meta, m);
+    });
   }
 
   @Post(':id/finalize')
@@ -221,17 +223,23 @@ export class ContentMediaController {
     const rawMeta = parse(finalizeSchema, body ?? {});
     const meta = normalizeMetadata(rawMeta);
     id = parse(uuid, id);
-    await this.ensureValidThumbnail(meta.thumbnailMediaId, id);
-    const [asset] = await query(
-      this.db,
-      `SELECT * FROM media_assets WHERE id=$1 AND library_asset=true AND NOT library_archived`,
-      [id],
-    );
-    if (!asset) throw new ApiError('NOT_FOUND', 404);
-    if (asset.status === 'READY' && asset.owner_user_id === null) {
-      if (Object.keys(meta).length > 0) {
-        await this.media.updateMetadata(id, meta);
+    const alreadyReady = await this.db.transaction(async (m) => {
+      await this.ensureValidThumbnail(meta.thumbnailMediaId, id, m);
+      const [asset] = await query(
+        m,
+        `SELECT * FROM media_assets WHERE id=$1 AND library_asset=true AND NOT library_archived FOR UPDATE`,
+        [id],
+      );
+      if (!asset) throw new ApiError('NOT_FOUND', 404);
+      if (asset.status === 'READY' && asset.owner_user_id === null) {
+        if (Object.keys(meta).length > 0) {
+          await this.media.updateMetadata(id, meta, m);
+        }
+        return true;
       }
+      return false;
+    });
+    if (alreadyReady) {
       return this.getAssetMetadataRow(id);
     }
     const result = await this.media.finalize(
@@ -251,7 +259,7 @@ export class ContentMediaController {
       `m.library_asset`,
       `(m.owner_user_id IS NULL OR m.owner_user_id=$1)`,
     ];
-    if (q.includeArchived === 'false') {
+    if (q.includeArchived !== 'true') {
       where.push(`NOT m.library_archived`);
     }
     if (q.kind === 'video') {
@@ -389,7 +397,7 @@ export class ContentMediaController {
         m,
         `SELECT id, status, owner_user_id, upload_key, storage_key, thumbnail_media_id
          FROM media_assets
-         WHERE id=$1 AND library_asset
+         WHERE id=$1 AND library_asset AND NOT library_archived
            AND (owner_user_id IS NULL OR (owner_user_id=$2 AND status='PENDING'))
          FOR UPDATE`,
         [id, req.principal.userId],
