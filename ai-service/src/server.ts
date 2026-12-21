@@ -114,7 +114,6 @@ function classifyAiErrorCode(error: unknown, url?: string): string {
   const upper = msg.toUpperCase();
   if (msg === 'MODEL_MISMATCH') return 'MODEL_MISMATCH';
   if (msg === 'INVALID_SELECTION') return 'INVALID_SELECTION';
-  if (msg === 'UNCHANGED_OUTPUT') return 'UNCHANGED_OUTPUT';
   if (
     err?.name === 'TimeoutError' ||
     err?.name === 'AbortError' ||

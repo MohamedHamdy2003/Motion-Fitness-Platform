@@ -70,5 +70,23 @@ describe('routeToRealtimeTopics', () => {
       'users',
       'analytics',
     ]);
+    expect(routeToRealtimeTopics('POST', '/api/v1/auth/google')).toEqual([
+      'users',
+      'analytics',
+    ]);
+    expect(routeToRealtimeTopics('POST', '/api/v1/auth/apple')).toEqual([
+      'users',
+      'analytics',
+    ]);
+    expect(routeToRealtimeTopics('PUT', '/api/v1/me/push-tokens')).toEqual([
+      'users',
+      'analytics',
+    ]);
+    expect(
+      routeToRealtimeTopics('POST', '/api/v1/me/subscription/sync'),
+    ).toEqual(['users', 'analytics']);
+    expect(
+      routeToRealtimeTopics('POST', '/api/v1/webhooks/revenuecat'),
+    ).toEqual(['users', 'analytics']);
   });
 });

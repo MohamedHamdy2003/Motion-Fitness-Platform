@@ -415,11 +415,15 @@ export class AuthService {
           p.userId,
           m,
         );
+        await this.subscriptions.recordTrialGrantsForUser(m, p.userId);
       }
       await query(m, `UPDATE users SET status='DELETION_PENDING' WHERE id=$1`, [
         p.userId,
       ]);
       await this.revoke(m, p.userId);
+      await query(m, `DELETE FROM user_push_tokens WHERE user_id=$1`, [
+        p.userId,
+      ]);
       await query(
         m,
         `INSERT INTO account_deletions(id,user_id,tracking_hash,expires_at) VALUES($1,$2,$3,now()+interval '30 days')`,

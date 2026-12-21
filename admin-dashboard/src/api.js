@@ -181,9 +181,8 @@ export class ApiError extends Error {
       PASSWORDS_DO_NOT_MATCH: 'كلمتا المرور الجديدتان غير متطابقتين.',
       PASSWORD_LOGIN_NOT_ENABLED:
         'تسجيل الدخول بكلمة المرور غير مفعّل لهذا الحساب.',
-      INVALID_CODE: 'رمز التحقق غير صحيح أو منتهي الصلاحية.',
-      INVALID_TOKEN: 'رمز إعادة التعيين غير صالح أو منتهي الصلاحية.',
-      EXPIRED_TOKEN: 'انتهت صلاحية رمز إعادة التعيين. يرجى طلب رمز جديد.',
+      INVALID_OR_EXPIRED_OTP: 'رمز التحقق غير صحيح أو منتهي الصلاحية.',
+      INVALID_RESET_TOKEN: 'رمز إعادة التعيين غير صالح أو منتهي الصلاحية.',
       USER_NOT_FOUND: 'لم يتم العثور على المستخدم المطلوب.',
       PRIMARY_GOAL_NOT_FOUND: 'الهدف الأساسي المحدد غير متاح أو معطّل.',
       FITNESS_LEVEL_NOT_FOUND: 'مستوى اللياقة المحدد غير متاح أو معطّل.',
@@ -265,14 +264,15 @@ export class ApiError extends Error {
       UPLOAD_NOT_FOUND: 'لم يتم العثور على الملف المرفوع في وحدة التخزين.',
       STORAGE_INVALID_RESPONSE:
         'تعذر التحقق من الملف لدى وحدة التخزين. حاول مجدداً.',
-      LEGAL_VERSION_EXISTS: 'يوجد إصدار مسجّل بالفعل بنفس الرقم لهذه الوثيقة.',
       USER_DELETION_PENDING: 'هذا الحساب قيد الحذف بالفعل.',
       CANNOT_MODIFY_ADMIN: 'لا يمكن تعديل حالة حساب مدير النظام.',
       CANNOT_DELETE_ADMIN: 'لا يمكن حذف حساب مدير النظام.',
       CHECK_IN_ALREADY_SUBMITTED:
         'تم تسجيل المتابعة الدورية لهذا اليوم بالفعل.',
-      PROGRAM_CHANGE_STALE:
-        'التوصية المقترحة لم تعد محدّثة. يرجى إعادة تشغيل المطابقة.',
+      CHECK_IN_NOT_DUE:
+        'تم تسجيل متابعة دورية مؤخراً، يرجى الانتظار حتى موعد المتابعة القادم.',
+      NO_ELIGIBLE_PROGRAM:
+        'لا يوجد برنامج منشور مطابق حالياً لهذا الهدف والمستوى وعدد أيام التدريب.',
     };
     super(
       formatActiveEnrollmentError(body?.code, body?.details) ||

@@ -114,11 +114,11 @@ function contentForm(kind, item) {
       preparation: content?.preparation || '',
       preparationState: content?.preparationState || 'COOKED',
       prepMinutes: content?.prepMinutes ?? 0,
-      energyKcal100g: content?.energyKcal100g ?? 100,
-      proteinG100g: content?.proteinG100g ?? 10,
-      carbohydrateG100g: content?.carbohydrateG100g ?? 10,
-      fatG100g: content?.fatG100g ?? 2,
-      fiberG100g: content?.fiberG100g ?? 1,
+      energyKcal100g: item ? (content?.energyKcal100g ?? '') : 100,
+      proteinG100g: item ? (content?.proteinG100g ?? '') : 10,
+      carbohydrateG100g: item ? (content?.carbohydrateG100g ?? '') : 10,
+      fatG100g: item ? (content?.fatG100g ?? '') : 2,
+      fiberG100g: item ? (content?.fiberG100g ?? '') : 1,
       sourceTitle: content?.nutrientSource?.title || 'USDA FoodData Central',
       sourceReference:
         content?.nutrientSource?.reference || 'https://fdc.nal.usda.gov/',
@@ -159,6 +159,7 @@ function payload(kind, form, creating) {
       ...slug,
       content: {
         title: form.title.trim(),
+        description: null,
         dietaryTags: splitList(form.dietaryTags),
         allergenCodes: splitList(form.allergenCodes).map((c) =>
           c.toUpperCase(),

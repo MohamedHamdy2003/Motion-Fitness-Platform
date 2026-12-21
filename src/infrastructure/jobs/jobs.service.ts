@@ -23,6 +23,7 @@ export class JobsService
   private timer?: NodeJS.Timeout;
   private running = false;
   private inFlight: Promise<void> | null = null;
+  private backgroundTasks = new Set<Promise<void>>();
   constructor(
     @Inject(DataSource) private db: DataSource,
     @Inject(SocialService) private social: SocialService,
@@ -31,6 +32,15 @@ export class JobsService
     @Inject(SubscriptionsService)
     private readonly subscriptions?: SubscriptionsService,
   ) {}
+  private trackBackground(task: Promise<unknown>) {
+    const wrapped = task
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        this.backgroundTasks.delete(wrapped);
+      });
+    this.backgroundTasks.add(wrapped);
+  }
   onApplicationBootstrap() {
     if (environment().NODE_ENV !== 'test') {
       let ticks = 0;
@@ -38,19 +48,23 @@ export class JobsService
         void this.tick();
         ticks += 1;
         if (ticks === 1 || ticks % 60 === 0) {
-          void this.subscriptions
-            ?.processTrialReminders()
-            .catch(() => undefined);
+          if (this.subscriptions) {
+            this.trackBackground(this.subscriptions.processTrialReminders());
+          }
         }
-        if (ticks % 720 === 0) void this.cleanup().catch(() => undefined);
+        if (ticks % 720 === 0) {
+          this.trackBackground(this.cleanup());
+        }
       }, 5000).unref();
     }
   }
   async onApplicationShutdown() {
     if (this.timer) clearInterval(this.timer);
-    if (this.inFlight) {
+    const pending: Promise<void>[] = [...this.backgroundTasks];
+    if (this.inFlight) pending.push(this.inFlight);
+    if (pending.length > 0) {
       await Promise.race([
-        this.inFlight,
+        Promise.allSettled(pending).then(() => undefined),
         new Promise<void>((r) => setTimeout(r, 8000).unref()),
       ]);
     }
@@ -256,9 +270,13 @@ export class JobsService
       `DELETE FROM auth_sessions WHERE expires_at<now()`,
       `DELETE FROM jobs WHERE completed_at<now()-interval '7 days' OR (completed_at IS NULL AND attempts>=10 AND created_at<now()-interval '7 days')`,
       `DELETE FROM account_deletions WHERE expires_at<now()`,
-      `DELETE FROM notifications WHERE read_at<now()-interval '90 days'`,
+      `DELETE FROM notifications WHERE read_at<now()-interval '90 days' OR created_at<now()-interval '180 days'`,
       `DELETE FROM uptime_checks WHERE checked_at<now()-interval '30 days'`,
       `DELETE FROM ai_usage_logs WHERE created_at<now()-interval '90 days'`,
+      `DELETE FROM subscription_events WHERE event_type='CLIENT_SYNC' AND processed_at<now()-interval '90 days'`,
+      `DELETE FROM domain_events WHERE created_at<now()-interval '180 days'`,
+      `DELETE FROM ai_rewrite_runs WHERE created_at<now()-interval '180 days'`,
+      `DELETE FROM recommendation_runs WHERE kind='SIMULATION' AND created_at<now()-interval '90 days'`,
     ];
     for (const sql of statements) {
       await query(this.db, sql).catch(() => undefined);
@@ -271,6 +289,25 @@ export class JobsService
     ).catch(() => [])) as Array<{ upload_key: string }>;
     for (const row of staleUploads) {
       if (row.upload_key) {
+        await this.media.erase(row.upload_key).catch(() => undefined);
+      }
+    }
+    const orphanAvatars = (await query(
+      this.db,
+      `DELETE FROM media_assets ma
+       WHERE NOT ma.library_asset
+         AND ma.status='READY'
+         AND ma.created_at<now()-interval '24 hours'
+         AND NOT EXISTS (
+           SELECT 1 FROM user_profiles up WHERE up.avatar_media_id = ma.id
+         )
+       RETURNING ma.storage_key, ma.upload_key`,
+    ).catch(() => [])) as Array<{ storage_key: string; upload_key: string }>;
+    for (const row of orphanAvatars) {
+      if (row.storage_key) {
+        await this.media.erase(row.storage_key).catch(() => undefined);
+      }
+      if (row.upload_key && row.upload_key !== row.storage_key) {
         await this.media.erase(row.upload_key).catch(() => undefined);
       }
     }

@@ -24,16 +24,19 @@ function hashLabelHex(text) {
 
 function deriveAllergenCode(label) {
   const trimmed = String(label || '').trim();
-  const latin = trimmed
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .replace(/_+/g, '_');
-  if (/^[A-Z][A-Z0-9_]{1,49}$/.test(latin)) {
-    return latin;
-  }
-  if (/^[A-Z0-9_]+$/.test(latin) && latin.length > 0) {
-    return `ALLERGEN_${latin}`.slice(0, 50);
+  const isAsciiOnly = /^[\x20-\x7e]+$/.test(trimmed);
+  if (isAsciiOnly) {
+    const latin = trimmed
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .replace(/_+/g, '_');
+    if (/^[A-Z][A-Z0-9_]{1,49}$/.test(latin)) {
+      return latin;
+    }
+    if (/^[A-Z0-9_]+$/.test(latin) && latin.length > 0) {
+      return `ALLERGEN_${latin}`.slice(0, 50);
+    }
   }
   const normalized = trimmed.toLowerCase().replace(/\s+/g, ' ');
   return `ALLERGEN_${hashLabelHex(normalized)}`;
@@ -447,11 +450,9 @@ function AllergenEditorDialog({
             إلغاء
           </button>
           <button type="submit" className="button primary" disabled={saving}>
-            <ButtonContent
-              loading={saving}
-              label={isEditing ? 'حفظ التعديلات' : 'إضافة مسبب الحساسية'}
-              loadingLabel="جارٍ الحفظ…"
-            />
+            <ButtonContent busy={saving}>
+              <span>{isEditing ? 'حفظ التعديلات' : 'إضافة مسبب الحساسية'}</span>
+            </ButtonContent>
           </button>
         </div>
       </form>

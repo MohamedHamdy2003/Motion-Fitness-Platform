@@ -263,4 +263,85 @@ describe('Subscription policy & RevenueCat parsing', () => {
     expect(managementUrlForStore('PLAY_STORE')).toContain('google.com');
     expect(managementUrlForStore(null)).toBeNull();
   });
+
+  it('hardens entitlement matching, re-subscription after refund, trialEligible, and enforcementEnabled=false', () => {
+    const now = new Date('2026-12-20T12:00:00.000Z');
+
+    // Empty entitlement_ids on an unrelated product must NOT grant premium access
+    const unmapped = parseRevenueCatWebhookEvent(
+      {
+        api_version: '1.0',
+        event: {
+          id: 'evt_unmapped',
+          type: 'INITIAL_PURCHASE',
+          app_user_id: '00000000-0000-4000-8000-000000000001',
+          product_id: 'unrelated_one_time_pack',
+          entitlement_ids: [],
+          aliases: null,
+          transferred_from: null,
+          transferred_to: null,
+          new_product_id: null,
+        },
+      },
+      'premium',
+      'motion_premium_monthly',
+    );
+    expect(unmapped).not.toBeNull();
+    expect(unmapped?.matchesConfiguredEntitlement).toBe(false);
+
+    // Re-subscription with a newer purchase_date than a historical refunded_at stays ACTIVE
+    const resubscribed = parseRevenueCatSubscriber(
+      {
+        subscriber: {
+          entitlements: {
+            premium: {
+              expires_date: '2027-01-20T12:00:00Z',
+              product_identifier: 'motion_premium_monthly',
+              purchase_date: '2026-12-20T10:00:00Z',
+            },
+          },
+          subscriptions: {
+            motion_premium_monthly: {
+              expires_date: '2027-01-20T12:00:00Z',
+              purchase_date: '2026-12-20T10:00:00Z',
+              refunded_at: '2026-11-05T10:00:00Z',
+              store: 'app_store',
+            },
+          },
+        },
+      },
+      'premium',
+      now,
+    );
+    expect(resubscribed.status).toBe('ACTIVE');
+    expect(resubscribed.willRenew).toBe(true);
+
+    // Former expired paid subscriber without trial_started_at is NOT trialEligible
+    const expiredPaid = evaluateSubscriptionAccess(
+      makeRow({
+        status: 'EXPIRED',
+        provider: 'REVENUECAT',
+        trial_started_at: null,
+        trial_ends_at: null,
+        current_period_ends_at: '2026-12-10T00:00:00.000Z',
+      }),
+      now,
+      BASE_CONFIG,
+    );
+    expect(expiredPaid.trialEligible).toBe(false);
+    expect(expiredPaid.hasAccess).toBe(false);
+
+    // When enforcement is disabled, hasAccess is true and enforcementEnabled is false
+    const unenforced = evaluateSubscriptionAccess(
+      makeRow({
+        status: 'EXPIRED',
+        provider: 'APP_TRIAL',
+        trial_ends_at: '2026-12-10T00:00:00.000Z',
+      }),
+      now,
+      { ...BASE_CONFIG, enforcementEnabled: false },
+    );
+    expect(unenforced.enforcementEnabled).toBe(false);
+    expect(unenforced.hasAccess).toBe(true);
+  });
 });

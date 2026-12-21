@@ -332,12 +332,6 @@
   border-color: var(--brand-warning-border);
 }
 
-.rst-alert-pill.is-info {
-  background: var(--brand-info-bg);
-  color: var(--brand-info);
-  border-color: var(--brand-info-border);
-}
-
 .rst-alert-pill.is-ok {
   background: var(--brand-success-bg);
   color: var(--brand-success);

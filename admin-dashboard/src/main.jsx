@@ -798,9 +798,19 @@ function App() {
         <ChangePasswordDialog
           api={session.api}
           onClose={() => setPasswordOpen(false)}
-          onChanged={(message) => {
+          onChanged={(message, requiresLogin) => {
             setPasswordOpen(false);
-            setNotice(message);
+            if (requiresLogin) {
+              session?.destroy?.();
+              setDirty(false);
+              setSession(null);
+              setRoute({ section: 'analytics' });
+              clearRoutePath();
+              setNotice('');
+              setSignedOut(message);
+            } else {
+              setNotice(message);
+            }
           }}
         />
       )}
@@ -895,7 +905,9 @@ function App() {
                 <UsersStudio
                   api={session.api}
                   onNavigate={navigate}
-                  realtimeTick={revisions.users || 0}
+                  realtimeTick={
+                    (revisions.users || 0) + (revisions.analytics || 0)
+                  }
                 />
               ) : section.key === 'videos' ? (
                 <VideosStudio
@@ -1033,14 +1045,30 @@ function ChangePasswordDialog({ api, onClose, onChanged }) {
       setError(new Error('كلمتا المرور الجديدتان غير متطابقتين.'));
       return;
     }
+    if (
+      newPassword.length < 8 ||
+      !/\d/.test(newPassword) ||
+      !/[^A-Za-z0-9]/.test(newPassword)
+    ) {
+      setError(
+        new Error(
+          'يجب أن تحتوي كلمة المرور الجديدة على 8 أحرف على الأقل وتتضمن رقماً ورمزاً واحداً على الأقل.',
+        ),
+      );
+      return;
+    }
     setSaving(true);
     try {
-      await api('/auth/change-password', {
+      const res = await api('/auth/change-password', {
         method: 'POST',
         body: { currentPassword, newPassword, confirmPassword },
       });
+      const requiresLogin = res?.requiresLogin !== false;
       onChanged(
-        'تم تغيير كلمة المرور بنجاح وإلغاء الجلسات الأخرى لهذا الحساب.',
+        requiresLogin
+          ? 'تم تغيير كلمة المرور بنجاح وإلغاء جميع الجلسات. يرجى تسجيل الدخول مجدداً بكلمة المرور الجديدة.'
+          : 'تم تغيير كلمة المرور بنجاح.',
+        requiresLogin,
       );
     } catch (reason) {
       setError(reason);
@@ -1062,7 +1090,8 @@ function ChangePasswordDialog({ api, onClose, onChanged }) {
         <div>
           <h2>تغيير كلمة المرور</h2>
           <p className="inline-help">
-            يجب أن تحتوي كلمة المرور الجديدة على 12 حرفاً على الأقل.
+            يجب أن تحتوي كلمة المرور الجديدة على 8 أحرف على الأقل وتتضمن رقماً
+            ورمزاً (مثل @ أو #). سيتم إنهاء جميع الجلسات النشطة بعد الحفظ.
           </p>
         </div>
         <button
@@ -1091,7 +1120,7 @@ function ChangePasswordDialog({ api, onClose, onChanged }) {
           <input
             type="password"
             dir="ltr"
-            minLength="12"
+            minLength="8"
             maxLength="128"
             autoComplete="new-password"
             value={newPassword}
@@ -1103,7 +1132,7 @@ function ChangePasswordDialog({ api, onClose, onChanged }) {
           <input
             type="password"
             dir="ltr"
-            minLength="12"
+            minLength="8"
             maxLength="128"
             autoComplete="new-password"
             value={confirmPassword}
@@ -1402,7 +1431,8 @@ function SignIn({ onSignIn, onExpired, notice }) {
             <>
               <h1>تعيين كلمة مرور جديدة</h1>
               <p className="auth-subtitle">
-                أدخل كلمة مرور قوية جديدة لا تقل عن 12 حرفاً.
+                أدخل كلمة مرور قوية جديدة لا تقل عن 8 أحرف وتتضمن رقماً ورمزاً
+                واحداً على الأقل.
               </p>
               <Notice text={!error ? localNotice : ''} />
               <ErrorNotice error={error} />
@@ -1413,7 +1443,7 @@ function SignIn({ onSignIn, onExpired, notice }) {
                       <input
                         type="password"
                         dir="ltr"
-                        minLength="12"
+                        minLength="8"
                         maxLength="128"
                         autoComplete="new-password"
                         value={newPassword}
@@ -1425,7 +1455,7 @@ function SignIn({ onSignIn, onExpired, notice }) {
                       <input
                         type="password"
                         dir="ltr"
-                        minLength="12"
+                        minLength="8"
                         maxLength="128"
                         autoComplete="new-password"
                         value={confirmPassword}

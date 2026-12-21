@@ -183,7 +183,7 @@ export class SocialService {
           `SELECT * FROM users WHERE id=$1 FOR UPDATE`,
           [userId],
         );
-        if (u.status !== 'ACTIVE')
+        if (!u || u.status !== 'ACTIVE')
           throw new ApiError('ACCOUNT_UNAVAILABLE', 403);
         const returningVerified =
           (provider === 'APPLE' &&

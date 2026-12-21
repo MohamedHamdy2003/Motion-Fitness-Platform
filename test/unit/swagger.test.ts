@@ -28,9 +28,26 @@ function getRouteLiteral(call: ts.CallExpression): string {
   return ts.isStringLiteral(arg) ? arg.text : '';
 }
 
-function extractControllerRoutes(): Array<{ method: string; path: string }> {
-  const routes: Array<{ method: string; path: string }> = [];
+function extractControllerRoutes(): Array<{
+  method: string;
+  path: string;
+  subscriptionGuarded: boolean;
+}> {
+  const routes: Array<{
+    method: string;
+    path: string;
+    subscriptionGuarded: boolean;
+  }> = [];
   const srcRoot = path.resolve(__dirname, '../../src');
+  const hasSubscriptionGuard = (
+    decorators: ts.CallExpression[],
+    source: ts.SourceFile,
+  ) =>
+    decorators.some(
+      (d) =>
+        d.expression.getText(source) === 'UseGuards' &&
+        d.arguments.some((a) => a.getText(source) === 'SubscriptionGuard'),
+    );
   for (const file of collectControllerFiles(srcRoot)) {
     const source = ts.createSourceFile(
       file,
@@ -39,12 +56,17 @@ function extractControllerRoutes(): Array<{ method: string; path: string }> {
       true,
     );
     for (const node of source.statements.filter(ts.isClassDeclaration)) {
-      const controller = getDecorators(node).find(
+      const classDecorators = getDecorators(node);
+      const controller = classDecorators.find(
         (d) => d.expression.getText(source) === 'Controller',
       );
       if (!controller) continue;
+      const classSubGuarded = hasSubscriptionGuard(classDecorators, source);
       for (const member of node.members) {
-        for (const call of getDecorators(member)) {
+        const memberDecorators = getDecorators(member);
+        const methodSubGuarded =
+          classSubGuarded || hasSubscriptionGuard(memberDecorators, source);
+        for (const call of memberDecorators) {
           const method = call.expression.getText(source).toLowerCase();
           if (!['get', 'post', 'put', 'patch', 'delete'].includes(method))
             continue;
@@ -54,7 +76,11 @@ function extractControllerRoutes(): Array<{ method: string; path: string }> {
               .filter(Boolean)
               .join('/');
           const openApiPath = expressPath.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
-          routes.push({ method, path: openApiPath });
+          routes.push({
+            method,
+            path: openApiPath,
+            subscriptionGuarded: methodSubGuarded,
+          });
         }
       }
     }
@@ -212,5 +238,27 @@ describe('Swagger / OpenAPI 3.0 specification', () => {
     expect(
       (schemas.ScheduledDayDisplayStatus as { enum: string[] }).enum,
     ).toContain('MISSED');
+  });
+
+  it('documents 402 SUBSCRIPTION_REQUIRED on every SubscriptionGuard-protected route', () => {
+    const allDoc = buildOpenApiDocument('all');
+    const guardedRoutes = extractControllerRoutes().filter(
+      (r) => r.subscriptionGuarded,
+    );
+    expect(guardedRoutes.length).toBeGreaterThanOrEqual(16);
+
+    const missing402: string[] = [];
+    for (const route of guardedRoutes) {
+      const op = (
+        allDoc.paths[route.path] as Record<
+          string,
+          { responses?: Record<string, unknown> }
+        >
+      )?.[route.method];
+      if (!op?.responses?.['402']) {
+        missing402.push(`${route.method.toUpperCase()} ${route.path}`);
+      }
+    }
+    expect(missing402).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@ import { ApiError, escapeLike } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
 import { SocialService } from '../auth/social.service';
 import { MediaService } from '../media/media.service';
+import { SubscriptionsService } from '../subscriptions/subscriptions.service';
 
 interface TraineeRow {
   id: string;
@@ -43,12 +44,14 @@ const EFFECTIVE_SUBSCRIPTION_STATUS_SQL = `
 const EFFECTIVE_SUBSCRIPTION_ENDS_AT_SQL = `
   CASE
     WHEN us.user_id IS NULL THEN NULL
-    WHEN us.status = 'REVOKED' THEN us.canceled_at
+    WHEN us.status = 'NONE' THEN NULL
+    WHEN us.status = 'REVOKED' THEN NULL
     WHEN us.status = 'ACTIVE' AND (us.current_period_ends_at IS NULL OR us.current_period_ends_at > now()) THEN us.current_period_ends_at
     WHEN us.status = 'ACTIVE' AND us.grace_period_ends_at IS NOT NULL AND us.grace_period_ends_at > now() THEN us.grace_period_ends_at
     WHEN us.status = 'ACTIVE' AND us.trial_ends_at IS NOT NULL AND us.trial_ends_at > now() THEN us.trial_ends_at
     WHEN us.status = 'GRACE_PERIOD' AND us.grace_period_ends_at IS NOT NULL AND us.grace_period_ends_at > now() THEN us.grace_period_ends_at
     WHEN us.status = 'GRACE_PERIOD' AND us.current_period_ends_at IS NOT NULL AND us.current_period_ends_at > now() THEN us.current_period_ends_at
+    WHEN us.status = 'GRACE_PERIOD' THEN COALESCE(us.grace_period_ends_at, us.current_period_ends_at)
     WHEN us.status = 'TRIALING' THEN us.trial_ends_at
     ELSE COALESCE(us.current_period_ends_at, us.grace_period_ends_at, us.trial_ends_at)
   END
@@ -60,6 +63,9 @@ export class AdminUsersService {
     @Inject(DataSource) private readonly db: DataSource,
     @Optional() @Inject(MediaService) private readonly media?: MediaService,
     @Optional() @Inject(SocialService) private readonly social?: SocialService,
+    @Optional()
+    @Inject(SubscriptionsService)
+    private readonly subscriptions?: SubscriptionsService,
   ) {}
 
   async listTrainees(options: {
@@ -149,7 +155,11 @@ export class AdminUsersService {
            COALESCE(us.provider, 'NONE') AS "subscriptionProvider",
            us.store AS "subscriptionStore",
            (${EFFECTIVE_SUBSCRIPTION_ENDS_AT_SQL}) AS "subscriptionEndsAt",
-           COALESCE(us.will_renew, false) AS "subscriptionWillRenew"
+           CASE
+             WHEN (${EFFECTIVE_SUBSCRIPTION_STATUS_SQL}) IN ('ACTIVE', 'GRACE_PERIOD')
+             THEN COALESCE(us.will_renew, false)
+             ELSE false
+           END AS "subscriptionWillRenew"
          FROM users u
          LEFT JOIN user_profiles p ON p.user_id = u.id
          LEFT JOIN user_subscriptions us ON us.user_id = u.id
@@ -398,6 +408,9 @@ export class AdminUsersService {
              AND revoked_at IS NULL`,
           [userId],
         );
+        await query(m, `DELETE FROM user_push_tokens WHERE user_id = $1`, [
+          userId,
+        ]);
       }
 
       return { id: userId, status: nextStatus };
@@ -439,6 +452,9 @@ export class AdminUsersService {
         [userId],
       )) as Array<{ provider_refresh_token_encrypted: string }>;
 
+      if (this.subscriptions) {
+        await this.subscriptions.recordTrialGrantsForUser(m, userId);
+      }
       await query(
         m,
         `UPDATE account_deletions

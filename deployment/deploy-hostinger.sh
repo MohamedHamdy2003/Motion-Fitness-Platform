@@ -47,6 +47,17 @@ if [[ "$ai_approved" == "true" ]]; then
   fi
 fi
 
+sub_enforced=$(read_env SUBSCRIPTION_ENFORCEMENT_ENABLED)
+rc_api_key=$(read_env REVENUECAT_SECRET_API_KEY)
+rc_webhook_auth=$(read_env REVENUECAT_WEBHOOK_AUTH)
+if [[ "$rc_api_key" == *replace-with* || "$rc_webhook_auth" == *replace-with* ]]; then
+  echo 'Refusing to deploy: REVENUECAT_SECRET_API_KEY or REVENUECAT_WEBHOOK_AUTH still contains a placeholder value in .env.hostinger'
+  exit 1
+fi
+if [[ "${sub_enforced:-true}" == "true" && ( -z "$rc_api_key" || -z "$rc_webhook_auth" ) ]]; then
+  echo 'WARNING: SUBSCRIPTION_ENFORCEMENT_ENABLED=true but REVENUECAT_SECRET_API_KEY or REVENUECAT_WEBHOOK_AUTH is empty in .env.hostinger — paid IAP verification and webhooks will return 503 until configured.' >&2
+fi
+
 compose=(docker compose --project-name motion-hostinger --env-file .env.hostinger -f deployment/compose.hostinger.yaml)
 "${compose[@]}" config --quiet
 # Validate the reverse proxy configuration before building or migrating.

@@ -125,7 +125,9 @@ export class WorkoutService {
       if (
         assessment.runId &&
         decisions.size &&
-        [...decisions.values()].every((status) => status === 'BLOCKED')
+        [...decisions.values()].every(
+          (status) => status === 'BLOCKED' || status === 'NEEDS_REVIEW',
+        )
       ) {
         await query(
           manager,
@@ -142,7 +144,11 @@ export class WorkoutService {
         `,
           [dayId],
         );
-        await this.enrollment.scheduleNextMonth(manager, userId);
+        await this.enrollment.scheduleNextMonth(
+          manager,
+          userId,
+          overrideTimezone,
+        );
         return {
           id: null,
           scheduledDayId: dayId,
@@ -406,13 +412,45 @@ export class WorkoutService {
       const relevant = [];
       for (const exercise of result.exercises) {
         const decision = decisions.get(exercise.id);
-        if (!decision || decision === 'NEEDS_REVIEW')
+        if (!decision)
           throw new ApiError(
             'WORKOUT_ASSESSMENT_REQUIRED',
             409,
             'Resolve the pending exercise assessment before completing this workout.',
           );
+        // Treat NEEDS_REVIEW conservatively as excluded (alongside BLOCKED) so
+        // ambiguous injury assessments never permanently deadlock workout/month progression.
         if (decision === 'NO_IDENTIFIED_CONFLICT') relevant.push(exercise);
+      }
+      if (
+        !relevant.length &&
+        assessment.runId &&
+        decisions.size &&
+        [...decisions.values()].every(
+          (status) => status === 'BLOCKED' || status === 'NEEDS_REVIEW',
+        )
+      ) {
+        await query(
+          manager,
+          "UPDATE workout_sessions SET status='ABANDONED' WHERE id=$1",
+          [sessionId],
+        );
+        await query(
+          manager,
+          "UPDATE scheduled_days SET status='EXEMPT',resolved_at=now(),exemption_fitting_run_id=$2 WHERE id=$1",
+          [session.scheduledDayId, assessment.runId],
+        );
+        await this.enrollment.scheduleNextMonth(
+          manager,
+          userId,
+          overrideTimezone,
+        );
+        return {
+          id: sessionId,
+          scheduledDayId: session.scheduledDayId,
+          status: 'EXEMPT',
+          assessmentRunId: assessment.runId,
+        };
       }
       if (
         !relevant.length ||
@@ -434,7 +472,11 @@ export class WorkoutService {
         "UPDATE scheduled_days SET status='COMPLETED',resolved_at=now(),completion_fitting_run_id=$2 WHERE id=$1",
         [session.scheduledDayId, assessment.runId],
       );
-      await this.enrollment.scheduleNextMonth(manager, userId);
+      await this.enrollment.scheduleNextMonth(
+        manager,
+        userId,
+        overrideTimezone,
+      );
       return this.read(manager, userId, sessionId);
     });
   }

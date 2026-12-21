@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import express from 'express';
 import { getAbsoluteFSPath } from 'swagger-ui-dist';
+import { environment } from '../../config/environment';
 import { buildOpenApiDocument } from './openapi-spec';
 
 const SWAGGER_HTML = `<!DOCTYPE html>
@@ -27,13 +28,17 @@ const SWAGGER_HTML = `<!DOCTYPE html>
   </body>
 </html>`;
 
-const SWAGGER_INIT_JS = `window.onload = function () {
+function buildSwaggerInitJs(includeAdmin: boolean): string {
+  const urls = includeAdmin
+    ? [
+        { url: '/api/v1/docs/customer.json', name: 'Customer (Mobile App)' },
+        { url: '/api/v1/docs/admin.json', name: 'Admin (Studio & Operations)' },
+        { url: '/api/v1/docs/all.json', name: 'All Endpoints' },
+      ]
+    : [{ url: '/api/v1/docs/customer.json', name: 'Customer (Mobile App)' }];
+  return `window.onload = function () {
   window.ui = SwaggerUIBundle({
-    urls: [
-      { url: '/api/v1/docs/customer.json', name: 'Customer (Mobile App)' },
-      { url: '/api/v1/docs/admin.json', name: 'Admin (Studio & Operations)' },
-      { url: '/api/v1/docs/all.json', name: 'All Endpoints' }
-    ],
+    urls: ${JSON.stringify(urls)},
     'urls.primaryName': 'Customer (Mobile App)',
     dom_id: '#swagger-ui',
     deepLinking: true,
@@ -50,32 +55,41 @@ const SWAGGER_INIT_JS = `window.onload = function () {
     layout: 'StandaloneLayout'
   });
 };`;
+}
 
 export function setupSwagger(app: INestApplication) {
   const server = app.getHttpAdapter().getInstance() as express.Express;
+  const env = environment();
+  const includeAdmin =
+    env.SWAGGER_ADMIN_ENABLED !== undefined
+      ? env.SWAGGER_ADMIN_ENABLED === 'true'
+      : env.NODE_ENV !== 'production';
   const customerDoc = buildOpenApiDocument('customer');
-  const adminDoc = buildOpenApiDocument('admin');
-  const allDoc = buildOpenApiDocument('all');
+  const adminDoc = includeAdmin ? buildOpenApiDocument('admin') : null;
+  const allDoc = includeAdmin ? buildOpenApiDocument('all') : null;
+  const swaggerInitJs = buildSwaggerInitJs(includeAdmin);
 
   server.get('/api/v1/docs/customer.json', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json(customerDoc);
   });
 
-  server.get('/api/v1/docs/admin.json', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(adminDoc);
-  });
+  if (includeAdmin && adminDoc && allDoc) {
+    server.get('/api/v1/docs/admin.json', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(adminDoc);
+    });
 
-  server.get('/api/v1/docs/all.json', (_req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json(allDoc);
-  });
+    server.get('/api/v1/docs/all.json', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(allDoc);
+    });
+  }
 
   server.get('/api/v1/docs/swagger-init.js', (_req, res) => {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.send(SWAGGER_INIT_JS);
+    res.send(swaggerInitJs);
   });
 
   server.use(

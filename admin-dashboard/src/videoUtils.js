@@ -148,23 +148,31 @@ export async function uploadLibraryImageAsset(
     method: 'POST',
     body: { mime: prepared.mime, size: prepared.size },
   });
-  const uploadRes = await fetch(intent.uploadUrl, {
-    method: intent.method || 'PUT',
-    headers: { 'Content-Type': prepared.mime },
-    body: prepared.blob,
-  });
-  if (!uploadRes.ok) {
-    throw new Error('فشل رفع الصورة إلى مساحة التخزين السحابي.');
+  try {
+    const uploadRes = await fetch(intent.uploadUrl, {
+      method: intent.method || 'PUT',
+      headers: { 'Content-Type': prepared.mime },
+      body: prepared.blob,
+    });
+    if (!uploadRes.ok) {
+      throw new Error('فشل رفع الصورة إلى مساحة التخزين السحابي.');
+    }
+    const finalized = await api(`/admin/media/${intent.id}/finalize`, {
+      method: 'POST',
+      body: {},
+    });
+    return {
+      ...finalized,
+      originalSize: fileOrBlob.size,
+      finalSize: finalized.size ?? prepared.size,
+    };
+  } catch (error) {
+    await api(`/admin/media/${intent.id}`, {
+      method: 'DELETE',
+      body: {},
+    }).catch(() => {});
+    throw error;
   }
-  const finalized = await api(`/admin/media/${intent.id}/finalize`, {
-    method: 'POST',
-    body: {},
-  });
-  return {
-    ...finalized,
-    originalSize: fileOrBlob.size,
-    finalSize: finalized.size ?? prepared.size,
-  };
 }
 
 export async function uploadLibraryVideo(

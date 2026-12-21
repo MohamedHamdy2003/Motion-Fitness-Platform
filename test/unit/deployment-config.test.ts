@@ -5,9 +5,16 @@ import { GetObjectCommand } from '@aws-sdk/client-s3';
 import { MediaService } from '../../src/modules/media/media.service';
 import { environment } from '../../src/config/environment';
 import { databaseOptions } from '../../src/infrastructure/database/database.options';
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  unlinkSync,
+  rmdirSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { estimateGeminiCostUsd } from '../../src/infrastructure/ai/ai-usage.service';
 
 beforeEach(() => {
   for (const [key, value] of Object.entries({
@@ -114,5 +121,38 @@ describe('Hostinger deployment configuration', () => {
       unlinkSync(file);
       rmdirSync(dir);
     }
+  });
+
+  it('includes all required subscription, RevenueCat, and Swagger keys in hostinger.env.example', () => {
+    const parseKeys = (filePath: string) =>
+      new Set(
+        readFileSync(filePath, 'utf8')
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter((line) => line && !line.startsWith('#') && line.includes('='))
+          .map((line) => line.split('=')[0].trim()),
+      );
+
+    const devKeys = parseKeys(join(__dirname, '../../.env.example'));
+    const prodKeys = parseKeys(
+      join(__dirname, '../../deployment/hostinger.env.example'),
+    );
+    const missingInHostinger = [...devKeys].filter((k) => !prodKeys.has(k));
+    expect(missingInHostinger).toEqual([]);
+  });
+
+  it('prices gemini-2.5-flash-lite lower than gemini-2.5-flash accurately', () => {
+    const liteCost = estimateGeminiCostUsd(
+      'google/gemini-2.5-flash-lite',
+      1_000_000,
+      1_000_000,
+    );
+    const flashCost = estimateGeminiCostUsd(
+      'google/gemini-2.5-flash',
+      1_000_000,
+      1_000_000,
+    );
+    expect(liteCost).toBeCloseTo(0.5, 5);
+    expect(flashCost).toBeCloseTo(2.8, 5);
   });
 });

@@ -236,7 +236,7 @@ export class ProgramMatchingService {
         previous.ruleset_id === ruleset.id &&
         fingerprint(previous.candidates) === fingerprint(c) &&
         previous.status !== 'STALE' &&
-        !(retry && previous.status === 'FAILED')
+        previous.status !== 'FAILED'
       ) {
         let enrollmentId = activeEnrollment?.enrollmentId ?? null;
         // An explicit retry can apply a still-current recommendation recorded before enrollment existed or switched.
@@ -424,13 +424,17 @@ export class ProgramMatchingService {
             active?.id === run.ruleset_id &&
             c.length > 0;
           if (run.kind === 'USER' && run.user_id && catalogOnlyChanged) {
+            const reason =
+              (run.trigger_reason as ReonboardingMode) || 'INITIAL';
             const [hasEnrollment] = await query(
               m,
               `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,
               [run.user_id],
             );
-            if (!hasEnrollment) {
-              await this.triggerUser(run.user_id, false, m);
+            if (!hasEnrollment || reason !== 'INITIAL') {
+              await this.triggerUser(run.user_id, false, m, {
+                triggerReason: reason,
+              });
             }
           }
         }
@@ -494,13 +498,16 @@ export class ProgramMatchingService {
           active?.id === run.ruleset_id &&
           c.length > 0;
         if (run.kind === 'USER' && run.user_id && catalogOnlyChanged) {
+          const reason = (run.trigger_reason as ReonboardingMode) || 'INITIAL';
           const [hasEnrollment] = await query(
             m,
             `SELECT 1 FROM program_enrollments WHERE user_id=$1 AND ended_at IS NULL LIMIT 1`,
             [run.user_id],
           );
-          if (!hasEnrollment) {
-            await this.triggerUser(run.user_id, false, m);
+          if (!hasEnrollment || reason !== 'INITIAL') {
+            await this.triggerUser(run.user_id, false, m, {
+              triggerReason: reason,
+            });
           }
         }
         if (
@@ -515,6 +522,7 @@ export class ProgramMatchingService {
             run.id,
             decision.selectedProgramVersionId,
             (run.trigger_reason as ReonboardingMode) || 'INITIAL',
+            current.created_at ? new Date(current.created_at) : undefined,
           );
       });
       if (pendingNotification && run.user_id) {

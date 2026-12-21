@@ -56,14 +56,6 @@
   --dashboard-type-button: 15px;
   --dashboard-type-control: 16px;
   --dashboard-type-caption: 13px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
-  --space-7: 48px;
-  --space-8: 64px;
   --radius-control: 12px;
   --radius-panel: 16px;
   --shadow-dialog: 0 14px 36px rgb(17 26 5 / 11%);
@@ -88,8 +80,6 @@
     0 10px 24px rgb(17 26 5 / 8%), 0 2px 5px rgb(17 26 5 / 4%);
   --code-bg: #f3fce0;
   --code-border: #d5f496;
-  --code-block-bg: #141c13;
-  --code-block-ink: #e5fcb5;
   --spinner-track: #dcf7a2;
   --shimmer-a: #ebf2e9;
   --shimmer-b: #f6faf4;
@@ -110,14 +100,6 @@
   --chart-tooltip-ink: #f6faf4;
   --chart-tooltip-title: #c4f135;
   --chart-tooltip-border: rgb(196 241 53 / 24%);
-  --auth-brand-gradient: linear-gradient(
-    145deg,
-    #1c2a11 0%,
-    #141d0d 55%,
-    #0d1309 100%
-  );
-  --auth-brand-ink: #ffffff;
-  --auth-brand-sub: #d7f890;
   --body-bg-glow: none;
   --motion-fast: 150ms;
   --motion-component: 240ms;
@@ -126,7 +108,6 @@
   --motion-view: 440ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
@@ -199,8 +180,6 @@
   --select-menu-shadow: 0 20px 60px rgb(0 0 0 / 58%);
   --code-bg: rgb(196 241 53 / 10%);
   --code-border: rgb(196 241 53 / 22%);
-  --code-block-bg: #080912;
-  --code-block-ink: #e2e8f0;
   --spinner-track: rgb(196 241 53 / 18%);
   --shimmer-a: #161726;
   --shimmer-b: #23253d;
@@ -221,14 +200,6 @@
   --chart-tooltip-ink: #ffffff;
   --chart-tooltip-title: #c4f135;
   --chart-tooltip-border: rgb(196 241 53 / 28%);
-  --auth-brand-gradient: linear-gradient(
-    155deg,
-    #1c1d30 0%,
-    #161726 52%,
-    #080912 100%
-  );
-  --auth-brand-ink: #ffffff;
-  --auth-brand-sub: #8b95a9;
   --body-bg-glow:
     radial-gradient(
       ellipse 75% 48% at 15% -10%,

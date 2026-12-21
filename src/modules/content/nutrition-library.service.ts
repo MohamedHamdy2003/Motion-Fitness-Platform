@@ -323,6 +323,34 @@ export class NutritionLibraryService {
       );
       if (!group) throw new ApiError('NOT_FOUND', 404);
       if (group.archived) throw new ApiError('CONTENT_ARCHIVED', 409);
+      const visibleVersions = await query(
+        m,
+        `SELECT id, version, status FROM food_exchange_group_versions WHERE group_id=$1 AND deleted_at IS NULL ORDER BY version DESC FOR UPDATE`,
+        [id],
+      );
+      const enriched = await enrichLibraryVersions(
+        m,
+        'food-section',
+        false,
+        visibleVersions,
+      );
+      const blocking = enriched.find(
+        (row) => row.active_enrollment_count > 0 || row.referenced_by_count > 0,
+      );
+      if (blocking) {
+        const msg =
+          blocking.active_enrollment_count > 0
+            ? `This food exchange group has ${blocking.active_enrollment_count} active trainee enrollment(s) and cannot be archived.`
+            : `This food exchange group is still referenced by ${blocking.referenced_by_count} active meal(s) and cannot be archived.`;
+        throw new ApiError('CONTENT_VERSION_IN_USE', 409, msg, {
+          blockReason: blocking.block_reason,
+          activeEnrollments: blocking.active_enrollment_count,
+          referencedByCount: blocking.referenced_by_count,
+          referencedBy: blocking.referenced_by,
+          earliestDeletableOn: blocking.earliest_deletable_on,
+          daysRemaining: blocking.days_remaining,
+        });
+      }
       await query(
         m,
         `UPDATE food_exchange_groups SET archived=true WHERE id=$1`,
@@ -641,7 +669,7 @@ export class NutritionLibraryService {
     } else if (filters.status === 'DRAFT' || filters.status === 'PUBLISHED') {
       params.push(filters.status);
       conditions.push(`NOT m.archived AND v.status = $${params.length}`);
-    } else if (filters.includeArchived !== true) {
+    } else if (!hasIds && filters.includeArchived !== true) {
       conditions.push('NOT m.archived');
     }
     if (filters.search) {
@@ -936,9 +964,9 @@ export class NutritionLibraryService {
       `SELECT fm.id
        FROM food_exchange_members fm
        JOIN food_exchange_group_versions gv ON gv.id = fm.group_version_id AND gv.deleted_at IS NULL
-       JOIN food_exchange_groups g ON g.id = gv.group_id AND g.deleted_at IS NULL
+       JOIN food_exchange_groups g ON g.id = gv.group_id AND NOT g.archived AND g.deleted_at IS NULL
        JOIN food_versions fv ON fv.id = fm.food_version_id AND fv.deleted_at IS NULL
-       JOIN foods f ON f.id = fv.food_id AND f.deleted_at IS NULL
+       JOIN foods f ON f.id = fv.food_id AND NOT f.archived AND f.deleted_at IS NULL
        WHERE fm.id = $1
        FOR SHARE OF gv, g, fv, f`,
       [memberId],
@@ -1100,6 +1128,34 @@ export class NutritionLibraryService {
       );
       if (!meal) throw new ApiError('NOT_FOUND', 404);
       if (meal.archived) throw new ApiError('CONTENT_ARCHIVED', 409);
+      const visibleVersions = await query(
+        m,
+        `SELECT id, version, status FROM meal_versions WHERE meal_id=$1 AND deleted_at IS NULL ORDER BY version DESC FOR UPDATE`,
+        [id],
+      );
+      const enriched = await enrichLibraryVersions(
+        m,
+        'meal',
+        false,
+        visibleVersions,
+      );
+      const blocking = enriched.find(
+        (row) => row.active_enrollment_count > 0 || row.referenced_by_count > 0,
+      );
+      if (blocking) {
+        const msg =
+          blocking.active_enrollment_count > 0
+            ? `This meal has ${blocking.active_enrollment_count} active trainee enrollment(s) and cannot be archived.`
+            : `This meal is still referenced by ${blocking.referenced_by_count} active program(s) and cannot be archived.`;
+        throw new ApiError('CONTENT_VERSION_IN_USE', 409, msg, {
+          blockReason: blocking.block_reason,
+          activeEnrollments: blocking.active_enrollment_count,
+          referencedByCount: blocking.referenced_by_count,
+          referencedBy: blocking.referenced_by,
+          earliestDeletableOn: blocking.earliest_deletable_on,
+          daysRemaining: blocking.days_remaining,
+        });
+      }
       await query(m, `UPDATE meals SET archived=true WHERE id=$1`, [id]);
       return { id, archived: true };
     });
@@ -1274,7 +1330,7 @@ export class NutritionLibraryService {
     const foodIds = [...new Set(members.map((member) => member.foodVersionId))];
     const existing = await query(
       m,
-      `SELECT fv.id FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
+      `SELECT fv.id FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND NOT f.archived AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
       [foodIds],
     );
     const known = new Set(existing.map((row: { id: string }) => row.id));
@@ -1315,9 +1371,9 @@ export class NutritionLibraryService {
       `SELECT fm.id
        FROM food_exchange_members fm
        JOIN food_exchange_group_versions gv ON gv.id = fm.group_version_id AND gv.deleted_at IS NULL
-       JOIN food_exchange_groups g ON g.id = gv.group_id AND g.deleted_at IS NULL
+       JOIN food_exchange_groups g ON g.id = gv.group_id AND NOT g.archived AND g.deleted_at IS NULL
        JOIN food_versions fv ON fv.id = fm.food_version_id AND fv.deleted_at IS NULL
-       JOIN foods f ON f.id = fv.food_id AND f.deleted_at IS NULL
+       JOIN foods f ON f.id = fv.food_id AND NOT f.archived AND f.deleted_at IS NULL
        WHERE fm.id = ANY($1::uuid[])
        FOR SHARE OF gv, g, fv, f`,
       [memberIds],

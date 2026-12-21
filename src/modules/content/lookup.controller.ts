@@ -136,7 +136,36 @@ export class LookupAdminController {
       if (table === 'body-areas-injuries')
         await this.validateParent(m, value.parent_code, value.code);
       try {
-        const result = await query(
+        let result;
+        if (table === 'allergens') {
+          const [inactiveExisting] = await query(
+            m,
+            `SELECT code FROM allergens WHERE code=$1 AND NOT active FOR UPDATE`,
+            [value.code],
+          );
+          if (inactiveExisting) {
+            result = await query(
+              m,
+              `UPDATE allergens SET label=$2, display_order=$3, active=true WHERE code=$1 RETURNING code,label,display_order,active`,
+              [value.code, value.label, value.display_order],
+            );
+          } else {
+            result = await query(
+              m,
+              `INSERT INTO allergens(code,label,display_order) VALUES($1,$2,$3) RETURNING code,label,display_order,active`,
+              [value.code, value.label, value.display_order],
+            );
+          }
+          if (value.ingredient_ids !== undefined) {
+            await this.syncAllergenIngredients(
+              m,
+              value.code,
+              value.ingredient_ids,
+            );
+          }
+          return this.loadAllergen(m, value.code);
+        }
+        result = await query(
           m,
           table === 'body-areas-injuries'
             ? `INSERT INTO ${tables[table]}(code,label,display_order,parent_code) VALUES($1,$2,$3,$4) RETURNING code,label,display_order,parent_code,active`
@@ -150,20 +179,18 @@ export class LookupAdminController {
               ]
             : [value.code, value.label, value.display_order],
         );
-        if (table === 'allergens') {
-          if (value.ingredient_ids !== undefined) {
-            await this.syncAllergenIngredients(
-              m,
-              value.code,
-              value.ingredient_ids,
-            );
-          }
-          return this.loadAllergen(m, value.code);
-        }
         return result[0];
       } catch (error) {
-        if (this.pgCode(error) === '23505')
+        if (this.pgCode(error) === '23505') {
+          const constraint =
+            typeof error === 'object' && error && 'constraint' in error
+              ? String((error as { constraint?: string }).constraint ?? '')
+              : '';
+          if (constraint.includes('display_order')) {
+            throw new ApiError('LOOKUP_DISPLAY_ORDER_EXISTS', 409);
+          }
           throw new ApiError('LOOKUP_VALUE_EXISTS', 409);
+        }
         throw error;
       }
     });
@@ -183,6 +210,13 @@ export class LookupAdminController {
       );
     const key = parse(code, inputCode);
     const value = parse(updateValue, body);
+    if (table === 'allergens' && value.active !== undefined) {
+      throw new ApiError(
+        'INVALID_LOOKUP_FIELD',
+        400,
+        'Allergens are always active while present; use DELETE to remove an allergen.',
+      );
+    }
     if (value.active === false)
       throw new ApiError(
         'INVALID_LOOKUP_FIELD',
@@ -216,23 +250,32 @@ export class LookupAdminController {
       if (value.active === true) fields.push(['active', true]);
 
       let updatedRow: Record<string, unknown> | undefined;
+      const activeWhere = table === 'allergens' ? ' AND active' : '';
       if (fields.length > 0) {
         try {
           const result = await query(
             m,
-            `UPDATE ${tables[table]} SET ${fields.map(([name], index) => `${name}=$${index + 2}`).join(',')} WHERE code=$1 RETURNING code,label,display_order${table === 'body-areas-injuries' ? ',parent_code' : ''},active`,
+            `UPDATE ${tables[table]} SET ${fields.map(([name], index) => `${name}=$${index + 2}`).join(',')} WHERE code=$1${activeWhere} RETURNING code,label,display_order${table === 'body-areas-injuries' ? ',parent_code' : ''},active`,
             [key, ...fields.map(([, fieldValue]) => fieldValue)],
           );
           updatedRow = result[0];
         } catch (error) {
-          if (this.pgCode(error) === '23505')
-            throw new ApiError('LOOKUP_DISPLAY_ORDER_EXISTS', 409);
+          if (this.pgCode(error) === '23505') {
+            const constraint =
+              typeof error === 'object' && error && 'constraint' in error
+                ? String((error as { constraint?: string }).constraint ?? '')
+                : '';
+            if (constraint.includes('display_order')) {
+              throw new ApiError('LOOKUP_DISPLAY_ORDER_EXISTS', 409);
+            }
+            throw new ApiError('LOOKUP_VALUE_EXISTS', 409);
+          }
           throw error;
         }
       } else {
         const [existing] = await query(
           m,
-          `SELECT code,label,display_order${table === 'body-areas-injuries' ? ',parent_code' : ''},active FROM ${tables[table]} WHERE code=$1 FOR UPDATE`,
+          `SELECT code,label,display_order${table === 'body-areas-injuries' ? ',parent_code' : ''},active FROM ${tables[table]} WHERE code=$1${activeWhere} FOR UPDATE`,
           [key],
         );
         updatedRow = existing;
@@ -320,7 +363,10 @@ export class LookupAdminController {
         }
         const [ingRef] = await query(
           m,
-          `SELECT count(*)::integer AS count FROM ingredient_allergens WHERE allergen_code=$1`,
+          `SELECT count(*)::integer AS count
+           FROM ingredient_allergens ia
+           JOIN ingredients i ON i.id = ia.ingredient_id
+           WHERE ia.allergen_code=$1 AND NOT i.archived`,
           [key],
         );
         if (Number(ingRef?.count || 0) > 0) {
@@ -331,6 +377,15 @@ export class LookupAdminController {
             { usersCount: 0, ingredientsCount: Number(ingRef.count) },
           );
         }
+        await query(
+          m,
+          `DELETE FROM ingredient_allergens ia
+           USING ingredients i
+           WHERE ia.ingredient_id = i.id
+             AND ia.allergen_code = $1
+             AND i.archived`,
+          [key],
+        );
         const [removed] = await query(
           m,
           `DELETE FROM allergens WHERE code=$1 RETURNING code`,
