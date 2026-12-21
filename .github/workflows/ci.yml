@@ -158,7 +158,6 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$HOSTINGER_SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -H "$HOSTINGER_HOST" >> ~/.ssh/known_hosts 2>/dev/null
           encoded=$(base64 -w0 deployment/update-hostinger.sh)
-          ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=15 "${user}@${HOSTINGER_HOST}" \
+          ssh -4 -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ServerAliveCountMax=6 "${user}@${HOSTINGER_HOST}" \
             "set -Eeuo pipefail; printf %s '${encoded}' | base64 --decode | bash -s -- '${TARGET_SHA}' '${project_path}'"
