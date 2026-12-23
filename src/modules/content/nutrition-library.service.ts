@@ -267,11 +267,8 @@ export class NutritionLibraryService {
     };
   }
 
-  createFoodSection(slug: string, title: string, members: MemberInput[]) {
+  createFoodSection(slug: string, title: string, members: MemberInput[] = []) {
     return this.db.transaction(async (m) => {
-      if (members.length < 2) {
-        throw new ApiError('FOOD_SECTION_NEEDS_ALTERNATIVES', 422);
-      }
       const id = randomUUID();
       const versionId = randomUUID();
       await query(
@@ -295,11 +292,8 @@ export class NutritionLibraryService {
     });
   }
 
-  reviseFoodSection(id: string, title: string, members: MemberInput[]) {
+  reviseFoodSection(id: string, title: string, members: MemberInput[] = []) {
     return this.db.transaction(async (m) => {
-      if (members.length < 2) {
-        throw new ApiError('FOOD_SECTION_NEEDS_ALTERNATIVES', 422);
-      }
       const [group] = await query(
         m,
         `SELECT * FROM food_exchange_groups WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
@@ -503,8 +497,6 @@ export class NutritionLibraryService {
         `SELECT m.food_version_id,f.status,f.food_id,f.deleted_at AS food_version_deleted,food.archived,food.deleted_at AS food_deleted FROM food_exchange_members m JOIN food_versions f ON f.id=m.food_version_id JOIN foods food ON food.id=f.food_id WHERE m.group_version_id=$1 AND m.deleted_at IS NULL FOR SHARE OF f,food`,
         [version.id],
       );
-      if (members.length < 2)
-        throw new ApiError('FOOD_SECTION_NEEDS_ALTERNATIVES', 422);
       if (
         members.some(
           (member) =>
@@ -1387,28 +1379,33 @@ export class NutritionLibraryService {
     members: MemberInput[],
   ) {
     const foodIds = [...new Set(members.map((member) => member.foodVersionId))];
-    const existingFoods = await query(
-      m,
-      `SELECT fv.id, fv.status FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND NOT f.archived AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
-      [foodIds],
-    );
-    const foodById = new Map<string, { id: string; status: string }>(
-      existingFoods.map((row: { id: string; status: string }) => [row.id, row]),
-    );
-    const missing = foodIds.find((foodId) => !foodById.has(foodId));
-    if (missing) {
-      throw new ApiError(
-        'FOOD_VERSION_NOT_FOUND',
-        422,
-        `Food version "${missing}" is unavailable. Fetch GET /admin/foods to see available foods.`,
-        { food_version_id: missing },
+    if (foodIds.length) {
+      const existingFoods = await query(
+        m,
+        `SELECT fv.id, fv.status FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND NOT f.archived AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
+        [foodIds],
       );
-    }
-    const unpublished = foodIds.find(
-      (foodId) => foodById.get(foodId)?.status !== 'PUBLISHED',
-    );
-    if (unpublished) {
-      throw new ApiError('FOOD_SECTION_FOOD_NOT_PUBLISHED', 422);
+      const foodById = new Map<string, { id: string; status: string }>(
+        existingFoods.map((row: { id: string; status: string }) => [
+          row.id,
+          row,
+        ]),
+      );
+      const missing = foodIds.find((foodId) => !foodById.has(foodId));
+      if (missing) {
+        throw new ApiError(
+          'FOOD_VERSION_NOT_FOUND',
+          422,
+          `Food version "${missing}" is unavailable. Fetch GET /admin/foods to see available foods.`,
+          { food_version_id: missing },
+        );
+      }
+      const unpublished = foodIds.find(
+        (foodId) => foodById.get(foodId)?.status !== 'PUBLISHED',
+      );
+      if (unpublished) {
+        throw new ApiError('FOOD_SECTION_FOOD_NOT_PUBLISHED', 422);
+      }
     }
 
     const currentRows = (await query(

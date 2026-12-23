@@ -3,7 +3,6 @@ import { ArrowRight, Film, Play, Plus, Trash2, Upload, X } from 'lucide-react';
 import { fetchPage, listAll } from './api';
 import { compressImageFile, formatBytes } from './imageCompress';
 import {
-  FOOD_CATEGORY_OPTIONS,
   GYM_EQUIPMENT_OPTIONS,
   MUSCLE_GROUP_OPTIONS,
   formatDuration,
@@ -39,6 +38,12 @@ const emptySectionMember = () => ({
   portionGPerUnit: 100,
   displayPortion: '100 g',
 });
+const emptyFoodExchangeMember = () => ({
+  _uid: nextRowKey(),
+  groupId: '',
+  portionGPerUnit: 100,
+  displayPortion: '100 g',
+});
 const toLines = (text) =>
   text
     .split('\n')
@@ -57,12 +62,13 @@ function contentForm(kind, item) {
     return {
       slug: item?.slug || '',
       title: version?.title || '',
-      members: version?.members?.map((m) => ({
-        _uid: m.id || nextRowKey(),
-        foodVersionId: m.food_version_id,
-        portionGPerUnit: Number(m.portion_g_per_unit),
-        displayPortion: m.display_portion || '100 g',
-      })) || [emptySectionMember(), emptySectionMember()],
+      members:
+        version?.members?.map((m) => ({
+          _uid: m.id || nextRowKey(),
+          foodVersionId: m.food_version_id,
+          portionGPerUnit: Number(m.portion_g_per_unit),
+          displayPortion: m.display_portion || '100 g',
+        })) || [],
     };
   }
   if (kind === 'exercises') {
@@ -92,7 +98,14 @@ function contentForm(kind, item) {
     return {
       slug: item?.slug || '',
       title: content?.title || '',
-      category: item?.category || content?.category || '',
+      exchangeMembers: item
+        ? (item.exchange_groups || []).map((g) => ({
+            _uid: g.member_id || g.group_id || nextRowKey(),
+            groupId: g.group_id,
+            portionGPerUnit: Number(g.portion_g_per_unit ?? 100),
+            displayPortion: g.display_portion || '100 g',
+          }))
+        : [emptyFoodExchangeMember()],
       energyKcal100g: item ? (content?.energyKcal100g ?? '') : 100,
       proteinG100g: item ? (content?.proteinG100g ?? '') : 10,
       carbohydrateG100g: item ? (content?.carbohydrateG100g ?? '') : 10,
@@ -137,11 +150,6 @@ function payload(kind, form, creating) {
     };
   }
   if (kind === 'food-sections') {
-    if (form.members.length < 2) {
-      throw new Error(
-        'يجب إضافة طعامَين على الأقل في قسم التبادل الغذائي لتمكين التبديل بين البدائل.',
-      );
-    }
     if (
       form.members.some(
         (m) =>
@@ -153,6 +161,10 @@ function payload(kind, form, creating) {
       throw new Error(
         'اختر الطعام وكمية الجرامات لكل وحدة والوصف الظاهر لكل بديل.',
       );
+    }
+    const foodIds = form.members.map((m) => m.foodVersionId);
+    if (new Set(foodIds).size !== foodIds.length) {
+      throw new Error('لا يمكن تكرار نفس الطعام أكثر من مرة داخل نفس القسم.');
     }
     return {
       ...slug,
@@ -203,9 +215,30 @@ function payload(kind, form, creating) {
     };
   }
   if (kind === 'foods') {
-    if (!form.category) {
+    const exchangeMembers = Array.isArray(form.exchangeMembers)
+      ? form.exchangeMembers
+      : [];
+    if (!exchangeMembers.length) {
       throw new Error(
-        'يرجى اختيار قسم الطعام (مثل: البروتينات أو الكربوهيدرات).',
+        'يرجى اختيار قسم تبادل غذائي واحد على الأقل لهذا الطعام.',
+      );
+    }
+    if (
+      exchangeMembers.some(
+        (entry) =>
+          !entry.groupId ||
+          Number(entry.portionGPerUnit) <= 0 ||
+          !String(entry.displayPortion || '').trim(),
+      )
+    ) {
+      throw new Error(
+        'اختر قسم التبادل الغذائي وكمية الجرامات لكل وحدة والوصف الظاهر لكل صف.',
+      );
+    }
+    const groupIds = exchangeMembers.map((entry) => entry.groupId);
+    if (new Set(groupIds).size !== groupIds.length) {
+      throw new Error(
+        'لا يمكن تكرار نفس قسم التبادل الغذائي أكثر من مرة لنفس الطعام.',
       );
     }
     const numOrNull = (val) =>
@@ -219,7 +252,6 @@ function payload(kind, form, creating) {
       ...slug,
       content: {
         title: form.title.trim(),
-        category: form.category,
         energyKcal100g: numOrNull(form.energyKcal100g),
         proteinG100g: numOrNull(form.proteinG100g),
         carbohydrateG100g: numOrNull(form.carbohydrateG100g),
@@ -236,6 +268,11 @@ function payload(kind, form, creating) {
         },
         allergenCodes,
         dietaryTags: splitList(form.dietaryTags),
+        exchangeMembers: exchangeMembers.map((entry) => ({
+          groupId: entry.groupId,
+          portionGPerUnit: Number(entry.portionGPerUnit),
+          displayPortion: String(entry.displayPortion).trim(),
+        })),
       },
     };
   }
@@ -348,10 +385,37 @@ async function getOptions(api, kind, loadedItem) {
     return { selectedVideo };
   }
   if (kind === 'foods') {
-    const allergensRes = await api('/references/allergens').catch(() => ({
-      items: [],
-    }));
-    return { allergens: allergensRes?.items || [] };
+    const [allergensRes, sectionsPage] = await Promise.all([
+      api('/references/allergens').catch(() => ({ items: [] })),
+      fetchPage(api, '/admin/food-sections', {
+        limit: 100,
+        offset: 0,
+        extra: { includeArchived: 'false' },
+      }).catch(() => ({ items: [] })),
+    ]);
+    const sectionMap = new Map();
+    for (const s of sectionsPage?.items || []) {
+      if (s?.id && !sectionMap.has(s.id)) {
+        sectionMap.set(s.id, {
+          id: s.id,
+          slug: s.slug,
+          title: s.title || s.slug,
+        });
+      }
+    }
+    for (const linked of loadedItem?.exchange_groups || []) {
+      if (linked?.group_id && !sectionMap.has(linked.group_id)) {
+        sectionMap.set(linked.group_id, {
+          id: linked.group_id,
+          slug: linked.slug,
+          title: linked.title || linked.slug,
+        });
+      }
+    }
+    return {
+      allergens: allergensRes?.items || [],
+      foodSections: [...sectionMap.values()],
+    };
   }
   const usedSectionId = loadedItem?.versions?.[0]?.section_id;
   const usedMemberIds = [
@@ -784,6 +848,7 @@ export function LibraryEditor({
                   change={change}
                   update={update}
                   allergenOptions={options?.allergens || []}
+                  foodSectionOptions={options?.foodSections || []}
                 />
               ) : kind === 'food-sections' ? (
                 <FoodSectionFields
@@ -845,11 +910,17 @@ function FoodSectionFields({ form, update, options, searchFoods }) {
         <div>
           <h2>بدائل التبادل الغذائي</h2>
           <p>
-            أضف طعامين على الأقل ليتمكن المتدرب من التبديل بينهما مع الحفاظ على
-            السعرات والماكروز.
+            يمكنك حفظ القسم فارغاً وإضافة الأطعمة لاحقاً من هنا أو مباشرةً من
+            «مكتبة الأطعمة». يتفعّل التبديل للمتدربين تلقائياً بمجرد وجود
+            طعامَين على الأقل.
           </p>
         </div>
       </div>
+      {form.members.length < 2 && (
+        <p className="inline-help">
+          ملاحظة: أضف طعامَين على الأقل لتفعيل التبديل بين البدائل للمتدربين.
+        </p>
+      )}
       <div className="repeatable-list">
         {form.members.map((member, i) => (
           <div className="repeatable-card" key={member._uid || i}>
@@ -1326,25 +1397,144 @@ function ExerciseFields({
   );
 }
 
-function FoodFields({ form, change, update, allergenOptions = [] }) {
+function FoodFields({
+  form,
+  change,
+  update,
+  allergenOptions = [],
+  foodSectionOptions = [],
+}) {
   const selectedAllergens = Array.isArray(form.allergenCodes)
     ? form.allergenCodes.map((c) => String(c).toUpperCase())
     : splitList(form.allergenCodes).map((c) => c.toUpperCase());
+  const exchangeMembers = Array.isArray(form.exchangeMembers)
+    ? form.exchangeMembers
+    : [];
+
+  function setExchangeMember(i, patch) {
+    update({
+      exchangeMembers: exchangeMembers.map((entry, idx) =>
+        idx === i ? { ...entry, ...patch } : entry,
+      ),
+    });
+  }
 
   return (
     <>
-      <Field
-        label="قسم الطعام"
-        hint="تصنيف غذائي معتمد يحدّد المجموعة الغذائية للطعام."
-        full
-      >
-        <CustomSelect
-          value={form.category}
-          onChange={(category) => update({ category })}
-          placeholder="اختر قسم الطعام…"
-          options={FOOD_CATEGORY_OPTIONS}
-        />
-      </Field>
+      <div className="full schedule-section">
+        <div className="section-heading">
+          <div>
+            <h2>أقسام التبادل الغذائي والحصة المكافئة</h2>
+            <p>
+              اختر قسماً أو أكثر من «أقسام التبادل الغذائي» ليظهر هذا الطعام
+              تلقائياً ضمنه ويكون متاحاً للوجبات وللتبديل عند المتدربين. لإضافة
+              قسم جديد، أنشئه من «أقسام التبادل الغذائي» وسيظهر هنا فوراً.
+            </p>
+          </div>
+        </div>
+        {foodSectionOptions.length === 0 ? (
+          <p className="inline-help">
+            لا توجد أقسام تبادل غذائي نشطة حالياً. أنشئ قسماً من صفحة «أقسام
+            التبادل الغذائي» أولاً ليظهر هنا.
+          </p>
+        ) : null}
+        <div className="repeatable-list">
+          {exchangeMembers.map((entry, i) => {
+            const usedElsewhere = new Set(
+              exchangeMembers
+                .filter((_, idx) => idx !== i)
+                .map((m) => m.groupId)
+                .filter(Boolean),
+            );
+            const selectOptions = foodSectionOptions.map((sec) => ({
+              value: sec.id,
+              label: sec.title,
+              disabled: usedElsewhere.has(sec.id),
+            }));
+            return (
+              <div className="repeatable-card" key={entry._uid || i}>
+                <div className="repeatable-card-head">
+                  <span className="repeatable-card-title">قسم {i + 1}</span>
+                  {exchangeMembers.length > 1 && (
+                    <button
+                      className="remove-btn"
+                      type="button"
+                      aria-label={`إزالة القسم ${i + 1}`}
+                      onClick={() =>
+                        update({
+                          exchangeMembers: exchangeMembers.filter(
+                            (_, idx) => idx !== i,
+                          ),
+                        })
+                      }
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      <span>إزالة</span>
+                    </button>
+                  )}
+                </div>
+                <div className="repeatable-fields exchange-member-fields">
+                  <Field label="قسم التبادل الغذائي">
+                    <CustomSelect
+                      value={entry.groupId}
+                      onChange={(groupId) => setExchangeMember(i, { groupId })}
+                      placeholder="اختر قسم التبادل الغذائي…"
+                      options={selectOptions}
+                    />
+                  </Field>
+                  <Field label="جرام لكل وحدة">
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={entry.portionGPerUnit}
+                      onChange={(e) =>
+                        setExchangeMember(i, {
+                          portionGPerUnit: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="وصف الحصة الظاهر">
+                    <input
+                      value={entry.displayPortion}
+                      placeholder="مثال: 100 g أو 2 بيضة"
+                      onChange={(e) =>
+                        setExchangeMember(i, { displayPortion: e.target.value })
+                      }
+                    />
+                  </Field>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="section-actions">
+          <button
+            className="button secondary compact"
+            type="button"
+            disabled={
+              foodSectionOptions.length > 0 &&
+              exchangeMembers.length >= foodSectionOptions.length
+            }
+            onClick={() =>
+              update({
+                exchangeMembers: [
+                  ...exchangeMembers,
+                  emptyFoodExchangeMember(),
+                ],
+              })
+            }
+          >
+            <Plus size={16} aria-hidden="true" />
+            <span>
+              {exchangeMembers.length > 0
+                ? 'إضافة إلى قسم آخر'
+                : 'إضافة قسم تبادل غذائي'}
+            </span>
+          </button>
+        </div>
+      </div>
       <Field
         label="السعرات الحرارية (لكل 100 جم)"
         hint="القيم لكل 100 جم تطابق حالة الطعام كما يُوزن ويُقدّم (مثل: أرز مطبوخ أو شوفان جاف)."

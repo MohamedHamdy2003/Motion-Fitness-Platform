@@ -28,10 +28,18 @@ export const exercise = z
   })
   .strict();
 const nutrient = z.number().min(0).max(10000).nullable();
+const foodExchangeAssignment = z
+  .object({
+    groupId: uuid,
+    portionGPerUnit: z.number().positive().max(100000),
+    displayPortion: text,
+  })
+  .strict();
+
 export const food = z
   .object({
     title: text,
-    category: foodCategory,
+    category: z.string().trim().min(1).max(100).nullable().optional(),
     energyKcal100g: nutrient,
     proteinG100g: nutrient,
     carbohydrateG100g: nutrient,
@@ -40,8 +48,16 @@ export const food = z
     nutrientSource: source,
     allergenCodes: z.array(allergenCode).max(100).default([]),
     dietaryTags: tags.default([]),
+    exchangeMembers: z.array(foodExchangeAssignment).max(20).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (v) =>
+      !v.exchangeMembers ||
+      new Set(v.exchangeMembers.map((m) => m.groupId)).size ===
+        v.exchangeMembers.length,
+    'Duplicate food exchange group',
+  );
 export const ingredient = z
   .object({
     title: text,
@@ -65,8 +81,8 @@ const foodSectionFields = z
           })
           .strict(),
       )
-      .min(1)
-      .max(100),
+      .max(100)
+      .default([]),
   })
   .strict();
 const uniqueFoodVersions = <T extends { members: { foodVersionId: string }[] }>(
@@ -158,7 +174,8 @@ export const page = z
     includeArchived: z.enum(['true', 'false']).optional(),
     preferPublished: z.enum(['true', 'false']).optional(),
     hasVideo: z.enum(['true', 'false']).optional(),
-    category: foodCategory.optional(),
+    category: z.string().trim().min(1).max(100).optional(),
+    foodSectionId: uuid.optional(),
     ids: csvIds,
   })
   .strict();

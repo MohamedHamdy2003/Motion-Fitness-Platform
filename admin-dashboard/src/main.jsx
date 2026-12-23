@@ -47,13 +47,7 @@ import {
 } from './api';
 import { LogoutConfirmation } from './LogoutConfirmation';
 import { Presence } from './presence';
-import {
-  FOOD_CATEGORY_OPTIONS,
-  foodCategoryLabel,
-  gymEquipmentLabel,
-  muscleGroupLabel,
-  readableCode,
-} from './program';
+import { gymEquipmentLabel, muscleGroupLabel, readableCode } from './program';
 import { useAdminRealtime } from './realtime';
 import {
   Brand,
@@ -191,7 +185,7 @@ const sections = [
     singular: 'قسم تبادل غذائي',
     Icon: Boxes,
     intro:
-      'إدارة مجموعات البدائل الغذائية لضبط السعرات والماكروز تلقائياً عند التبديل.',
+      'إدارة أقسام التبادل الغذائي ومجموعات البدائل؛ أي قسم تضيفه هنا يظهر فوراً في مكتبة الأطعمة.',
   },
   {
     key: 'foods',
@@ -199,7 +193,7 @@ const sections = [
     singular: 'طعام',
     Icon: Apple,
     intro:
-      'إدارة الأطعمة النقية وتصنيفها الغذائي وقيمها لكل 100 جم وربطها بمسببات الحساسية.',
+      'إدارة الأطعمة النقية وربطها مباشرةً بأقسام التبادل الغذائي وقيمها لكل 100 جم ومسببات الحساسية.',
   },
   {
     key: 'allergens',
@@ -300,20 +294,27 @@ const columns = {
   'food-sections': [
     {
       label: 'عدد البدائل',
-      value: (item) =>
-        formatCountAr(
-          item.member_count ?? 0,
+      value: (item) => {
+        const count = item.member_count ?? 0;
+        const countLabel = formatCountAr(
+          count,
           'طعام',
           'طعامان',
           'أطعمة',
           'طعاماً',
-        ),
+        );
+        return count < 2
+          ? `${countLabel} — أضف طعامين لتفعيل التبديل`
+          : countLabel;
+      },
     },
   ],
   foods: [
     {
-      label: 'القسم',
-      value: (item) => foodCategoryLabel(item.category) || '—',
+      label: 'أقسام التبادل',
+      value: (item) =>
+        (item.exchange_groups || []).map((g) => g.title).join('، ') ||
+        'غير مرتبط بقسم',
     },
     {
       label: 'السعرات',
@@ -1352,7 +1353,7 @@ function LibraryPage({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
   const [videoFilter, setVideoFilter] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState('');
+  const [foodSectionFilter, setFoodSectionFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState(null);
@@ -1385,8 +1386,8 @@ function LibraryPage({
         ...(section.key === 'exercises' && videoFilter
           ? { hasVideo: videoFilter }
           : {}),
-        ...(section.key === 'foods' && categoryFilter
-          ? { category: categoryFilter }
+        ...(section.key === 'foods' && foodSectionFilter
+          ? { foodSectionId: foodSectionFilter }
           : {}),
       },
       signal: controller.signal,
@@ -1402,6 +1403,14 @@ function LibraryPage({
         setItems(nextItems);
         setTotal(typeof res.total === 'number' ? res.total : nextItems.length);
         setSummary(res.summary || null);
+        if (
+          section.key === 'foods' &&
+          foodSectionFilter &&
+          Array.isArray(res.summary?.sections) &&
+          !res.summary.sections.some((sec) => sec.id === foodSectionFilter)
+        ) {
+          setFoodSectionFilter('');
+        }
       })
       .catch((reason) => {
         if (controller.signal.aborted || reason?.name === 'AbortError') return;
@@ -1421,7 +1430,7 @@ function LibraryPage({
     search,
     filter,
     videoFilter,
-    categoryFilter,
+    foodSectionFilter,
     reload,
     realtimeTick,
   ]);
@@ -1536,7 +1545,7 @@ function LibraryPage({
             <div
               className="filter-tabs"
               role="group"
-              aria-label="تصفية حسب قسم الطعام"
+              aria-label="تصفية حسب قسم التبادل الغذائي"
             >
               {[
                 [
@@ -1545,21 +1554,17 @@ function LibraryPage({
                     ? `الكل (${summary.totalActive})`
                     : 'الكل',
                 ],
-                ...FOOD_CATEGORY_OPTIONS.map((opt) => {
-                  const count = summary?.byCategory?.[opt.code];
-                  const shortLabel = foodCategoryLabel(opt.code);
-                  return [
-                    opt.code,
-                    count != null ? `${shortLabel} (${count})` : shortLabel,
-                  ];
-                }),
+                ...(summary?.sections || []).map((sec) => [
+                  sec.id,
+                  `${sec.title} (${sec.food_count ?? 0})`,
+                ]),
               ].map(([val, text]) => (
                 <button
                   key={val}
                   type="button"
-                  aria-pressed={categoryFilter === val}
+                  aria-pressed={foodSectionFilter === val}
                   onClick={() => {
-                    setCategoryFilter(val);
+                    setFoodSectionFilter(val);
                     setPage(0);
                   }}
                 >
@@ -1571,7 +1576,7 @@ function LibraryPage({
         }
         hasExtraFilter={
           (section.key === 'exercises' && Boolean(videoFilter)) ||
-          (section.key === 'foods' && Boolean(categoryFilter))
+          (section.key === 'foods' && Boolean(foodSectionFilter))
         }
         columns={columns[section.key]}
         isLoading={loading}

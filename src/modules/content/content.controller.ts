@@ -287,6 +287,7 @@ export class ContentController {
       preferPublished: p.preferPublished === 'true',
       hasVideo: p.hasVideo === undefined ? undefined : p.hasVideo === 'true',
       category: p.category,
+      foodSectionId: p.foodSectionId,
       ids: p.ids,
     });
   }
