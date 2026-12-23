@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Apple,
   Check,
   Pencil,
   Plus,
@@ -7,10 +8,10 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
-  Wheat,
   X,
 } from 'lucide-react';
 import { fetchPage } from './api';
+import { foodCategoryLabel } from './program';
 import { ButtonContent, ConfirmDialog, ErrorNotice, Field, Notice } from './ui';
 
 function hashLabelHex(text) {
@@ -42,18 +43,18 @@ function deriveAllergenCode(label) {
   return `ALLERGEN_${hashLabelHex(normalized)}`;
 }
 
-function formatIngredientsCount(count) {
+function formatFoodsCount(count) {
   const n = Number(count) || 0;
-  if (n === 0) return 'لا توجد مكونات مرتبطة';
-  if (n === 1) return 'مكوّن واحد';
-  if (n === 2) return 'مكوّنان';
-  if (n <= 10) return `${n} مكونات`;
-  return `${n} مكوّناً`;
+  if (n === 0) return 'لا توجد أطعمة مرتبطة';
+  if (n === 1) return 'طعام واحد';
+  if (n === 2) return 'طعامان';
+  if (n <= 10) return `${n} أطعمة`;
+  return `${n} طعاماً`;
 }
 
-function IngredientMultiSelect({
-  ingredients,
-  initialLinkedIngredients = [],
+function FoodMultiSelect({
+  foods,
+  initialLinkedFoods = [],
   allergenLabelsByCode,
   loading,
   selectedIds,
@@ -67,10 +68,10 @@ function IngredientMultiSelect({
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const byId = useMemo(() => {
     const map = new Map();
-    for (const item of initialLinkedIngredients) map.set(item.id, item);
-    for (const item of ingredients) map.set(item.id, item);
+    for (const item of initialLinkedFoods) map.set(item.id, item);
+    for (const item of foods) map.set(item.id, item);
     return map;
-  }, [ingredients, initialLinkedIngredients]);
+  }, [foods, initialLinkedFoods]);
 
   const selectedItems = useMemo(
     () => selectedIds.map((id) => byId.get(id)).filter(Boolean),
@@ -79,7 +80,7 @@ function IngredientMultiSelect({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return ingredients.filter((item) => {
+    return foods.filter((item) => {
       if (onlySelected && !selectedSet.has(item.id)) return false;
       if (!q) return true;
       return (
@@ -88,10 +89,13 @@ function IngredientMultiSelect({
           .includes(q) ||
         String(item.slug || '')
           .toLowerCase()
+          .includes(q) ||
+        String(foodCategoryLabel(item.category) || '')
+          .toLowerCase()
           .includes(q)
       );
     });
-  }, [ingredients, search, onlySelected, selectedSet]);
+  }, [foods, search, onlySelected, selectedSet]);
 
   function toggle(id) {
     if (disabled) return;
@@ -112,13 +116,13 @@ function IngredientMultiSelect({
       <div className="ing-multiselect-head">
         <div className="ing-multiselect-title-wrap">
           <span className="ing-multiselect-title">
-            <Wheat size={15} aria-hidden="true" />
-            <span>المكونات المرتبطة بهذا المسبب (اختياري)</span>
+            <Apple size={15} aria-hidden="true" />
+            <span>الأطعمة المرتبطة بهذا المسبب (اختياري)</span>
           </span>
           <span className="ing-multiselect-counter">
             {selectedIds.length > 0
-              ? `محدد: ${formatIngredientsCount(selectedIds.length)}`
-              : 'لم يتم تحديد مكونات'}
+              ? `محدد: ${formatFoodsCount(selectedIds.length)}`
+              : 'لم يتم تحديد أطعمة'}
           </span>
         </div>
         {selectedIds.length > 0 && (
@@ -134,12 +138,12 @@ function IngredientMultiSelect({
       </div>
 
       <p className="inline-help ing-multiselect-help">
-        اختر المكونات الغذائية التي تحتوي على هذا المسبب. سيتم تحديث ربط
-        الحساسية تلقائياً في صفحة المكونات وفحص وجبات المتدربين.
+        اختر الأطعمة التي تحتوي على هذا المسبب. سيتم تحديث ربط الحساسية تلقائياً
+        في مكتبة الأطعمة وفحص وجبات المتدربين.
       </p>
 
       {selectedItems.length > 0 && (
-        <div className="ing-selected-tray" aria-label="المكونات المحددة حالياً">
+        <div className="ing-selected-tray" aria-label="الأطعمة المحددة حالياً">
           {selectedItems.map((item) => (
             <span key={item.id} className="ing-selected-chip">
               <span dir="auto">{item.title}</span>
@@ -166,7 +170,7 @@ function IngredientMultiSelect({
               dir="auto"
               value={search}
               disabled={disabled}
-              placeholder="ابحث عن مكوّن بالاسم أو المعرّف…"
+              placeholder="ابحث عن طعام بالاسم أو القسم…"
               onChange={(event) => setSearch(event.target.value)}
             />
             {search && (
@@ -183,14 +187,14 @@ function IngredientMultiSelect({
           <div
             className="ing-multiselect-filter"
             role="group"
-            aria-label="تصفية قائمة المكونات"
+            aria-label="تصفية قائمة الأطعمة"
           >
             <button
               type="button"
               className={!onlySelected ? 'is-active' : ''}
               onClick={() => setOnlySelected(false)}
             >
-              الكل ({ingredients.length})
+              الكل ({foods.length})
             </button>
             <button
               type="button"
@@ -206,19 +210,19 @@ function IngredientMultiSelect({
           className="ing-multiselect-list"
           role="listbox"
           aria-multiselectable="true"
-          aria-label="قائمة المكونات الغذائية"
+          aria-label="قائمة الأطعمة"
         >
           {loading ? (
             <div className="ing-multiselect-empty" role="status">
-              <span className="spinner" /> جارٍ تحميل المكونات…
+              <span className="spinner" /> جارٍ تحميل مكتبة الأطعمة…
             </div>
           ) : filtered.length === 0 ? (
             <div className="ing-multiselect-empty">
-              {ingredients.length === 0
-                ? 'لا توجد مكونات غذائية نشطة في النظام حالياً.'
+              {foods.length === 0
+                ? 'لا توجد أطعمة نشطة في المكتبة حالياً.'
                 : onlySelected
-                  ? 'لم يتم تحديد أي مكوّنات بعد.'
-                  : 'لا توجد مكونات مطابقة لكلمة البحث.'}
+                  ? 'لم يتم تحديد أي أطعمة بعد.'
+                  : 'لا توجد أطعمة مطابقة لكلمة البحث.'}
             </div>
           ) : (
             filtered.map((item) => {
@@ -245,9 +249,11 @@ function IngredientMultiSelect({
                   <span className="ing-option-body">
                     <span className="ing-option-main">
                       <strong dir="auto">{item.title}</strong>
-                      <code className="ing-option-slug" dir="ltr">
-                        {item.slug}
-                      </code>
+                      {item.category && (
+                        <span className="ing-allergen-mini">
+                          {foodCategoryLabel(item.category)}
+                        </span>
+                      )}
                     </span>
                     {otherAllergens.length > 0 && (
                       <span className="ing-option-meta">
@@ -282,8 +288,8 @@ function AllergenEditorDialog({
   api,
   item,
   defaultOrder,
-  ingredients,
-  ingredientsLoading,
+  foods,
+  foodsLoading,
   allergenLabelsByCode,
   onClose,
   onSaved,
@@ -294,8 +300,8 @@ function AllergenEditorDialog({
   const [displayOrder, setDisplayOrder] = useState(
     String(item?.display_order ?? defaultOrder),
   );
-  const [selectedIngredientIds, setSelectedIngredientIds] = useState(
-    () => item?.ingredient_ids || [],
+  const [selectedFoodIds, setSelectedFoodIds] = useState(
+    () => item?.food_ids || [],
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
@@ -338,7 +344,7 @@ function AllergenEditorDialog({
             body: {
               label: trimmedLabel,
               display_order: parsedOrder,
-              ingredient_ids: selectedIngredientIds,
+              food_ids: selectedFoodIds,
             },
           },
         );
@@ -349,7 +355,7 @@ function AllergenEditorDialog({
             code: deriveAllergenCode(trimmedLabel),
             label: trimmedLabel,
             display_order: parsedOrder,
-            ingredient_ids: selectedIngredientIds,
+            food_ids: selectedFoodIds,
           },
         });
       }
@@ -378,8 +384,8 @@ function AllergenEditorDialog({
             </h2>
             <p className="inline-help">
               {isEditing
-                ? 'عدّل اسم مسبب الحساسية أو الترتيب أو المكونات المرتبطة به.'
-                : 'أضف مسبب حساسية جديداً ليظهر للمتدربين وفي مكتبة المكونات فوراً.'}
+                ? 'عدّل اسم مسبب الحساسية أو الترتيب أو الأطعمة المرتبطة به.'
+                : 'أضف مسبب حساسية جديداً ليظهر للمتدربين وفي مكتبة الأطعمة فوراً.'}
             </p>
           </div>
           <button
@@ -429,13 +435,13 @@ function AllergenEditorDialog({
           </Field>
         </div>
 
-        <IngredientMultiSelect
-          ingredients={ingredients}
-          initialLinkedIngredients={item?.ingredients || []}
+        <FoodMultiSelect
+          foods={foods}
+          initialLinkedFoods={item?.foods || []}
           allergenLabelsByCode={allergenLabelsByCode}
-          loading={ingredientsLoading}
-          selectedIds={selectedIngredientIds}
-          onChange={setSelectedIngredientIds}
+          loading={foodsLoading}
+          selectedIds={selectedFoodIds}
+          onChange={setSelectedFoodIds}
           currentAllergenCode={isEditing ? item.code : ''}
           disabled={saving}
         />
@@ -462,9 +468,9 @@ function AllergenEditorDialog({
 
 export function AllergensStudio({ api, realtimeTick = 0 }) {
   const [items, setItems] = useState([]);
-  const [ingredients, setIngredients] = useState([]);
+  const [foods, setFoods] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [ingredientsLoading, setIngredientsLoading] = useState(true);
+  const [foodsLoading, setFoodsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
@@ -491,22 +497,30 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
     [api],
   );
 
-  const loadAllIngredients = useCallback(
+  const loadAllFoods = useCallback(
     async (signal) => {
-      setIngredientsLoading(true);
+      setFoodsLoading(true);
       try {
         const all = [];
         let offset = 0;
         const limit = 100;
         let total = Infinity;
         while (offset < total) {
-          const page = await fetchPage(api, '/admin/ingredients', {
+          const page = await fetchPage(api, '/admin/foods', {
             limit,
             offset,
-            status: 'PUBLISHED',
+            extra: { includeArchived: 'false' },
             signal,
           });
-          all.push(...page.items);
+          all.push(
+            ...page.items.map((f) => ({
+              id: f.id,
+              slug: f.slug,
+              title: f.content?.title || f.slug,
+              category: f.category,
+              allergen_codes: f.allergen_codes || [],
+            })),
+          );
           total = page.total;
           if (page.items.length < limit) break;
           offset += limit;
@@ -514,11 +528,11 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
         all.sort((a, b) =>
           String(a.title || a.slug).localeCompare(String(b.title || b.slug)),
         );
-        if (!signal?.aborted) setIngredients(all);
+        if (!signal?.aborted) setFoods(all);
       } catch (reason) {
         if (reason?.name === 'AbortError') return;
       } finally {
-        if (!signal?.aborted) setIngredientsLoading(false);
+        if (!signal?.aborted) setFoodsLoading(false);
       }
     },
     [api],
@@ -527,9 +541,9 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
   useEffect(() => {
     const controller = new AbortController();
     void loadAllergens(controller.signal);
-    void loadAllIngredients(controller.signal);
+    void loadAllFoods(controller.signal);
     return () => controller.abort();
-  }, [loadAllergens, loadAllIngredients, realtimeTick]);
+  }, [loadAllergens, loadAllFoods, realtimeTick]);
 
   const allergenLabelsByCode = useMemo(
     () => new Map(items.map((item) => [item.code, item.label])),
@@ -540,7 +554,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
     let totalLinks = 0;
     let maxOrder = 0;
     for (const item of items) {
-      totalLinks += Number(item.ingredient_count || 0);
+      totalLinks += Number(item.food_count || 0);
       if (Number(item.display_order) > maxOrder) {
         maxOrder = Number(item.display_order);
       }
@@ -558,16 +572,16 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
       const inCode = String(item.code || '')
         .toLowerCase()
         .includes(q);
-      const inIngredients = (item.ingredients || []).some(
-        (ing) =>
-          String(ing.title || '')
+      const inFoods = (item.foods || []).some(
+        (f) =>
+          String(f.title || '')
             .toLowerCase()
             .includes(q) ||
-          String(ing.slug || '')
+          String(f.slug || '')
             .toLowerCase()
             .includes(q),
       );
-      return inLabel || inCode || inIngredients;
+      return inLabel || inCode || inFoods;
     });
   }, [items, search]);
 
@@ -584,7 +598,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
       });
       setNotice(`تم حذف مسبب الحساسية «${target.label}» نهائياً.`);
       await loadAllergens();
-      await loadAllIngredients();
+      await loadAllFoods();
     } catch (reason) {
       setError(reason);
     } finally {
@@ -596,11 +610,11 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
     setEditorState(null);
     setNotice(
       wasEditing
-        ? `تم تحديث «${saved.label}» ومزامنة مكوناته المرتبطة بنجاح.`
+        ? `تم تحديث «${saved.label}» ومزامنة أطعمة الحساسية المرتبطة بنجاح.`
         : `تمت إضافة مسبب الحساسية «${saved.label}» بنجاح.`,
     );
     void loadAllergens();
-    void loadAllIngredients();
+    void loadAllFoods();
   }
 
   return (
@@ -609,8 +623,8 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
         <div>
           <h1>مسببات الحساسية</h1>
           <p>
-            إدارة قائمة مسببات الحساسية المتاحة للمتدربين وربطها مباشرةً
-            بالمكونات الغذائية لفحص أمان الوجبات تلقائياً.
+            إدارة قائمة مسببات الحساسية المتاحة للمتدربين وربطها مباشرةً بمكتبة
+            الأطعمة لفحص أمان الوجبات تلقائياً.
           </p>
         </div>
         <button
@@ -635,11 +649,11 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
         </div>
         <div className="allergen-kpi-card">
           <div className="allergen-kpi-icon is-accent">
-            <Wheat size={18} aria-hidden="true" />
+            <Apple size={18} aria-hidden="true" />
           </div>
           <div>
             <div className="allergen-kpi-value">{stats.totalLinks}</div>
-            <div className="allergen-kpi-label">إجمالي روابط المكونات</div>
+            <div className="allergen-kpi-label">إجمالي روابط الأطعمة</div>
           </div>
         </div>
       </div>
@@ -654,7 +668,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
             type="search"
             dir="auto"
             value={search}
-            placeholder="ابحث بالاسم أو المكوّن المرتبط…"
+            placeholder="ابحث بالاسم أو الطعام المرتبط…"
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
@@ -670,7 +684,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
           <h3>لا توجد نتائج مطابقة</h3>
           <p>
             {items.length === 0
-              ? 'ابدأ بإضافة أول مسبب حساسية لربطه بالمكونات الغذائية.'
+              ? 'ابدأ بإضافة أول مسبب حساسية لربطه بمكتبة الأطعمة.'
               : 'جرّب تعديل كلمة البحث.'}
           </p>
         </div>
@@ -680,14 +694,14 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
             <thead>
               <tr>
                 <th>مسبب الحساسية</th>
-                <th>المكونات المرتبطة</th>
+                <th>الأطعمة المرتبطة</th>
                 <th>الترتيب</th>
                 <th>الإجراءات</th>
               </tr>
             </thead>
             <tbody>
               {filteredItems.map((item) => {
-                const linked = item.ingredients || [];
+                const linked = item.foods || [];
                 const isBusy = busyCode === item.code;
                 return (
                   <tr key={item.code}>
@@ -699,13 +713,13 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
                     <td>
                       {linked.length > 0 ? (
                         <div className="allergen-ing-pills">
-                          {linked.slice(0, 3).map((ing) => (
+                          {linked.slice(0, 3).map((food) => (
                             <span
-                              key={ing.id}
+                              key={food.id}
                               className="allergen-ing-pill"
                               dir="auto"
                             >
-                              {ing.title}
+                              {food.title}
                             </span>
                           ))}
                           {linked.length > 3 && (
@@ -716,7 +730,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
                         </div>
                       ) : (
                         <span className="allergen-unlinked">
-                          غير مرتبط بمكونات
+                          غير مرتبط بأطعمة
                         </span>
                       )}
                     </td>
@@ -765,8 +779,8 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
           api={api}
           item={editorState.item}
           defaultOrder={stats.maxOrder + 1}
-          ingredients={ingredients}
-          ingredientsLoading={ingredientsLoading}
+          foods={foods}
+          foodsLoading={foodsLoading}
           allergenLabelsByCode={allergenLabelsByCode}
           onClose={() => setEditorState(null)}
           onSaved={handleSaved}
@@ -784,7 +798,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
         >
           <p>
             سيتم حذف مسبب الحساسية «{deleting.label}» نهائياً من قاعدة البيانات.
-            إذا كان مرتبطاً بمكونات أو مسجّلاً في ملفات متدربين فسيُمنع الحذف
+            إذا كان مرتبطاً بأطعمة أو مسجّلاً في ملفات متدربين فسيُمنع الحذف
             حفاظاً على سلامة البيانات.
           </p>
         </ConfirmDialog>

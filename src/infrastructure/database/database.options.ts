@@ -34,6 +34,7 @@ import { FixedMealSectionsAndMeals1793448049000 } from './migrations/17934480490
 import { CuratedCatalogAndFivePrograms1793448050000 } from './migrations/1793448050000-CuratedCatalogAndFivePrograms';
 import { FixMealSectionUuids1793448051000 } from './migrations/1793448051000-FixMealSectionUuids';
 import { DirectLibraryAndHybridProgramEdits1793448052000 } from './migrations/1793448052000-DirectLibraryAndHybridProgramEdits';
+import { UnifiedFoodLibraryAndMealPrep1793448053000 } from './migrations/1793448053000-UnifiedFoodLibraryAndMealPrep';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -136,6 +137,7 @@ export function databaseOptions(): DataSourceOptions {
       CuratedCatalogAndFivePrograms1793448050000,
       FixMealSectionUuids1793448051000,
       DirectLibraryAndHybridProgramEdits1793448052000,
+      UnifiedFoodLibraryAndMealPrep1793448053000,
     ],
     synchronize: false,
     migrationsRun: false,

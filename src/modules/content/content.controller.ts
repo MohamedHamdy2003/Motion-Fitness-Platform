@@ -168,7 +168,14 @@ export class ContentController {
   }
   @Post('meals') meal(@Body() body: unknown) {
     const b = parse(dto.meal, body);
-    return this.nutrition.createMeal(b.slug, b.sectionId, b.title, b.items);
+    return this.nutrition.createMeal(
+      b.slug,
+      b.sectionId,
+      b.title,
+      b.items,
+      b.preparationSteps,
+      b.mediaId ?? null,
+    );
   }
   @Patch('meals/:id') updateMeal(
     @Param('id') id: string,
@@ -180,6 +187,8 @@ export class ContentController {
       b.sectionId,
       b.title,
       b.items,
+      b.preparationSteps,
+      b.mediaId,
     );
   }
   @Get('meals/:id/items') mealItems(@Param('id') id: string) {
@@ -277,6 +286,7 @@ export class ContentController {
           : p.includeArchived === 'true',
       preferPublished: p.preferPublished === 'true',
       hasVideo: p.hasVideo === undefined ? undefined : p.hasVideo === 'true',
+      category: p.category,
       ids: p.ids,
     });
   }

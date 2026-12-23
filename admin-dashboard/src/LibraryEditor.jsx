@@ -3,6 +3,7 @@ import { ArrowRight, Film, Play, Plus, Trash2, Upload, X } from 'lucide-react';
 import { fetchPage, listAll } from './api';
 import { compressImageFile, formatBytes } from './imageCompress';
 import {
+  FOOD_CATEGORY_OPTIONS,
   GYM_EQUIPMENT_OPTIONS,
   MUSCLE_GROUP_OPTIONS,
   formatDuration,
@@ -32,11 +33,6 @@ const emptyMealItem = () => ({
   memberId: '',
   exchangeUnits: 1,
 });
-const emptyFoodIngredient = () => ({
-  _uid: nextRowKey(),
-  ingredientId: '',
-  quantityG: 100,
-});
 const emptySectionMember = () => ({
   _uid: nextRowKey(),
   foodVersionId: '',
@@ -54,14 +50,6 @@ function contentForm(kind, item) {
     return {
       slug: item?.slug || '',
       title: item?.title || '',
-    };
-  }
-  if (kind === 'ingredients') {
-    return {
-      slug: item?.slug || '',
-      title: item?.title || '',
-      dietaryTags: (item?.dietary_tags || []).join(', '),
-      allergenCodes: (item?.allergen_codes || []).join(', '),
     };
   }
   const version = item?.versions?.[0];
@@ -104,32 +92,32 @@ function contentForm(kind, item) {
     return {
       slug: item?.slug || '',
       title: content?.title || '',
-      description: content?.description || '',
-      preparation: content?.preparation || '',
-      preparationState: content?.preparationState || 'COOKED',
-      prepMinutes: content?.prepMinutes ?? 0,
+      category: item?.category || content?.category || '',
       energyKcal100g: item ? (content?.energyKcal100g ?? '') : 100,
       proteinG100g: item ? (content?.proteinG100g ?? '') : 10,
       carbohydrateG100g: item ? (content?.carbohydrateG100g ?? '') : 10,
       fatG100g: item ? (content?.fatG100g ?? '') : 2,
       fiberG100g: item ? (content?.fiberG100g ?? '') : 1,
+      allergenCodes: Array.isArray(item?.allergen_codes)
+        ? item.allergen_codes.map((c) => String(c).toUpperCase())
+        : [],
+      dietaryTags: (item?.dietary_tags || []).join(', '),
       sourceTitle: content?.nutrientSource?.title || 'USDA FoodData Central',
       sourceReference:
         content?.nutrientSource?.reference || 'https://fdc.nal.usda.gov/',
       sourceLicense:
         content?.nutrientSource?.licenseNotes || 'Public domain CC0 1.0',
-      mediaId: content?.mediaId || '',
-      ingredients: content?.ingredients?.map((i, idx) => ({
-        _uid: `${i.ingredientId || 'ing'}-${idx}`,
-        ingredientId: i.ingredientId,
-        quantityG: Number(i.quantityG),
-      })) || [emptyFoodIngredient()],
     };
   }
   return {
     slug: item?.slug || '',
     title: version?.title || '',
     sectionId: version?.section_id || '',
+    preparationSteps: Array.isArray(version?.preparation_steps)
+      ? version.preparation_steps.join('\n')
+      : '',
+    mediaId: version?.media_id || '',
+    imageUrl: version?.image_url || '',
     items: version?.items.map((mealItem) => ({
       _uid: mealItem.id || nextRowKey(),
       memberId: mealItem.default_exchange_member_id,
@@ -146,19 +134,6 @@ function payload(kind, form, creating) {
     return {
       slug: autoSlug,
       title: form.title.trim(),
-    };
-  }
-  if (kind === 'ingredients') {
-    return {
-      ...slug,
-      content: {
-        title: form.title.trim(),
-        description: null,
-        dietaryTags: splitList(form.dietaryTags),
-        allergenCodes: splitList(form.allergenCodes).map((c) =>
-          c.toUpperCase(),
-        ),
-      },
     };
   }
   if (kind === 'food-sections') {
@@ -228,27 +203,23 @@ function payload(kind, form, creating) {
     };
   }
   if (kind === 'foods') {
-    if (
-      !form.preparation.trim() ||
-      !form.ingredients.length ||
-      form.ingredients.some((i) => !i.ingredientId || i.quantityG <= 0)
-    ) {
+    if (!form.category) {
       throw new Error(
-        'يرجى إدخال طريقة التحضير ومكوّن واحد صالح على الأقل مع الكمية.',
+        'يرجى اختيار قسم الطعام (مثل: البروتينات أو الكربوهيدرات).',
       );
     }
     const numOrNull = (val) =>
       val === '' || val === null || val === undefined ? null : Number(val);
+    const allergenCodes = Array.isArray(form.allergenCodes)
+      ? form.allergenCodes
+          .map((c) => String(c).trim().toUpperCase())
+          .filter(Boolean)
+      : splitList(form.allergenCodes).map((c) => c.toUpperCase());
     return {
       ...slug,
       content: {
-        title: form.title,
-        ...(form.description?.trim()
-          ? { description: form.description.trim() }
-          : {}),
-        preparation: form.preparation,
-        preparationState: form.preparationState,
-        prepMinutes: Number(form.prepMinutes) || 0,
+        title: form.title.trim(),
+        category: form.category,
         energyKcal100g: numOrNull(form.energyKcal100g),
         proteinG100g: numOrNull(form.proteinG100g),
         carbohydrateG100g: numOrNull(form.carbohydrateG100g),
@@ -263,11 +234,8 @@ function payload(kind, form, creating) {
             form.sourceLicense?.trim() ||
             'Motion-authored food nutrition reference.',
         },
-        mediaId: form.mediaId || null,
-        ingredients: form.ingredients.map((i) => ({
-          ingredientId: i.ingredientId,
-          quantityG: Number(i.quantityG),
-        })),
+        allergenCodes,
+        dietaryTags: splitList(form.dietaryTags),
       },
     };
   }
@@ -280,8 +248,10 @@ function payload(kind, form, creating) {
   }
   return {
     ...slug,
-    title: form.title,
+    title: form.title.trim(),
     sectionId: form.sectionId,
+    preparationSteps: toLines(form.preparationSteps || ''),
+    mediaId: form.mediaId || null,
     items: form.items.map((item, position) => ({
       memberId: item.memberId,
       exchangeUnits: Number(item.exchangeUnits),
@@ -302,11 +272,6 @@ const mapFoodOption = (f) => ({
   value: f.version_id,
   label: f.content?.title || f.slug,
   status: f.status,
-});
-
-const mapIngredientOption = (i) => ({
-  value: i.id,
-  label: i.title,
 });
 
 const mapExchangeMemberOption = (m) => {
@@ -346,12 +311,6 @@ async function getOptions(api, kind, loadedItem) {
   if (kind === 'meal-sections') {
     return {};
   }
-  if (kind === 'ingredients') {
-    const allergensRes = await api('/references/allergens').catch(() => ({
-      items: [],
-    }));
-    return { allergens: allergensRes?.items || [] };
-  }
   if (kind === 'food-sections') {
     const usedFoodIds = [
       ...new Set(
@@ -389,35 +348,10 @@ async function getOptions(api, kind, loadedItem) {
     return { selectedVideo };
   }
   if (kind === 'foods') {
-    const usedIngIds = [
-      ...new Set(
-        (loadedItem?.versions?.[0]?.content?.ingredients || [])
-          .map((i) => i.ingredientId)
-          .filter(Boolean),
-      ),
-    ];
-    const [recent, selected, media] = await Promise.all([
-      fetchPage(api, '/admin/ingredients', {
-        limit: 20,
-        offset: 0,
-        extra: { includeArchived: 'false' },
-      }),
-      usedIngIds.length
-        ? fetchPage(api, '/admin/ingredients', {
-            limit: 100,
-            offset: 0,
-            extra: { ids: usedIngIds.join(',') },
-          })
-        : Promise.resolve({ items: [] }),
-      loadMediaOptions(api, 'image'),
-    ]);
-    return {
-      ingredients: dedupeOptions([
-        ...selected.items.map(mapIngredientOption),
-        ...recent.items.filter((i) => !i.archived).map(mapIngredientOption),
-      ]),
-      media,
-    };
+    const allergensRes = await api('/references/allergens').catch(() => ({
+      items: [],
+    }));
+    return { allergens: allergensRes?.items || [] };
   }
   const usedSectionId = loadedItem?.versions?.[0]?.section_id;
   const usedMemberIds = [
@@ -427,32 +361,38 @@ async function getOptions(api, kind, loadedItem) {
         .filter(Boolean),
     ),
   ];
-  const [recentSections, selectedSections, recentMembers, selectedMembers] =
-    await Promise.all([
-      fetchPage(api, '/admin/meal-sections', {
-        limit: 20,
-        offset: 0,
-        extra: { includeArchived: 'false' },
-      }),
-      usedSectionId
-        ? fetchPage(api, '/admin/meal-sections', {
-            limit: 5,
-            offset: 0,
-            extra: { ids: usedSectionId },
-          })
-        : Promise.resolve({ items: [] }),
-      fetchPage(api, '/admin/food-exchange-members', {
-        limit: 20,
-        offset: 0,
-      }),
-      usedMemberIds.length
-        ? fetchPage(api, '/admin/food-exchange-members', {
-            limit: 100,
-            offset: 0,
-            extra: { ids: usedMemberIds.join(',') },
-          })
-        : Promise.resolve({ items: [] }),
-    ]);
+  const [
+    recentSections,
+    selectedSections,
+    recentMembers,
+    selectedMembers,
+    media,
+  ] = await Promise.all([
+    fetchPage(api, '/admin/meal-sections', {
+      limit: 20,
+      offset: 0,
+      extra: { includeArchived: 'false' },
+    }),
+    usedSectionId
+      ? fetchPage(api, '/admin/meal-sections', {
+          limit: 5,
+          offset: 0,
+          extra: { ids: usedSectionId },
+        })
+      : Promise.resolve({ items: [] }),
+    fetchPage(api, '/admin/food-exchange-members', {
+      limit: 20,
+      offset: 0,
+    }),
+    usedMemberIds.length
+      ? fetchPage(api, '/admin/food-exchange-members', {
+          limit: 100,
+          offset: 0,
+          extra: { ids: usedMemberIds.join(',') },
+        })
+      : Promise.resolve({ items: [] }),
+    loadMediaOptions(api, 'image'),
+  ]);
   const sectionMap = new Map();
   for (const s of [
     ...selectedSections.items,
@@ -466,6 +406,7 @@ async function getOptions(api, kind, loadedItem) {
       ...selectedMembers.items.map(mapExchangeMemberOption),
       ...recentMembers.items.map(mapExchangeMemberOption),
     ]),
+    media,
   };
 }
 
@@ -479,7 +420,7 @@ export function LibraryEditor({
 }) {
   const { key: kind, label, singular } = section;
   const base = `/admin/${kind}`;
-  const isDirectEntity = kind === 'meal-sections' || kind === 'ingredients';
+  const isDirectEntity = kind === 'meal-sections';
   const [item, setItem] = useState(null);
   const [form, setForm] = useState(() => contentForm(kind, null));
   const [initial, setInitial] = useState('');
@@ -522,31 +463,6 @@ export function LibraryEditor({
           ? {
               ...prev,
               foods: dedupeOptions([...(prev.foods || []), ...mapped]),
-            }
-          : prev,
-      );
-      return mapped;
-    },
-    [api],
-  );
-
-  const searchIngredients = useCallback(
-    async (search) => {
-      const res = await fetchPage(api, '/admin/ingredients', {
-        limit: 20,
-        offset: 0,
-        search,
-        extra: { includeArchived: 'false' },
-      });
-      const mapped = res.items.map(mapIngredientOption);
-      setOptions((prev) =>
-        prev
-          ? {
-              ...prev,
-              ingredients: dedupeOptions([
-                ...(prev.ingredients || []),
-                ...mapped,
-              ]),
             }
           : prev,
       );
@@ -867,9 +783,7 @@ export function LibraryEditor({
                   form={form}
                   change={change}
                   update={update}
-                  options={options}
-                  searchIngredients={searchIngredients}
-                  onUploadImage={uploadLibraryImage}
+                  allergenOptions={options?.allergens || []}
                 />
               ) : kind === 'food-sections' ? (
                 <FoodSectionFields
@@ -878,20 +792,16 @@ export function LibraryEditor({
                   options={options}
                   searchFoods={searchFoods}
                 />
-              ) : kind === 'ingredients' ? (
-                <IngredientFields
-                  form={form}
-                  change={change}
-                  update={update}
-                  allergenOptions={options?.allergens || []}
-                />
               ) : kind === 'meal-sections' ? null : (
                 <MealFields
+                  api={api}
                   form={form}
+                  change={change}
                   update={update}
                   options={options}
                   searchMealSections={searchMealSections}
                   searchExchangeMembers={searchExchangeMembers}
+                  onUploadImage={uploadLibraryImage}
                 />
               )}
             </fieldset>
@@ -913,61 +823,10 @@ export function LibraryEditor({
               : kind === 'food-sections'
                 ? 'سيتم حذف قسم التبادل الغذائي هذا. لن يتم الحذف إذا كان مستخدماً حالياً داخل أي وجبة أو لدى متدرب نشط.'
                 : kind === 'foods'
-                  ? 'سيتم حذف هذا الطعام من النظام. لن يتم الحذف إذا كان مستخدماً حالياً داخل أي قسم تبادل غذائي أو لدى متدرب نشط.'
-                  : kind === 'ingredients'
-                    ? 'سيتم حذف هذا المكوّن نهائياً من قاعدة البيانات. لن يتم الحذف إذا كان المكوّن مستخدماً حالياً داخل أي طعام.'
-                    : 'سيتم حذف قسم الوجبات هذا من النظام. لن يتم الحذف إذا كان القسم مستخدماً حالياً داخل أي وجبة.'}
+                  ? 'سيتم حذف هذا الطعام من مكتبة الأطعمة. لن يتم الحذف إذا كان مستخدماً حالياً داخل أي قسم تبادل غذائي أو لدى متدرب نشط.'
+                  : 'سيتم حذف قسم الوجبات هذا من النظام. لن يتم الحذف إذا كان القسم مستخدماً حالياً داخل أي وجبة.'}
         </ConfirmDialog>
       )}
-    </>
-  );
-}
-
-function IngredientFields({ form, change, update, allergenOptions = [] }) {
-  const selectedCodes = splitList(form.allergenCodes).map((c) =>
-    c.toUpperCase(),
-  );
-
-  return (
-    <>
-      {allergenOptions.length > 0 ? (
-        <TagChoiceGroup
-          legend="مسببات الحساسية"
-          options={allergenOptions.map((item) => ({
-            code: String(item.code).toUpperCase(),
-            label: item.label || item.code,
-          }))}
-          selected={selectedCodes}
-          onChange={(nextCodes) =>
-            update({ allergenCodes: nextCodes.join(', ') })
-          }
-          hint="اختر من قائمة مسببات الحساسية المعتمدة في النظام."
-        />
-      ) : (
-        <Field
-          label="رموز مسببات الحساسية"
-          hint="افصل بينها بفاصلة (مثل: MILK, EGG, WHEAT, PEANUT, FISH)."
-        >
-          <input
-            dir="ltr"
-            name="allergenCodes"
-            value={form.allergenCodes}
-            onChange={change}
-          />
-        </Field>
-      )}
-      <Field
-        label="الوسوم الغذائية"
-        hint="وسوم اختيارية مفصولة بفاصلة (مثل: high_protein, dairy)."
-        full
-      >
-        <input
-          dir="ltr"
-          name="dietaryTags"
-          value={form.dietaryTags}
-          onChange={change}
-        />
-      </Field>
     </>
   );
 }
@@ -1011,7 +870,7 @@ function FoodSectionFields({ form, update, options, searchFoods }) {
               </button>
             </div>
             <div className="repeatable-fields exchange-member-fields">
-              <Field label="إصدار الطعام">
+              <Field label="الطعام">
                 <VersionSelect
                   value={member.foodVersionId}
                   items={options.foods}
@@ -1058,11 +917,50 @@ function FoodSectionFields({ form, update, options, searchFoods }) {
   );
 }
 
-function MediaPickerField({ value, items, onChange, onUploadImage }) {
+function MediaPickerField({
+  api,
+  value,
+  items,
+  onChange,
+  onUploadImage,
+  label = 'الوسائط (صورة / فيديو)',
+  previewUrl = '',
+}) {
   const inputRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [stats, setStats] = useState(null);
+  const [localPreview, setLocalPreview] = useState(null);
+  const [fetchedPreview, setFetchedPreview] = useState(null);
+
+  useEffect(() => {
+    return () => {
+      if (localPreview?.url) URL.revokeObjectURL(localPreview.url);
+    };
+  }, [localPreview]);
+
+  useEffect(() => {
+    if (!value || !api) {
+      setFetchedPreview(null);
+      return;
+    }
+    if (localPreview?.mediaId === value || previewUrl) {
+      return;
+    }
+    let active = true;
+    api(`/admin/media/${value}`)
+      .then((asset) => {
+        if (active && asset?.downloadUrl) {
+          setFetchedPreview({ mediaId: value, url: asset.downloadUrl });
+        }
+      })
+      .catch(() => {
+        if (active) setFetchedPreview(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, value, localPreview?.mediaId, previewUrl]);
 
   async function handleFileChange(event) {
     const file = event.target.files?.[0];
@@ -1073,6 +971,12 @@ function MediaPickerField({ value, items, onChange, onUploadImage }) {
     setUploading(true);
     try {
       const result = await onUploadImage(file);
+      const nextUrl = URL.createObjectURL(file);
+      setLocalPreview((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return { mediaId: result.id, url: nextUrl };
+      });
+      setFetchedPreview(null);
       onChange(result.id);
       setStats({
         originalSize: result.originalSize,
@@ -1095,17 +999,31 @@ function MediaPickerField({ value, items, onChange, onUploadImage }) {
         )
       : 0;
 
+  const activePreview = !value
+    ? ''
+    : localPreview?.mediaId === value
+      ? localPreview.url
+      : previewUrl ||
+        (fetchedPreview?.mediaId === value ? fetchedPreview.url : '');
+
   return (
     <Field
-      label="الوسائط (صورة / فيديو)"
-      hint="يتم ضغط الصور تلقائياً إلى WebP بجودة بصرية عالية قبل التخزين لتسريع التحميل."
+      label={label}
+      hint="اختياري — يتم ضغط الصور تلقائياً إلى WebP بجودة بصرية عالية قبل التخزين لتسريع التحميل."
       full
     >
       <div className="media-picker">
         <VersionSelect
           value={value}
           items={items}
-          onChange={onChange}
+          onChange={(nextId) => {
+            setLocalPreview((prev) => {
+              if (prev?.url) URL.revokeObjectURL(prev.url);
+              return null;
+            });
+            setFetchedPreview(null);
+            onChange(nextId);
+          }}
           allowClear
           clearLabel="بدون صورة"
         />
@@ -1126,6 +1044,11 @@ function MediaPickerField({ value, items, onChange, onUploadImage }) {
           <span>{uploading ? 'جارٍ الضغط والرفع…' : 'رفع صورة مضغوطة'}</span>
         </button>
       </div>
+      {activePreview && (
+        <div className="meal-image-preview">
+          <img src={activePreview} alt="معاينة صورة الوجبة" />
+        </div>
+      )}
       {stats && (
         <small className="media-upload-stats" role="status">
           تم الضغط والرفع بنجاح:{' '}
@@ -1403,66 +1326,29 @@ function ExerciseFields({
   );
 }
 
-function FoodFields({
-  form,
-  change,
-  update,
-  options,
-  searchIngredients,
-  onUploadImage,
-}) {
-  function setIngredient(i, patch) {
-    update({
-      ingredients: form.ingredients.map((item, idx) =>
-        idx === i ? { ...item, ...patch } : item,
-      ),
-    });
-  }
+function FoodFields({ form, change, update, allergenOptions = [] }) {
+  const selectedAllergens = Array.isArray(form.allergenCodes)
+    ? form.allergenCodes.map((c) => String(c).toUpperCase())
+    : splitList(form.allergenCodes).map((c) => c.toUpperCase());
+
   return (
     <>
-      <Field label="وصف مختصر (اختياري)" full>
-        <textarea
-          dir="auto"
-          name="description"
-          rows="2"
-          maxLength="1000"
-          placeholder="مثال: صدر دجاج مشوي خالٍ من الجلد — مصدر بروتين صافي"
-          value={form.description}
-          onChange={change}
-        />
-      </Field>
-      <Field label="طريقة التحضير" full>
-        <textarea
-          dir="auto"
-          name="preparation"
-          rows="2"
-          value={form.preparation}
-          onChange={change}
-        />
-      </Field>
-      <Field label="حالة التحضير">
+      <Field
+        label="قسم الطعام"
+        hint="تصنيف غذائي معتمد يحدّد المجموعة الغذائية للطعام."
+        full
+      >
         <CustomSelect
-          value={form.preparationState}
-          onChange={(preparationState) => update({ preparationState })}
-          options={[
-            { value: 'RAW', label: 'نيء (RAW)' },
-            { value: 'COOKED', label: 'مطبوخ (COOKED)' },
-            { value: 'READY_TO_EAT', label: 'جاهز للأكل (READY_TO_EAT)' },
-          ]}
+          value={form.category}
+          onChange={(category) => update({ category })}
+          placeholder="اختر قسم الطعام…"
+          options={FOOD_CATEGORY_OPTIONS}
         />
       </Field>
-      <Field label="زمن التحضير (بالدقائق)">
-        <input
-          type="number"
-          min="0"
-          max="10080"
-          step="1"
-          name="prepMinutes"
-          value={form.prepMinutes}
-          onChange={change}
-        />
-      </Field>
-      <Field label="السعرات الحرارية (لكل 100 جم)">
+      <Field
+        label="السعرات الحرارية (لكل 100 جم)"
+        hint="القيم لكل 100 جم تطابق حالة الطعام كما يُوزن ويُقدّم (مثل: أرز مطبوخ أو شوفان جاف)."
+      >
         <input
           type="number"
           min="0"
@@ -1517,6 +1403,48 @@ function FoodFields({
           onChange={change}
         />
       </Field>
+      {allergenOptions.length > 0 ? (
+        <TagChoiceGroup
+          legend="مسببات الحساسية المرتبطة بهذا الطعام (اختياري)"
+          options={allergenOptions.map((item) => ({
+            code: String(item.code).toUpperCase(),
+            label: item.label || item.code,
+          }))}
+          selected={selectedAllergens}
+          onChange={(allergenCodes) => update({ allergenCodes })}
+          hint="يُستخدم هذا الربط تلقائياً لتنبيه المتدربين ذوي الحساسية واستبعاد الطعام عند التبديل."
+        />
+      ) : (
+        <Field
+          label="رموز مسببات الحساسية (اختياري)"
+          hint="افصل بينها بفاصلة (مثل: MILK, EGG, WHEAT, PEANUT, FISH)."
+          full
+        >
+          <input
+            dir="ltr"
+            value={selectedAllergens.join(', ')}
+            onChange={(e) =>
+              update({
+                allergenCodes: splitList(e.target.value).map((c) =>
+                  c.toUpperCase(),
+                ),
+              })
+            }
+          />
+        </Field>
+      )}
+      <Field
+        label="وسوم غذائية إضافية (اختياري)"
+        hint="وسوم اختيارية مفصولة بفاصلة (مثل: high_protein, gluten_free)."
+        full
+      >
+        <input
+          dir="ltr"
+          name="dietaryTags"
+          value={form.dietaryTags}
+          onChange={change}
+        />
+      </Field>
       <details className="advanced-box">
         <summary>إعدادات متقدمة لمصدر البيانات الغذائية (اختياري)</summary>
         <div className="advanced-box-grid">
@@ -1542,96 +1470,21 @@ function FoodFields({
               onChange={change}
             />
           </Field>
-          <MediaPickerField
-            value={form.mediaId}
-            items={options.media}
-            onChange={(mediaId) => update({ mediaId })}
-            onUploadImage={onUploadImage}
-          />
         </div>
       </details>
-      <div className="full schedule-section">
-        <div className="section-heading">
-          <div>
-            <h2>المكونات المرتبطة</h2>
-            <p>
-              اربط الطعام بالمكونات لتفعيل فحص الحساسية والأطعمة غير المفضلة
-              تلقائياً.
-            </p>
-          </div>
-        </div>
-        <div className="repeatable-list">
-          {form.ingredients.map((item, i) => (
-            <div className="repeatable-card" key={item._uid || i}>
-              <div className="repeatable-card-head">
-                <span className="repeatable-card-title">مكوّن {i + 1}</span>
-                <button
-                  className="remove-btn"
-                  type="button"
-                  aria-label={`إزالة المكوّن ${i + 1}`}
-                  onClick={() =>
-                    update({
-                      ingredients: form.ingredients.filter(
-                        (_, idx) => idx !== i,
-                      ),
-                    })
-                  }
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  <span>إزالة</span>
-                </button>
-              </div>
-              <div className="repeatable-fields ingredient-row-fields">
-                <Field label="المكوّن">
-                  <VersionSelect
-                    value={item.ingredientId}
-                    items={options.ingredients}
-                    loadOptions={searchIngredients}
-                    onChange={(ingredientId) =>
-                      setIngredient(i, { ingredientId })
-                    }
-                  />
-                </Field>
-                <Field label="الكمية (جم)">
-                  <input
-                    type="number"
-                    min="0.1"
-                    step="any"
-                    value={item.quantityG}
-                    onChange={(e) =>
-                      setIngredient(i, { quantityG: Number(e.target.value) })
-                    }
-                  />
-                </Field>
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="section-actions">
-          <button
-            className="button secondary compact"
-            type="button"
-            onClick={() =>
-              update({
-                ingredients: [...form.ingredients, emptyFoodIngredient()],
-              })
-            }
-          >
-            <Plus size={16} aria-hidden="true" />
-            <span>إضافة مكوّن</span>
-          </button>
-        </div>
-      </div>
     </>
   );
 }
 
 function MealFields({
+  api,
   form,
+  change,
   update,
   options,
   searchMealSections,
   searchExchangeMembers,
+  onUploadImage,
 }) {
   function setItem(i, patch) {
     update({
@@ -1661,6 +1514,31 @@ function MealFields({
           placeholder="اختر قسم الوجبة…"
           options={sectionOptions}
           loadOptions={searchMealSections}
+        />
+      </Field>
+      <MediaPickerField
+        api={api}
+        label="صورة الوجبة (اختيارية)"
+        value={form.mediaId}
+        items={options.media || []}
+        previewUrl={form.imageUrl || ''}
+        onChange={(mediaId) => update({ mediaId, imageUrl: '' })}
+        onUploadImage={onUploadImage}
+      />
+      <Field
+        label="خطوات تحضير الوجبة"
+        hint="اكتب كل خطوة في سطر مستقل لتظهر للمتدرب كخطوات تحضير مرقّمة وواضحة."
+        full
+      >
+        <textarea
+          dir="auto"
+          name="preparationSteps"
+          rows="5"
+          placeholder={
+            'مثال:\nتبّل صدور الدجاج واشوِها حتى تنضج تماماً.\nسخّن الأرز البني المطبوخ واطبخ البروكلي على البخار 5 دقائق.\nقدّم الوجبة دافئة مع رشة ليمون.'
+          }
+          value={form.preparationSteps}
+          onChange={change}
         />
       </Field>
       <div className="full schedule-section">

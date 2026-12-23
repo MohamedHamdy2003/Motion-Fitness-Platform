@@ -1721,8 +1721,28 @@ export const ROUTE_RESPONSES: Record<string, RouteResponseDoc> = {
       ],
     },
   },
+  'GET /references/food-categories': {
+    description:
+      'Canonical evidence-based food categories used to classify foods in the nutrition library',
+    example: {
+      items: [
+        {
+          code: 'PROTEIN',
+          label: 'Proteins',
+          label_ar: 'البروتينات',
+          display_order: 1,
+        },
+        {
+          code: 'CARBOHYDRATES',
+          label: 'Carbohydrates & Grains',
+          label_ar: 'الكربوهيدرات والحبوب',
+          display_order: 2,
+        },
+      ],
+    },
+  },
   'GET /references/foods': {
-    description: 'Published foods/ingredients catalog for dislike selection',
+    description: 'Published foods catalog for dislike selection',
     example: {
       items: [
         {
