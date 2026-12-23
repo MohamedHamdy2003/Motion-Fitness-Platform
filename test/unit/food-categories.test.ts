@@ -13,6 +13,12 @@ import {
   FOOD_CATEGORY_SET,
   inferFoodCategoryFromLegacy,
 } from '../../src/modules/content/food-categories';
+import {
+  DAIRY_EXCHANGE_FOOD_SLUGS,
+  FRUIT_EXCHANGE_FOOD_SLUGS,
+  resolveCanonicalExchangeGroupSlug,
+  SIX_CANONICAL_FOOD_EXCHANGE_GROUPS,
+} from '../../src/modules/content/food-exchange-groups';
 import { EXTRA_SEEDED_MEALS } from '../../src/modules/content/meal-sections';
 
 describe('canonical food categories and curated nutrition catalog', () => {
@@ -135,5 +141,71 @@ describe('canonical food categories and curated nutrition catalog', () => {
         title: 'Whole Wheat Couscous',
       }),
     ).toBe('CARBOHYDRATES');
+  });
+
+  it('organizes all 33 seeded foods cleanly into 6 canonical exchange groups with legumes in carbs and safe milk-free dairy swaps', () => {
+    expect(SIX_CANONICAL_FOOD_EXCHANGE_GROUPS).toHaveLength(6);
+    const bySlug = new Map(
+      SIX_CANONICAL_FOOD_EXCHANGE_GROUPS.map((g) => [g.slug, g]),
+    );
+
+    const allCoveredFoodSlugs = new Set<string>();
+    for (const group of SIX_CANONICAL_FOOD_EXCHANGE_GROUPS) {
+      expect(group.members.length).toBeGreaterThanOrEqual(2);
+      for (const m of group.members) {
+        expect(CURATED_FOOD_CATALOG[m.foodSlug]).toBeDefined();
+        allCoveredFoodSlugs.add(m.foodSlug);
+      }
+    }
+    expect(allCoveredFoodSlugs.size).toBe(33);
+
+    // Legumes remain in carbohydrate-options; fruits/honey are separated into fruit-options
+    const carbSlugs = new Set(
+      bySlug.get('carbohydrate-options')!.members.map((m) => m.foodSlug),
+    );
+    expect(carbSlugs.has('lentils-cooked')).toBe(true);
+    expect(carbSlugs.has('black-beans-cooked')).toBe(true);
+    for (const fruitSlug of FRUIT_EXCHANGE_FOOD_SLUGS) {
+      expect(carbSlugs.has(fruitSlug)).toBe(false);
+    }
+
+    const fruitSlugs = new Set(
+      bySlug.get('fruit-options')!.members.map((m) => m.foodSlug),
+    );
+    expect([...fruitSlugs].sort()).toEqual(
+      [...FRUIT_EXCHANGE_FOOD_SLUGS].sort(),
+    );
+
+    // Dairy & Breakfast Protein group separates dairy from main proteins and keeps milk-free swaps
+    const mainProteinSlugs = new Set(
+      bySlug.get('protein-options')!.members.map((m) => m.foodSlug),
+    );
+    for (const dairySlug of DAIRY_EXCHANGE_FOOD_SLUGS) {
+      expect(mainProteinSlugs.has(dairySlug)).toBe(false);
+    }
+    const dairySlugs = new Set(
+      bySlug.get('dairy-protein-options')!.members.map((m) => m.foodSlug),
+    );
+    for (const dairySlug of DAIRY_EXCHANGE_FOOD_SLUGS) {
+      expect(dairySlugs.has(dairySlug)).toBe(true);
+    }
+    expect(dairySlugs.has('egg-whites-cooked')).toBe(true);
+    expect(dairySlugs.has('firm-tofu')).toBe(true);
+
+    expect(
+      resolveCanonicalExchangeGroupSlug('banana-raw', 'carbohydrate-options'),
+    ).toBe('fruit-options');
+    expect(
+      resolveCanonicalExchangeGroupSlug(
+        'plain-nonfat-greek-yogurt',
+        'protein-options',
+      ),
+    ).toBe('dairy-protein-options');
+    expect(
+      resolveCanonicalExchangeGroupSlug(
+        'lentils-cooked',
+        'carbohydrate-options',
+      ),
+    ).toBe('carbohydrate-options');
   });
 });

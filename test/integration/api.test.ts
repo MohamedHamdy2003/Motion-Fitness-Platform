@@ -4125,7 +4125,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(yogurtItem.matchedAllergens).toEqual(['MILK']);
     expect(breakfast.status).toBe('PENDING');
 
-    // Fetch alternatives for the yogurt item -> excludes MILK items and returns safe protein options
+    // Fetch alternatives for the yogurt item -> excludes MILK items and returns safe breakfast protein options (not tuna/beef)
     const itemAlts = await api
       .get(prefix + '/me/meal-items/' + yogurtItem.id + '/alternatives')
       .set(headers)
@@ -4133,6 +4133,29 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(itemAlts.body.status).toBe('AVAILABLE');
     expect(itemAlts.body.items.length).toBeGreaterThan(0);
     expect(itemAlts.body.items[0].foodCategory).toBeTruthy();
+    const yogurtAltTitles = itemAlts.body.items.map(
+      (alt: { foodTitle: string }) => alt.foodTitle,
+    );
+    expect(yogurtAltTitles).not.toContain('Light Tuna');
+    expect(yogurtAltTitles).not.toContain('Lean Ground Beef (93%)');
+
+    // Fetch alternatives for the banana item -> returns only fruits & quick carbs (never rice/potato)
+    const bananaItem = breakfast.items.find(
+      (i: { foodTitle: string }) => i.foodTitle === 'Banana',
+    );
+    expect(bananaItem).toBeDefined();
+    const bananaAlts = await api
+      .get(prefix + '/me/meal-items/' + bananaItem.id + '/alternatives')
+      .set(headers)
+      .expect(200);
+    expect(bananaAlts.body.status).toBe('AVAILABLE');
+    const bananaAltTitles = bananaAlts.body.items.map(
+      (alt: { foodTitle: string }) => alt.foodTitle,
+    );
+    expect(bananaAltTitles).toContain('Apple');
+    expect(bananaAltTitles).toContain('Blueberries');
+    expect(bananaAltTitles).not.toContain('Brown Rice (Cooked)');
+    expect(bananaAltTitles).not.toContain('Potato');
 
     // Swap the yogurt item with the first safe alternative
     const swappedMeal = await api
