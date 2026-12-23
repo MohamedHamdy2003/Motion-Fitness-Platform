@@ -359,7 +359,7 @@ export async function syncCanonicalMealSectionsAndMeals(
          JOIN foods f ON f.id = fv.food_id
          WHERE f.slug = $1
            AND g.slug = $2
-           AND fem.deleted_at IS NULL
+           AND (to_jsonb(fem)->>'deleted_at') IS NULL
            AND f.deleted_at IS NULL
            AND g.deleted_at IS NULL
            AND fv.deleted_at IS NULL
