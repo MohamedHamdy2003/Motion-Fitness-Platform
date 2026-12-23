@@ -1798,6 +1798,19 @@ it('creates and publishes an admin food section and a meal from published foods'
     'Season the protein lightly and cook through.',
     'Serve warm alongside the remaining portioned items.',
   ]);
+  const mealsList = await api
+    .get(prefix + '/admin/meals?search=f08-fixture-meal')
+    .set(headers)
+    .expect(200);
+  expect(mealsList.body.items[0]).toMatchObject({
+    id: meal.body.id,
+    preparation_steps: [
+      'Season the protein lightly and cook through.',
+      'Serve warm alongside the remaining portioned items.',
+    ],
+    media_id: null,
+    image_url: null,
+  });
 
   // Last-version food deletion checks user_disliked_foods (SOFT delete) and allows slug reuse via partial unique index
   const singleFood = await api

@@ -794,6 +794,7 @@ export function LibraryEditor({
                 />
               ) : kind === 'meal-sections' ? null : (
                 <MealFields
+                  api={api}
                   form={form}
                   change={change}
                   update={update}
@@ -917,6 +918,7 @@ function FoodSectionFields({ form, update, options, searchFoods }) {
 }
 
 function MediaPickerField({
+  api,
   value,
   items,
   onChange,
@@ -928,13 +930,37 @@ function MediaPickerField({
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [stats, setStats] = useState(null);
-  const [localPreview, setLocalPreview] = useState('');
+  const [localPreview, setLocalPreview] = useState(null);
+  const [fetchedPreview, setFetchedPreview] = useState(null);
 
   useEffect(() => {
     return () => {
-      if (localPreview) URL.revokeObjectURL(localPreview);
+      if (localPreview?.url) URL.revokeObjectURL(localPreview.url);
     };
   }, [localPreview]);
+
+  useEffect(() => {
+    if (!value || !api) {
+      setFetchedPreview(null);
+      return;
+    }
+    if (localPreview?.mediaId === value || previewUrl) {
+      return;
+    }
+    let active = true;
+    api(`/admin/media/${value}`)
+      .then((asset) => {
+        if (active && asset?.downloadUrl) {
+          setFetchedPreview({ mediaId: value, url: asset.downloadUrl });
+        }
+      })
+      .catch(() => {
+        if (active) setFetchedPreview(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, value, localPreview?.mediaId, previewUrl]);
 
   async function handleFileChange(event) {
     const file = event.target.files?.[0];
@@ -945,11 +971,12 @@ function MediaPickerField({
     setUploading(true);
     try {
       const result = await onUploadImage(file);
-      const nextPreview = URL.createObjectURL(file);
+      const nextUrl = URL.createObjectURL(file);
       setLocalPreview((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return nextPreview;
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return { mediaId: result.id, url: nextUrl };
       });
+      setFetchedPreview(null);
       onChange(result.id);
       setStats({
         originalSize: result.originalSize,
@@ -972,7 +999,12 @@ function MediaPickerField({
         )
       : 0;
 
-  const activePreview = value ? localPreview || previewUrl : '';
+  const activePreview = !value
+    ? ''
+    : localPreview?.mediaId === value
+      ? localPreview.url
+      : previewUrl ||
+        (fetchedPreview?.mediaId === value ? fetchedPreview.url : '');
 
   return (
     <Field
@@ -985,7 +1017,11 @@ function MediaPickerField({
           value={value}
           items={items}
           onChange={(nextId) => {
-            if (!nextId) setLocalPreview('');
+            setLocalPreview((prev) => {
+              if (prev?.url) URL.revokeObjectURL(prev.url);
+              return null;
+            });
+            setFetchedPreview(null);
             onChange(nextId);
           }}
           allowClear
@@ -1441,6 +1477,7 @@ function FoodFields({ form, change, update, allergenOptions = [] }) {
 }
 
 function MealFields({
+  api,
   form,
   change,
   update,
@@ -1480,13 +1517,12 @@ function MealFields({
         />
       </Field>
       <MediaPickerField
+        api={api}
         label="صورة الوجبة (اختيارية)"
         value={form.mediaId}
         items={options.media || []}
         previewUrl={form.imageUrl || ''}
-        onChange={(mediaId) =>
-          update({ mediaId, ...(mediaId ? {} : { imageUrl: '' }) })
-        }
+        onChange={(mediaId) => update({ mediaId, imageUrl: '' })}
         onUploadImage={onUploadImage}
       />
       <Field

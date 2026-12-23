@@ -697,6 +697,9 @@ export class NutritionLibraryService {
     const baseFrom = hasIds
       ? `FROM meals m JOIN meal_versions v ON v.meal_id=m.id ${whereClause}`
       : `FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND deleted_at IS NULL ORDER BY ${versionOrder} LIMIT 1) v ON true ${whereClause}`;
+    const listFrom = hasIds
+      ? `FROM meals m JOIN meal_versions v ON v.meal_id=m.id LEFT JOIN media_assets ma ON ma.id = v.media_id AND ma.status = 'READY' AND NOT ma.library_archived ${whereClause}`
+      : `FROM meals m JOIN LATERAL(SELECT * FROM meal_versions WHERE meal_id=m.id AND deleted_at IS NULL ORDER BY ${versionOrder} LIMIT 1) v ON true LEFT JOIN media_assets ma ON ma.id = v.media_id AND ma.status = 'READY' AND NOT ma.library_archived ${whereClause}`;
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
@@ -739,8 +742,7 @@ export class NutritionLibraryService {
                        WHERE nf.food_id = cf.food_id AND NOT f.archived AND f.deleted_at IS NULL AND nf.deleted_at IS NULL AND nf.status = 'PUBLISHED' AND nf.version > cf.version
                      ))
                 ) AS outdated_ref_count
-         ${baseFrom}
-         LEFT JOIN media_assets ma ON ma.id = v.media_id AND ma.status = 'READY' AND NOT ma.library_archived
+         ${listFrom}
          ORDER BY m.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         [...params, limit, offset],
       ),

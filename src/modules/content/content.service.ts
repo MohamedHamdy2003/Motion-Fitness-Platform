@@ -595,9 +595,6 @@ export class ContentService {
             ]);
           }
         } else {
-          if (kind === 'foods') {
-            await query(m, `DELETE FROM food_allergens WHERE food_id=$1`, [id]);
-          }
           await query(
             m,
             `UPDATE ${items} SET deleted_at = now(), archived = true WHERE id=$1`,

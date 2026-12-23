@@ -34,14 +34,18 @@ export class UnifiedFoodLibraryAndMealPrep1793448053000 implements MigrationInte
         WHERE media_id IS NOT NULL;
     `);
 
-    // 2. Migrate allergen links from food_ingredients + ingredient_allergens -> food_allergens.
+    // 2. Migrate allergen links from each food's latest active version -> food_allergens.
     await q.query(`
       INSERT INTO food_allergens (food_id, allergen_code)
       SELECT DISTINCT fv.food_id, ia.allergen_code
-      FROM food_versions fv
+      FROM (
+        SELECT DISTINCT ON (food_id) id, food_id
+        FROM food_versions
+        WHERE deleted_at IS NULL
+        ORDER BY food_id, version DESC
+      ) fv
       JOIN food_ingredients fi ON fi.food_version_id = fv.id
       JOIN ingredient_allergens ia ON ia.ingredient_id = fi.ingredient_id
-      WHERE fv.deleted_at IS NULL
       ON CONFLICT DO NOTHING;
     `);
 
@@ -70,24 +74,34 @@ export class UnifiedFoodLibraryAndMealPrep1793448053000 implements MigrationInte
         AND cardinality(f.dietary_tags) = 0;
     `);
 
-    // 4. Preserve user disliked-food preferences by mapping legacy ingredient IDs -> food IDs.
+    // 4. Preserve user disliked-food preferences by mapping legacy ingredient IDs -> latest active food IDs.
     await q.query(`
-      INSERT INTO user_disliked_foods (user_id, food_id)
-      SELECT DISTINCT ON (udf.user_id, fv.food_id)
-        udf.user_id,
-        fv.food_id
-      FROM user_disliked_foods udf
-      JOIN food_reference_items fri ON fri.id = udf.food_id AND fri.kind = 'INGREDIENT'
-      JOIN food_ingredients fi ON fi.ingredient_id = udf.food_id
-      JOIN food_versions fv ON fv.id = fi.food_version_id AND fv.deleted_at IS NULL
-      JOIN foods f ON f.id = fv.food_id AND f.deleted_at IS NULL AND NOT f.archived
-      ORDER BY udf.user_id, fv.food_id, fv.version DESC
-      ON CONFLICT (user_id, food_id) DO NOTHING;
-
+      WITH latest_versions AS (
+        SELECT DISTINCT ON (fv.food_id) fv.id, fv.food_id
+        FROM food_versions fv
+        JOIN foods f ON f.id = fv.food_id
+        WHERE fv.deleted_at IS NULL
+          AND f.deleted_at IS NULL
+          AND NOT f.archived
+        ORDER BY fv.food_id, fv.version DESC
+      ),
+      mapped AS (
+        SELECT DISTINCT udf.user_id, udf.food_id AS ingredient_id, lv.food_id AS target_food_id
+        FROM user_disliked_foods udf
+        JOIN food_reference_items fri ON fri.id = udf.food_id AND fri.kind = 'INGREDIENT'
+        JOIN food_ingredients fi ON fi.ingredient_id = udf.food_id
+        JOIN latest_versions lv ON lv.id = fi.food_version_id
+      ),
+      inserted AS (
+        INSERT INTO user_disliked_foods (user_id, food_id)
+        SELECT DISTINCT user_id, target_food_id
+        FROM mapped
+        ON CONFLICT (user_id, food_id) DO NOTHING
+      )
       DELETE FROM user_disliked_foods udf
-      USING food_reference_items fri
-      WHERE fri.id = udf.food_id
-        AND fri.kind = 'INGREDIENT';
+      USING mapped m
+      WHERE udf.user_id = m.user_id
+        AND udf.food_id = m.ingredient_id;
     `);
 
     // 5. Assign canonical categories, purify food names, and strip deprecated fields
