@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import {
   ALLOWED_MEAL_TYPES,
   CANONICAL_MEAL_SECTIONS,
@@ -78,6 +79,16 @@ describe('canonical meal sections and program mealType rules', () => {
       new Set(['snack', 'pre-workout', 'post-workout']),
     );
     expect(EXTRA_SEEDED_MEALS.length).toBe(6);
+  });
+
+  it('uses strict RFC 4122 UUIDs for all canonical meal sections and seeded meals', () => {
+    for (const section of CANONICAL_MEAL_SECTIONS) {
+      expect(z.uuid().safeParse(section.id).success, section.slug).toBe(true);
+    }
+    for (const meal of EXTRA_SEEDED_MEALS) {
+      expect(z.uuid().safeParse(meal.id).success, meal.slug).toBe(true);
+      expect(z.uuid().safeParse(meal.versionId).success, meal.slug).toBe(true);
+    }
   });
 
   it('rejects duplicate BREAKFAST, LUNCH, or DINNER on the same day', () => {

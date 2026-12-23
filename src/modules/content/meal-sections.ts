@@ -48,25 +48,56 @@ export const CANONICAL_MEAL_SECTIONS: readonly CanonicalMealSection[] = [
     displayOrder: 3,
   },
   {
-    id: '9a24f6b3-8e5c-5a99-c3e5-0f2a8b7d3c04',
+    id: '9a24f6b3-8e5c-5a99-a3e5-0f2a8b7d3c04',
     slug: 'snack',
     mealType: 'SNACK',
     title: 'وجبة خفيفة (Snack)',
     displayOrder: 4,
   },
   {
-    id: 'b357a8c4-0f6d-5b11-d4f6-1a3b9c8e4d05',
+    id: 'b357a8c4-0f6d-5b11-a4f6-1a3b9c8e4d05',
     slug: 'pre-workout',
     mealType: 'PRE_WORKOUT',
     title: 'قبل التمرين (Pre-Workout)',
     displayOrder: 5,
   },
   {
-    id: 'd689c0e5-2a7e-5c22-e5a7-2b4c0d9f5e06',
+    id: 'd689c0e5-2a7e-5c22-a5a7-2b4c0d9f5e06',
     slug: 'post-workout',
     mealType: 'POST_WORKOUT',
     title: 'بعد التمرين (Post-Workout)',
     displayOrder: 6,
+  },
+] as const;
+
+/**
+ * Legacy non-RFC-4122 UUIDs initially seeded by Migration #49 for snack,
+ * pre-workout, and post-workout (variant nibble c/d/e instead of 8/9/a/b).
+ * Repaired to strict RFC 4122 UUIDs by Migration #51 so Zod v4 `z.uuid()` accepts them.
+ */
+export const LEGACY_NON_RFC_MEAL_SECTION_IDS: readonly {
+  readonly oldId: string;
+  readonly newId: string;
+  readonly slug: string;
+  readonly title: string;
+}[] = [
+  {
+    oldId: '9a24f6b3-8e5c-5a99-c3e5-0f2a8b7d3c04',
+    newId: '9a24f6b3-8e5c-5a99-a3e5-0f2a8b7d3c04',
+    slug: 'snack',
+    title: 'وجبة خفيفة (Snack)',
+  },
+  {
+    oldId: 'b357a8c4-0f6d-5b11-d4f6-1a3b9c8e4d05',
+    newId: 'b357a8c4-0f6d-5b11-a4f6-1a3b9c8e4d05',
+    slug: 'pre-workout',
+    title: 'قبل التمرين (Pre-Workout)',
+  },
+  {
+    oldId: 'd689c0e5-2a7e-5c22-e5a7-2b4c0d9f5e06',
+    newId: 'd689c0e5-2a7e-5c22-a5a7-2b4c0d9f5e06',
+    slug: 'post-workout',
+    title: 'بعد التمرين (Post-Workout)',
   },
 ] as const;
 
