@@ -208,6 +208,13 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
     return () => controller.abort();
   }, [loadUsers, reload, realtimeTick]);
 
+  useEffect(() => {
+    if (!error) return;
+    const retryOnline = () => setReload((n) => n + 1);
+    window.addEventListener('online', retryOnline);
+    return () => window.removeEventListener('online', retryOnline);
+  }, [error]);
+
   async function toggleStatus(user) {
     const nextStatus = user.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
     setBusyId(user.id);
@@ -304,508 +311,534 @@ export function UsersStudio({ api, onNavigate, realtimeTick = 0 }) {
       <ErrorNotice error={error} onRetry={() => setReload((n) => n + 1)} />
       <Notice text={notice} />
 
-      <section className="rst-kpi-grid" aria-label="ملخص تحليلات المتدربين">
-        <article className="rst-kpi">
-          <div className="rst-kpi-top">
-            <span className="rst-kpi-label">
-              <span className="rst-kpi-ico is-blue" aria-hidden="true">
-                <Users size={17} />
-              </span>
-              إجمالي المتدربين
-            </span>
-            {analytics.newSignups > 0 && (
-              <span className="rst-delta is-good numeric">
-                +{formatNumber(analytics.newSignups)} جديد
-              </span>
-            )}
-          </div>
-          <div className="rst-kpi-val numeric" dir="ltr">
-            {formatNumber(summary.total)}
-          </div>
-          <div className="rst-kpi-foot numeric">
-            مفعّلو البريد: {formatNumber(analytics.verified)} ({verifiedPct}%)
-          </div>
-        </article>
-
-        <article className="rst-kpi">
-          <div className="rst-kpi-top">
-            <span className="rst-kpi-label">
-              <span className="rst-kpi-ico is-emerald" aria-hidden="true">
-                <UserCheck size={17} />
-              </span>
-              الحسابات النشطة
-            </span>
-            {summary.suspended > 0 && (
-              <span className="rst-delta is-bad numeric">
-                {formatNumber(summary.suspended)} موقوف
-              </span>
-            )}
-          </div>
-          <div className="rst-kpi-val numeric" dir="ltr">
-            {formatNumber(summary.active)}
-          </div>
-          <div className="rst-kpi-foot numeric">
-            {summary.suspended > 0
-              ? `${formatNumber(summary.suspended)} حساب موقوف حالياً`
-              : 'لا توجد حسابات موقوفة حالياً'}
-          </div>
-        </article>
-
-        <article className="rst-kpi">
-          <div className="rst-kpi-top">
-            <span className="rst-kpi-label">
-              <span className="rst-kpi-ico is-orange" aria-hidden="true">
-                <CheckCircle2 size={17} />
-              </span>
-              مكتملو ملف التعريف
-            </span>
-            <span
-              className={
-                'rst-delta numeric ' +
-                (onboardingPct >= 60 ? 'is-good' : 'is-flat')
-              }
-            >
-              {onboardingPct}%
-            </span>
-          </div>
-          <div className="rst-kpi-val numeric" dir="ltr">
-            {formatNumber(summary.onboarded)}
-          </div>
-          <div className="rst-kpi-foot numeric">
-            نسبة إكمال Onboarding من إجمالي المسجّلين
-          </div>
-        </article>
-
-        <button
-          type="button"
-          className="rst-kpi"
-          onClick={() => onNavigate?.({ section: 'programs' })}
-        >
-          <div className="rst-kpi-top">
-            <span className="rst-kpi-label">
-              <span className="rst-kpi-ico is-emerald" aria-hidden="true">
-                <Layers3 size={17} />
-              </span>
-              الاشتراكات النشطة بالبرامج
-            </span>
-            <span className="rst-delta is-good numeric">
-              {enrollmentPct}% تحويل
-            </span>
-          </div>
-          <div className="rst-kpi-val numeric" dir="ltr">
-            {formatNumber(analytics.activeEnrollments)}
-          </div>
-          <div className="rst-kpi-foot numeric">
-            البرامج التدريبية المنشورة:{' '}
-            {formatNumber(analytics.publishedPrograms)} ←
-          </div>
-        </button>
-
-        <article className="rst-kpi">
-          <div className="rst-kpi-top">
-            <span className="rst-kpi-label">
-              <span className="rst-kpi-ico is-blue" aria-hidden="true">
-                <Activity size={17} />
-              </span>
-              المتدربون المتفاعلون ({days} يوماً)
-            </span>
-            <span
-              className={
-                'rst-delta numeric ' +
-                (engagementPct >= 40 ? 'is-good' : 'is-flat')
-              }
-            >
-              {engagementPct}%
-            </span>
-          </div>
-          <div className="rst-kpi-val numeric" dir="ltr">
-            {formatNumber(analytics.engagedUsers)}
-          </div>
-          <div className="rst-kpi-foot numeric">
-            {formatNumber(analytics.completedWorkouts)} تمرين ·{' '}
-            {formatNumber(analytics.completedMeals)} وجبة ·{' '}
-            {formatNumber(analytics.checkIns)} متابعة وزن
-          </div>
-        </article>
-
-        <article className="rst-kpi">
-          <div className="rst-kpi-top">
-            <span className="rst-kpi-label">
-              <span className="rst-kpi-ico is-gold" aria-hidden="true">
-                <Crown size={17} />
-              </span>
-              اشتراكات Motion Premium
-            </span>
-            {analytics.activeTrials > 0 && (
-              <span className="rst-delta is-good numeric">
-                {formatNumber(analytics.activeTrials)} تجربة مجانية
-              </span>
-            )}
-          </div>
-          <div className="rst-kpi-val numeric" dir="ltr">
-            {formatNumber(analytics.activePaidSubscriptions)}
-          </div>
-          <div className="rst-kpi-foot numeric">
-            تجربة مجانية: {formatNumber(analytics.activeTrials)} · منتهي:{' '}
-            {formatNumber(analytics.expiredSubscriptions)}
-          </div>
-        </article>
-
-        <article className="rst-kpi">
-          <div className="rst-kpi-top">
-            <span className="rst-kpi-label">
-              <span className="rst-kpi-ico is-gold" aria-hidden="true">
-                <Bell size={17} />
-              </span>
-              جاهزية الإشعارات الفورية
-            </span>
-            <span className="rst-delta is-flat numeric">{pushPct}%</span>
-          </div>
-          <div className="rst-kpi-val numeric" dir="ltr">
-            {formatNumber(analytics.pushEnabledUsers)}
-          </div>
-          <div className="rst-kpi-foot numeric">
-            متدرب لديهم جهاز مسجّل لإشعارات FCM
-          </div>
-        </article>
-      </section>
-
-      <div className="rst-grid-tables">
-        <section className="panel rst-card">
-          <div className="rst-card-head">
-            <div>
-              <h2>
-                <Target size={17} className="heading-icon" />
-                توزيع أهداف المتدربين
-              </h2>
-              <p className="rst-card-sub">
-                الأهداف التدريبية المسجّلة للمتدربين لتوجيه بناء المحتوى
-              </p>
-            </div>
-          </div>
-
-          {(analytics.byGoal || []).length === 0 ? (
-            <p className="rst-empty-inline">
-              لا توجد أهداف مسجّلة للمتدربين بعد.
-            </p>
-          ) : (
-            <ol className="rst-rank-list">
-              {analytics.byGoal.map((goal, idx) => {
-                const pct = Math.max(
-                  8,
-                  Math.round((Number(goal.count) / maxGoalCount) * 100),
-                );
-                return (
-                  <li key={goal.code} className="rst-rank-row">
-                    <span
-                      className={
-                        'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
-                      }
-                    >
-                      {idx + 1}
-                    </span>
-                    <div className="rst-rank-main">
-                      <span className="rst-rank-title">
-                        {readableCode(goal.code)}
-                      </span>
-                      <div className="rst-share-bar" aria-hidden="true">
-                        <span style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                    <div className="rst-rank-end numeric" dir="ltr">
-                      <strong>{formatNumber(goal.count)}</strong>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </section>
-
-        <section className="panel rst-card">
-          <div className="rst-card-head">
-            <div>
-              <h2>
-                <Layers3 size={17} className="heading-icon" />
-                أكثر البرامج اشتراكاً حالياً
-              </h2>
-              <p className="rst-card-sub">
-                البرامج التدريبية الأعلى طلباً بين المتدربين النشطين
-              </p>
-            </div>
-          </div>
-
-          {(analytics.topPrograms || []).length === 0 ? (
-            <p className="rst-empty-inline">
-              لا توجد اشتراكات نشطة في البرامج حتى الآن.
-            </p>
-          ) : (
-            <ol className="rst-rank-list">
-              {analytics.topPrograms.map((prog, idx) => {
-                const pct = Math.max(
-                  8,
-                  Math.round(
-                    (Number(prog.activeSubscribers) / maxProgramSubs) * 100,
-                  ),
-                );
-                return (
-                  <li key={prog.programId} className="rst-rank-row">
-                    <span
-                      className={
-                        'rst-rank-num numeric' + (idx === 0 ? ' is-top' : '')
-                      }
-                    >
-                      {idx + 1}
-                    </span>
-                    <div className="rst-rank-main">
-                      <span className="rst-rank-title">{prog.title}</span>
-                      <div className="rst-share-bar" aria-hidden="true">
-                        <span
-                          style={{
-                            width: `${pct}%`,
-                            background: 'var(--chart-accent)',
-                          }}
-                        />
-                      </div>
-                    </div>
-                    <div className="rst-rank-end numeric" dir="ltr">
-                      <strong>{formatNumber(prog.activeSubscribers)}</strong>
-                      <small>مشترك</small>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </section>
-      </div>
-
-      <section className="listing" aria-label="سجل المتدربين">
-        <div className="list-controls">
-          <div
-            className="filter-tabs"
-            role="group"
-            aria-label="تصفية المتدربين"
-          >
-            {[
-              ['', 'الكل'],
-              ['ACTIVE', 'نشط'],
-              ['SUSPENDED', 'موقوف'],
-              ['DELETION_PENDING', 'قيد الحذف'],
-            ].map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                aria-pressed={statusFilter === val}
-                onClick={() => {
-                  setStatusFilter(val);
-                  setPage(0);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div
-            className="filter-tabs"
-            role="group"
-            aria-label="تصفية حسب الاشتراك"
-          >
-            {[
-              ['', 'كل الاشتراكات'],
-              ['ACTIVE', 'Premium'],
-              ['GRACE_PERIOD', 'فترة سماح'],
-              ['TRIALING', 'تجربة مجانية'],
-              ['EXPIRED', 'منتهي'],
-              ['REVOKED', 'ملغي / مسترد'],
-              ['NONE', 'غير مشترك'],
-            ].map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                aria-pressed={subscriptionFilter === val}
-                onClick={() => {
-                  setSubscriptionFilter(val);
-                  setPage(0);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <label className="search">
-            <Search size={18} aria-hidden="true" />
-            <input
-              type="search"
-              aria-label="بحث في المتدربين"
-              placeholder="ابحث بالاسم أو البريد الإلكتروني…"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(0);
-              }}
-            />
-          </label>
+      {loading && !hasLoadedRef.current ? (
+        <div className="loading-list" role="status">
+          <span className="spinner" /> جارٍ تحميل بيانات المتدربين…
         </div>
+      ) : (
+        <>
+          <section className="rst-kpi-grid" aria-label="ملخص تحليلات المتدربين">
+            <article className="rst-kpi">
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-blue" aria-hidden="true">
+                    <Users size={17} />
+                  </span>
+                  إجمالي المتدربين
+                </span>
+                {analytics.newSignups > 0 && (
+                  <span className="rst-delta is-good numeric">
+                    +{formatNumber(analytics.newSignups)} جديد
+                  </span>
+                )}
+              </div>
+              <div className="rst-kpi-val numeric" dir="ltr">
+                {formatNumber(summary.total)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                مفعّلو البريد: {formatNumber(analytics.verified)} ({verifiedPct}
+                %)
+              </div>
+            </article>
 
-        {loading ? (
-          <div className="loading-list" role="status">
-            <span className="spinner" /> جارٍ تحميل قائمة المتدربين…
-          </div>
-        ) : error && users.length === 0 ? null : users.length === 0 ? (
-          <div className="empty-state">
-            <Users size={24} aria-hidden="true" />
-            <h2>
-              {page > 0 && total > 0
-                ? 'لا يوجد متدربون في هذه الصفحة'
-                : 'لا يوجد متدربون مطابقون'}
-            </h2>
-            <p>
-              {page > 0 && total > 0
-                ? 'تغيّر عدد النتائج المعروضة. يمكنك العودة إلى الصفحة الأولى.'
-                : search || statusFilter || subscriptionFilter
-                  ? 'جرّب تعديل كلمة البحث أو تغيير تصفية الحالة.'
-                  : 'لم يسجّل أي متدرب في التطبيق بعد.'}
-            </p>
-            {page > 0 && total > 0 && (
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => setPage(0)}
-              >
-                العودة للصفحة الأولى
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="table-wrap" data-fetching={fetching || undefined}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>المتدرب</th>
-                    <th>الحالة</th>
-                    <th>حالة الاشتراك</th>
-                    <th>الهدف والمستوى</th>
-                    <th>البرنامج النشط</th>
-                    <th>الالتزام</th>
-                    <th>تاريخ التسجيل</th>
-                    <th>إجراءات</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((user) => {
-                    const badge = statusMeta(user.status);
-                    const subBadge = subscriptionMeta(user);
-                    const isBusy = busyId === user.id;
+            <article className="rst-kpi">
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-emerald" aria-hidden="true">
+                    <UserCheck size={17} />
+                  </span>
+                  الحسابات النشطة
+                </span>
+                {summary.suspended > 0 && (
+                  <span className="rst-delta is-bad numeric">
+                    {formatNumber(summary.suspended)} موقوف
+                  </span>
+                )}
+              </div>
+              <div className="rst-kpi-val numeric" dir="ltr">
+                {formatNumber(summary.active)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                {summary.suspended > 0
+                  ? `${formatNumber(summary.suspended)} حساب موقوف حالياً`
+                  : 'لا توجد حسابات موقوفة حالياً'}
+              </div>
+            </article>
+
+            <article className="rst-kpi">
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-orange" aria-hidden="true">
+                    <CheckCircle2 size={17} />
+                  </span>
+                  مكتملو ملف التعريف
+                </span>
+                <span
+                  className={
+                    'rst-delta numeric ' +
+                    (onboardingPct >= 60 ? 'is-good' : 'is-flat')
+                  }
+                >
+                  {onboardingPct}%
+                </span>
+              </div>
+              <div className="rst-kpi-val numeric" dir="ltr">
+                {formatNumber(summary.onboarded)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                نسبة إكمال Onboarding من إجمالي المسجّلين
+              </div>
+            </article>
+
+            <button
+              type="button"
+              className="rst-kpi"
+              onClick={() => onNavigate?.({ section: 'programs' })}
+            >
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-emerald" aria-hidden="true">
+                    <Layers3 size={17} />
+                  </span>
+                  الاشتراكات النشطة بالبرامج
+                </span>
+                <span className="rst-delta is-good numeric">
+                  {enrollmentPct}% تحويل
+                </span>
+              </div>
+              <div className="rst-kpi-val numeric" dir="ltr">
+                {formatNumber(analytics.activeEnrollments)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                البرامج التدريبية المنشورة:{' '}
+                {formatNumber(analytics.publishedPrograms)} ←
+              </div>
+            </button>
+
+            <article className="rst-kpi">
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-blue" aria-hidden="true">
+                    <Activity size={17} />
+                  </span>
+                  المتدربون المتفاعلون ({days} يوماً)
+                </span>
+                <span
+                  className={
+                    'rst-delta numeric ' +
+                    (engagementPct >= 40 ? 'is-good' : 'is-flat')
+                  }
+                >
+                  {engagementPct}%
+                </span>
+              </div>
+              <div className="rst-kpi-val numeric" dir="ltr">
+                {formatNumber(analytics.engagedUsers)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                {formatNumber(analytics.completedWorkouts)} تمرين ·{' '}
+                {formatNumber(analytics.completedMeals)} وجبة ·{' '}
+                {formatNumber(analytics.checkIns)} متابعة وزن
+              </div>
+            </article>
+
+            <article className="rst-kpi">
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-gold" aria-hidden="true">
+                    <Crown size={17} />
+                  </span>
+                  اشتراكات Motion Premium
+                </span>
+                {analytics.activeTrials > 0 && (
+                  <span className="rst-delta is-good numeric">
+                    {formatNumber(analytics.activeTrials)} تجربة مجانية
+                  </span>
+                )}
+              </div>
+              <div className="rst-kpi-val numeric" dir="ltr">
+                {formatNumber(analytics.activePaidSubscriptions)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                تجربة مجانية: {formatNumber(analytics.activeTrials)} · منتهي:{' '}
+                {formatNumber(analytics.expiredSubscriptions)}
+              </div>
+            </article>
+
+            <article className="rst-kpi">
+              <div className="rst-kpi-top">
+                <span className="rst-kpi-label">
+                  <span className="rst-kpi-ico is-gold" aria-hidden="true">
+                    <Bell size={17} />
+                  </span>
+                  جاهزية الإشعارات الفورية
+                </span>
+                <span className="rst-delta is-flat numeric">{pushPct}%</span>
+              </div>
+              <div className="rst-kpi-val numeric" dir="ltr">
+                {formatNumber(analytics.pushEnabledUsers)}
+              </div>
+              <div className="rst-kpi-foot numeric">
+                متدرب لديهم جهاز مسجّل لإشعارات FCM
+              </div>
+            </article>
+          </section>
+
+          <div className="rst-grid-tables">
+            <section className="panel rst-card">
+              <div className="rst-card-head">
+                <div>
+                  <h2>
+                    <Target size={17} className="heading-icon" />
+                    توزيع أهداف المتدربين
+                  </h2>
+                  <p className="rst-card-sub">
+                    الأهداف التدريبية المسجّلة للمتدربين لتوجيه بناء المحتوى
+                  </p>
+                </div>
+              </div>
+
+              {(analytics.byGoal || []).length === 0 ? (
+                <p className="rst-empty-inline">
+                  لا توجد أهداف مسجّلة للمتدربين بعد.
+                </p>
+              ) : (
+                <ol className="rst-rank-list">
+                  {analytics.byGoal.map((goal, idx) => {
+                    const pct = Math.max(
+                      8,
+                      Math.round((Number(goal.count) / maxGoalCount) * 100),
+                    );
                     return (
-                      <tr key={user.id}>
-                        <td>
-                          <strong>{user.name || 'متدرب بدون اسم'}</strong>
-                          <div className="muted-meta" dir="ltr">
-                            {user.email || '—'}
+                      <li key={goal.code} className="rst-rank-row">
+                        <span
+                          className={
+                            'rst-rank-num numeric' +
+                            (idx === 0 ? ' is-top' : '')
+                          }
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="rst-rank-main">
+                          <span className="rst-rank-title">
+                            {readableCode(goal.code)}
+                          </span>
+                          <div className="rst-share-bar" aria-hidden="true">
+                            <span style={{ width: `${pct}%` }} />
                           </div>
-                        </td>
-                        <td>
-                          <Status
-                            value={badge.tone}
-                            customLabel={badge.label}
-                          />
-                          {!user.verified && (
-                            <div className="muted-meta">غير مفعّل البريد</div>
-                          )}
-                        </td>
-                        <td>
-                          <Status
-                            value={subBadge.tone}
-                            customLabel={subBadge.label}
-                          />
-                          {subBadge.detail && (
-                            <div className="muted-meta numeric">
-                              {subBadge.detail}
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          <div>
-                            {!user.onboardedAt
-                              ? 'لم يُكمل التعريف'
-                              : user.primaryGoal
-                                ? readableCode(user.primaryGoal)
-                                : '—'}
-                          </div>
-                          {user.fitnessLevel && (
-                            <div className="muted-meta">
-                              {readableCode(user.fitnessLevel)}
-                            </div>
-                          )}
-                        </td>
-                        <td>
-                          {user.activeProgramTitle ? (
-                            <strong>{user.activeProgramTitle}</strong>
-                          ) : (
-                            <span className="muted-meta">
-                              لا يوجد اشتراك نشط
-                            </span>
-                          )}
-                        </td>
-                        <td className="numeric">
-                          {user.completedWorkouts} تمرين · {user.completedMeals}{' '}
-                          وجبة
-                        </td>
-                        <td className="numeric">
-                          {new Date(user.createdAt).toLocaleDateString('ar-EG')}
-                        </td>
-                        <td>
-                          <div className="actions">
-                            {user.status !== 'DELETION_PENDING' && (
-                              <button
-                                type="button"
-                                className="button secondary compact"
-                                disabled={isBusy}
-                                onClick={() => void toggleStatus(user)}
-                              >
-                                {user.status === 'ACTIVE' ? (
-                                  <>
-                                    <PauseCircle size={14} aria-hidden="true" />
-                                    إيقاف
-                                  </>
-                                ) : (
-                                  <>
-                                    <PlayCircle size={14} aria-hidden="true" />
-                                    تفعيل
-                                  </>
-                                )}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="button danger compact"
-                              disabled={isBusy}
-                              onClick={() => setDeleteTarget(user)}
-                            >
-                              <Trash2 size={14} aria-hidden="true" />
-                              حذف
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                        </div>
+                        <div className="rst-rank-end numeric" dir="ltr">
+                          <strong>{formatNumber(goal.count)}</strong>
+                        </div>
+                      </li>
                     );
                   })}
-                </tbody>
-              </table>
+                </ol>
+              )}
+            </section>
+
+            <section className="panel rst-card">
+              <div className="rst-card-head">
+                <div>
+                  <h2>
+                    <Layers3 size={17} className="heading-icon" />
+                    أكثر البرامج اشتراكاً حالياً
+                  </h2>
+                  <p className="rst-card-sub">
+                    البرامج التدريبية الأعلى طلباً بين المتدربين النشطين
+                  </p>
+                </div>
+              </div>
+
+              {(analytics.topPrograms || []).length === 0 ? (
+                <p className="rst-empty-inline">
+                  لا توجد اشتراكات نشطة في البرامج حتى الآن.
+                </p>
+              ) : (
+                <ol className="rst-rank-list">
+                  {analytics.topPrograms.map((prog, idx) => {
+                    const pct = Math.max(
+                      8,
+                      Math.round(
+                        (Number(prog.activeSubscribers) / maxProgramSubs) * 100,
+                      ),
+                    );
+                    return (
+                      <li key={prog.programId} className="rst-rank-row">
+                        <span
+                          className={
+                            'rst-rank-num numeric' +
+                            (idx === 0 ? ' is-top' : '')
+                          }
+                        >
+                          {idx + 1}
+                        </span>
+                        <div className="rst-rank-main">
+                          <span className="rst-rank-title">{prog.title}</span>
+                          <div className="rst-share-bar" aria-hidden="true">
+                            <span
+                              style={{
+                                width: `${pct}%`,
+                                background: 'var(--chart-accent)',
+                              }}
+                            />
+                          </div>
+                        </div>
+                        <div className="rst-rank-end numeric" dir="ltr">
+                          <strong>
+                            {formatNumber(prog.activeSubscribers)}
+                          </strong>
+                          <small>مشترك</small>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </section>
+          </div>
+
+          <section className="listing" aria-label="سجل المتدربين">
+            <div className="list-controls">
+              <div
+                className="filter-tabs"
+                role="group"
+                aria-label="تصفية المتدربين"
+              >
+                {[
+                  ['', 'الكل'],
+                  ['ACTIVE', 'نشط'],
+                  ['SUSPENDED', 'موقوف'],
+                  ['DELETION_PENDING', 'قيد الحذف'],
+                ].map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={statusFilter === val}
+                    onClick={() => {
+                      setStatusFilter(val);
+                      setPage(0);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div
+                className="filter-tabs"
+                role="group"
+                aria-label="تصفية حسب الاشتراك"
+              >
+                {[
+                  ['', 'كل الاشتراكات'],
+                  ['ACTIVE', 'Premium'],
+                  ['GRACE_PERIOD', 'فترة سماح'],
+                  ['TRIALING', 'تجربة مجانية'],
+                  ['EXPIRED', 'منتهي'],
+                  ['REVOKED', 'ملغي / مسترد'],
+                  ['NONE', 'غير مشترك'],
+                ].map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    aria-pressed={subscriptionFilter === val}
+                    onClick={() => {
+                      setSubscriptionFilter(val);
+                      setPage(0);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <label className="search">
+                <Search size={18} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="بحث في المتدربين"
+                  placeholder="ابحث بالاسم أو البريد الإلكتروني…"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(0);
+                  }}
+                />
+              </label>
             </div>
-            <PaginationBar
-              page={page}
-              pageSize={PAGE_SIZE}
-              total={total}
-              visibleCount={users.length}
-              disabled={fetching}
-              onPageChange={(nextPage) => setPage(nextPage)}
-            />
-          </>
-        )}
-      </section>
+
+            {loading ? (
+              <div className="loading-list" role="status">
+                <span className="spinner" /> جارٍ تحميل قائمة المتدربين…
+              </div>
+            ) : error && users.length === 0 ? null : users.length === 0 ? (
+              <div className="empty-state">
+                <Users size={24} aria-hidden="true" />
+                <h2>
+                  {page > 0 && total > 0
+                    ? 'لا يوجد متدربون في هذه الصفحة'
+                    : 'لا يوجد متدربون مطابقون'}
+                </h2>
+                <p>
+                  {page > 0 && total > 0
+                    ? 'تغيّر عدد النتائج المعروضة. يمكنك العودة إلى الصفحة الأولى.'
+                    : search || statusFilter || subscriptionFilter
+                      ? 'جرّب تعديل كلمة البحث أو تغيير تصفية الحالة.'
+                      : 'لم يسجّل أي متدرب في التطبيق بعد.'}
+                </p>
+                {page > 0 && total > 0 && (
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => setPage(0)}
+                  >
+                    العودة للصفحة الأولى
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                <div
+                  className="table-wrap"
+                  data-fetching={fetching || undefined}
+                >
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>المتدرب</th>
+                        <th>الحالة</th>
+                        <th>حالة الاشتراك</th>
+                        <th>الهدف والمستوى</th>
+                        <th>البرنامج النشط</th>
+                        <th>الالتزام</th>
+                        <th>تاريخ التسجيل</th>
+                        <th>إجراءات</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {users.map((user) => {
+                        const badge = statusMeta(user.status);
+                        const subBadge = subscriptionMeta(user);
+                        const isBusy = busyId === user.id;
+                        return (
+                          <tr key={user.id}>
+                            <td>
+                              <strong>{user.name || 'متدرب بدون اسم'}</strong>
+                              <div className="muted-meta" dir="ltr">
+                                {user.email || '—'}
+                              </div>
+                            </td>
+                            <td>
+                              <Status
+                                value={badge.tone}
+                                customLabel={badge.label}
+                              />
+                              {!user.verified && (
+                                <div className="muted-meta">
+                                  غير مفعّل البريد
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <Status
+                                value={subBadge.tone}
+                                customLabel={subBadge.label}
+                              />
+                              {subBadge.detail && (
+                                <div className="muted-meta numeric">
+                                  {subBadge.detail}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              <div>
+                                {!user.onboardedAt
+                                  ? 'لم يُكمل التعريف'
+                                  : user.primaryGoal
+                                    ? readableCode(user.primaryGoal)
+                                    : '—'}
+                              </div>
+                              {user.fitnessLevel && (
+                                <div className="muted-meta">
+                                  {readableCode(user.fitnessLevel)}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              {user.activeProgramTitle ? (
+                                <strong>{user.activeProgramTitle}</strong>
+                              ) : (
+                                <span className="muted-meta">
+                                  لا يوجد اشتراك نشط
+                                </span>
+                              )}
+                            </td>
+                            <td className="numeric">
+                              {user.completedWorkouts} تمرين ·{' '}
+                              {user.completedMeals} وجبة
+                            </td>
+                            <td className="numeric">
+                              {new Date(user.createdAt).toLocaleDateString(
+                                'ar-EG',
+                              )}
+                            </td>
+                            <td>
+                              <div className="actions">
+                                {user.status !== 'DELETION_PENDING' && (
+                                  <button
+                                    type="button"
+                                    className="button secondary compact"
+                                    disabled={isBusy}
+                                    onClick={() => void toggleStatus(user)}
+                                  >
+                                    {user.status === 'ACTIVE' ? (
+                                      <>
+                                        <PauseCircle
+                                          size={14}
+                                          aria-hidden="true"
+                                        />
+                                        إيقاف
+                                      </>
+                                    ) : (
+                                      <>
+                                        <PlayCircle
+                                          size={14}
+                                          aria-hidden="true"
+                                        />
+                                        تفعيل
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="button danger compact"
+                                  disabled={isBusy}
+                                  onClick={() => setDeleteTarget(user)}
+                                >
+                                  <Trash2 size={14} aria-hidden="true" />
+                                  حذف
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationBar
+                  page={page}
+                  pageSize={PAGE_SIZE}
+                  total={total}
+                  visibleCount={users.length}
+                  disabled={fetching}
+                  onPageChange={(nextPage) => setPage(nextPage)}
+                />
+              </>
+            )}
+          </section>
+        </>
+      )}
 
       {deleteTarget && (
         <ConfirmDialog
