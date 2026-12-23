@@ -1,5 +1,10 @@
 import { createHash } from 'node:crypto';
 import { EntityManager } from 'typeorm';
+import {
+  CURATED_FOOD_CATALOG,
+  CURATED_MEAL_PREPARATION_STEPS,
+  inferFoodCategoryFromLegacy,
+} from '../../../modules/content/food-categories';
 import { foodDisplay } from '../../../modules/content/food-display';
 import { syncCanonicalMealSectionsAndMeals } from '../../../modules/content/meal-sections';
 import { query } from '../query';
@@ -1171,43 +1176,58 @@ export async function syncCuratedCatalogExpansion(
     return;
   }
 
-  // 3. Add additional ingredients
-  const ingredientIdBySlug = new Map<string, string>();
-  const existingIngredients = await exec(
-    `SELECT id, slug FROM ingredients WHERE NOT archived`,
+  // Detect whether Migration #53 (unified food library + meal prep steps) has already run
+  const [unifiedSchema] = await exec(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'foods' AND column_name = 'category'
+     ) AS has_unified`,
   );
-  for (const row of existingIngredients) {
-    ingredientIdBySlug.set(row.slug, row.id);
-  }
+  const isUnifiedFoods = Boolean(unifiedSchema?.has_unified);
 
-  for (const ing of CURATED_ADDITIONAL_INGREDIENTS) {
-    if (ingredientIdBySlug.has(ing.slug)) continue;
-    const ingId = stableUuid(`motion-curated-ingredient:${ing.slug}`);
-    await exec(
-      `INSERT INTO food_reference_items(id, name, kind, description)
-       VALUES($1, $2, 'INGREDIENT', NULL)
-       ON CONFLICT (id) DO NOTHING`,
-      [ingId, foodDisplay(ing.title).name],
+  const ingredientSpecBySlug = new Map(
+    CURATED_ADDITIONAL_INGREDIENTS.map((ing) => [ing.slug, ing]),
+  );
+
+  // 3. Add additional ingredients (only needed before Migration #53 runs)
+  const ingredientIdBySlug = new Map<string, string>();
+  if (!isUnifiedFoods) {
+    const existingIngredients = await exec(
+      `SELECT id, slug FROM ingredients WHERE NOT archived`,
     );
-    await exec(
-      `INSERT INTO ingredients(id, slug, title, dietary_tags, verification_status)
-       VALUES($1, $2, $3, $4, 'VERIFIED')
-       ON CONFLICT (id) DO NOTHING`,
-      [ingId, ing.slug, ing.title, [...ing.dietaryTags]],
-    );
-    for (const code of ing.allergenCodes) {
-      if (!activeAllergens.has(code)) continue;
-      await exec(
-        `INSERT INTO ingredient_allergens(ingredient_id, allergen_code)
-         VALUES($1, $2)
-         ON CONFLICT DO NOTHING`,
-        [ingId, code],
-      );
+    for (const row of existingIngredients) {
+      ingredientIdBySlug.set(row.slug, row.id);
     }
-    ingredientIdBySlug.set(ing.slug, ingId);
+
+    for (const ing of CURATED_ADDITIONAL_INGREDIENTS) {
+      if (ingredientIdBySlug.has(ing.slug)) continue;
+      const ingId = stableUuid(`motion-curated-ingredient:${ing.slug}`);
+      await exec(
+        `INSERT INTO food_reference_items(id, name, kind, description)
+         VALUES($1, $2, 'INGREDIENT', NULL)
+         ON CONFLICT (id) DO NOTHING`,
+        [ingId, foodDisplay(ing.title).name],
+      );
+      await exec(
+        `INSERT INTO ingredients(id, slug, title, dietary_tags, verification_status)
+         VALUES($1, $2, $3, $4, 'VERIFIED')
+         ON CONFLICT (id) DO NOTHING`,
+        [ingId, ing.slug, ing.title, [...ing.dietaryTags]],
+      );
+      for (const code of ing.allergenCodes) {
+        if (!activeAllergens.has(code)) continue;
+        await exec(
+          `INSERT INTO ingredient_allergens(ingredient_id, allergen_code)
+           VALUES($1, $2)
+           ON CONFLICT DO NOTHING`,
+          [ingId, code],
+        );
+      }
+      ingredientIdBySlug.set(ing.slug, ingId);
+    }
   }
 
-  // 4. Add additional USDA foods (DRAFT -> food_ingredients -> PUBLISHED)
+  // 4. Add additional USDA foods
   const foodVersionIdBySlug = new Map<string, string>();
   const existingFoods = await exec(
     `SELECT f.slug, fv.id AS version_id
@@ -1225,11 +1245,67 @@ export async function syncCuratedCatalogExpansion(
 
   for (const food of CURATED_ADDITIONAL_FOODS) {
     if (foodVersionIdBySlug.has(food.slug)) continue;
-    const ingId = ingredientIdBySlug.get(food.ingredientSlug);
-    if (!ingId) continue;
 
     const foodId = stableUuid(`motion-curated-food:${food.slug}`);
     const foodVerId = stableUuid(`motion-curated-food-ver:${food.slug}:v1`);
+
+    if (isUnifiedFoods) {
+      const ingSpec = ingredientSpecBySlug.get(food.ingredientSlug);
+      const curated = CURATED_FOOD_CATALOG[food.slug];
+      const cleanTitle = curated?.title ?? food.title;
+      const category =
+        curated?.category ??
+        inferFoodCategoryFromLegacy({
+          slug: food.slug,
+          title: cleanTitle,
+          dietaryTags: ingSpec?.dietaryTags ?? [],
+          proteinG100g: food.proteinG100g,
+          carbohydrateG100g: food.carbohydrateG100g,
+          fatG100g: food.fatG100g,
+        });
+      const content = {
+        title: cleanTitle,
+        category,
+        energyKcal100g: food.energyKcal100g,
+        proteinG100g: food.proteinG100g,
+        carbohydrateG100g: food.carbohydrateG100g,
+        fatG100g: food.fatG100g,
+        fiberG100g: food.fiberG100g,
+        nutrientSource: USDA_SOURCE(food.usdaFdcId),
+      };
+      await exec(
+        `INSERT INTO food_reference_items(id, name, kind, description)
+         VALUES($1, $2, 'FOOD', NULL)
+         ON CONFLICT (id) DO NOTHING`,
+        [foodId, cleanTitle],
+      );
+      await exec(
+        `INSERT INTO foods(id, slug, category, dietary_tags)
+         VALUES($1, $2, $3, $4)
+         ON CONFLICT (id) DO NOTHING`,
+        [foodId, food.slug, category, [...(ingSpec?.dietaryTags ?? [])]],
+      );
+      for (const code of ingSpec?.allergenCodes ?? []) {
+        if (!activeAllergens.has(code)) continue;
+        await exec(
+          `INSERT INTO food_allergens(food_id, allergen_code)
+           VALUES($1, $2)
+           ON CONFLICT DO NOTHING`,
+          [foodId, code],
+        );
+      }
+      await exec(
+        `INSERT INTO food_versions(id, food_id, version, content, media_id, status)
+         VALUES($1, $2, 1, $3, NULL, 'PUBLISHED')
+         ON CONFLICT (id) DO NOTHING`,
+        [foodVerId, foodId, JSON.stringify(content)],
+      );
+      foodVersionIdBySlug.set(food.slug, foodVerId);
+      continue;
+    }
+
+    const ingId = ingredientIdBySlug.get(food.ingredientSlug);
+    if (!ingId) continue;
     const display = foodDisplay(food.title, food.description);
     const content = {
       title: food.title,
@@ -1485,12 +1561,22 @@ export async function syncCuratedCatalogExpansion(
       `INSERT INTO meals(id, slug) VALUES($1, $2) ON CONFLICT (id) DO NOTHING`,
       [mealId, meal.slug],
     );
-    await exec(
-      `INSERT INTO meal_versions(id, meal_id, version, section_id, title, status, availability_status)
-       VALUES($1, $2, 1, $3, $4, 'DRAFT', 'AVAILABLE')
-       ON CONFLICT (id) DO NOTHING`,
-      [mealVerId, mealId, sectionId, meal.title],
-    );
+    if (isUnifiedFoods) {
+      const steps = [...(CURATED_MEAL_PREPARATION_STEPS[meal.slug] ?? [])];
+      await exec(
+        `INSERT INTO meal_versions(id, meal_id, version, section_id, title, preparation_steps, status, availability_status)
+         VALUES($1, $2, 1, $3, $4, $5, 'DRAFT', 'AVAILABLE')
+         ON CONFLICT (id) DO NOTHING`,
+        [mealVerId, mealId, sectionId, meal.title, steps],
+      );
+    } else {
+      await exec(
+        `INSERT INTO meal_versions(id, meal_id, version, section_id, title, status, availability_status)
+         VALUES($1, $2, 1, $3, $4, 'DRAFT', 'AVAILABLE')
+         ON CONFLICT (id) DO NOTHING`,
+        [mealVerId, mealId, sectionId, meal.title],
+      );
+    }
     for (const item of resolvedItems) {
       await exec(
         `INSERT INTO meal_items(meal_version_id, default_exchange_member_id, exchange_units, position)

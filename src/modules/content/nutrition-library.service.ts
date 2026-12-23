@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { ApiError, escapeLike } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
+import { MediaService } from '../media/media.service';
 import {
   enrichLibraryVersions,
   getFoodSectionOutdatedRefs,
@@ -22,7 +23,40 @@ type MealItemInput = {
 
 @Injectable()
 export class NutritionLibraryService {
-  constructor(@Inject(DataSource) private db: DataSource) {}
+  constructor(
+    @Inject(DataSource) private db: DataSource,
+    @Inject(MediaService) private media: MediaService,
+  ) {}
+
+  private async assertMealImageReady(
+    m: EntityManager,
+    mediaId: string | null | undefined,
+  ) {
+    if (!mediaId) return;
+    const [asset] = await query(
+      m,
+      `SELECT id FROM media_assets
+       WHERE id=$1 AND status='READY' AND owner_user_id IS NULL
+         AND library_asset AND NOT library_archived AND mime LIKE 'image/%'
+       FOR SHARE`,
+      [mediaId],
+    );
+    if (!asset) throw new ApiError('CONTENT_MEDIA_NOT_READY', 422);
+  }
+
+  private async resolveImageUrls(
+    storageKeys: readonly (string | null | undefined)[],
+  ): Promise<Map<string, string | null>> {
+    const unique = [
+      ...new Set(storageKeys.filter((k): k is string => Boolean(k))),
+    ];
+    const entries = await Promise.all(
+      unique.map(
+        async (key) => [key, await this.media.tryPresignReadyKey(key)] as const,
+      ),
+    );
+    return new Map(entries);
+  }
 
   async listFoodSections(
     limit: number,
@@ -670,6 +704,8 @@ export class NutritionLibraryService {
       query(
         this.db,
         `SELECT m.*,v.id AS version_id,v.version,v.revision,v.section_id,v.title,v.status,v.availability_status,
+                v.preparation_steps,v.media_id,
+                ma.storage_key AS media_storage_key,
                 (SELECT sec.title FROM meal_sections sec WHERE sec.id=v.section_id) AS section_title,
                 (SELECT count(*)::integer FROM meal_items mi WHERE mi.meal_version_id=v.id) AS item_count,
                 (SELECT count(*)::integer FROM meal_versions vv WHERE vv.meal_id=m.id AND vv.deleted_at IS NULL) AS version_count,
@@ -703,14 +739,33 @@ export class NutritionLibraryService {
                        WHERE nf.food_id = cf.food_id AND NOT f.archived AND f.deleted_at IS NULL AND nf.deleted_at IS NULL AND nf.status = 'PUBLISHED' AND nf.version > cf.version
                      ))
                 ) AS outdated_ref_count
-         ${baseFrom} ORDER BY m.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+         ${baseFrom}
+         LEFT JOIN media_assets ma ON ma.id = v.media_id AND ma.status = 'READY' AND NOT ma.library_archived
+         ORDER BY m.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
         [...params, limit, offset],
       ),
       query(this.db, `SELECT count(*)::integer AS total ${baseFrom}`, params),
     ]);
 
+    const urlByKey = await this.resolveImageUrls(
+      rows.map(
+        (r: { media_storage_key?: string | null }) => r.media_storage_key,
+      ),
+    );
+    const items = rows.map(
+      ({ media_storage_key, ...rest }: Record<string, unknown>) => ({
+        ...rest,
+        preparation_steps: Array.isArray(rest.preparation_steps)
+          ? rest.preparation_steps
+          : [],
+        image_url: media_storage_key
+          ? (urlByKey.get(String(media_storage_key)) ?? null)
+          : null,
+      }),
+    );
+
     return {
-      items: rows,
+      items,
       total: countRows[0]?.total ?? 0,
       limit,
       offset,
@@ -726,40 +781,59 @@ export class NutritionLibraryService {
     if (!meal) throw new ApiError('NOT_FOUND', 404);
     const rawVersions = await query(
       this.db,
-      `SELECT * FROM meal_versions WHERE meal_id=$1 AND deleted_at IS NULL ORDER BY version DESC`,
+      `SELECT mv.*, ma.storage_key AS media_storage_key
+       FROM meal_versions mv
+       LEFT JOIN media_assets ma ON ma.id = mv.media_id AND ma.status = 'READY' AND NOT ma.library_archived
+       WHERE mv.meal_id=$1 AND mv.deleted_at IS NULL
+       ORDER BY mv.version DESC`,
       [id],
     );
     if (!rawVersions.length) throw new ApiError('NOT_FOUND', 404);
     const versionIds = rawVersions.map((v: { id: string }) => v.id);
-    const [allItems, versions, outdatedReferences] = await Promise.all([
-      query(
-        this.db,
-        `SELECT i.*,m.group_version_id,m.food_version_id,m.portion_g_per_unit,m.display_portion,f.content->>'title' AS food_title,f.status AS food_status
-         FROM meal_items i
-         JOIN food_exchange_members m ON m.id=i.default_exchange_member_id
-         JOIN food_versions f ON f.id=m.food_version_id
-         WHERE i.meal_version_id = ANY($1::uuid[])
-         ORDER BY i.position`,
-        [versionIds],
-      ),
-      enrichLibraryVersions(
-        this.db,
-        'meal',
-        Boolean(meal.archived),
-        rawVersions,
-      ),
-      getMealOutdatedRefs(this.db, rawVersions[0].id as string),
-    ]);
+    const [allItems, versions, outdatedReferences, urlByKey] =
+      await Promise.all([
+        query(
+          this.db,
+          `SELECT i.*,m.group_version_id,m.food_version_id,m.portion_g_per_unit,m.display_portion,f.content->>'title' AS food_title,f.status AS food_status
+           FROM meal_items i
+           JOIN food_exchange_members m ON m.id=i.default_exchange_member_id
+           JOIN food_versions f ON f.id=m.food_version_id
+           WHERE i.meal_version_id = ANY($1::uuid[])
+           ORDER BY i.position`,
+          [versionIds],
+        ),
+        enrichLibraryVersions(
+          this.db,
+          'meal',
+          Boolean(meal.archived),
+          rawVersions,
+        ),
+        getMealOutdatedRefs(this.db, rawVersions[0].id as string),
+        this.resolveImageUrls(
+          rawVersions.map(
+            (v: { media_storage_key?: string | null }) => v.media_storage_key,
+          ),
+        ),
+      ]);
     const byVersion = new Map<string, Record<string, unknown>[]>();
     for (const item of allItems) {
       const list = byVersion.get(item.meal_version_id) ?? [];
       list.push(item);
       byVersion.set(item.meal_version_id, list);
     }
-    const hydratedVersions = versions.map((version) => ({
-      ...version,
-      items: byVersion.get(version.id) ?? [],
-    }));
+    const hydratedVersions = versions.map((version) => {
+      const { media_storage_key, ...rest } = version as Record<string, unknown>;
+      return {
+        ...rest,
+        preparation_steps: Array.isArray(rest.preparation_steps)
+          ? rest.preparation_steps
+          : [],
+        image_url: media_storage_key
+          ? (urlByKey.get(String(media_storage_key)) ?? null)
+          : null,
+        items: byVersion.get(String(rest.id)) ?? [],
+      };
+    });
     return {
       ...meal,
       versions: hydratedVersions,
@@ -981,6 +1055,8 @@ export class NutritionLibraryService {
     sectionId: string,
     title: string,
     items: MealItemInput[],
+    preparationSteps: string[] = [],
+    mediaId: string | null = null,
   ) {
     return this.db.transaction(async (m) => {
       const [section] = await query(
@@ -995,22 +1071,36 @@ export class NutritionLibraryService {
           `Meal section "${sectionId}" is unavailable or archived. Fetch GET /admin/meal-sections to see available sections.`,
           { section_id: sectionId },
         );
+      await this.assertMealImageReady(m, mediaId);
       const id = randomUUID();
       const versionId = randomUUID();
       await query(m, `INSERT INTO meals(id,slug) VALUES($1,$2)`, [id, slug]);
       await query(
         m,
-        `INSERT INTO meal_versions(id,meal_id,version,section_id,title,status) VALUES($1,$2,1,$3,$4,'PUBLISHED')`,
-        [versionId, id, sectionId, title],
+        `INSERT INTO meal_versions(id,meal_id,version,section_id,title,preparation_steps,media_id,status) VALUES($1,$2,1,$3,$4,$5,$6,'PUBLISHED')`,
+        [versionId, id, sectionId, title, preparationSteps, mediaId],
       );
       await this.insertMealItems(m, versionId, items, true);
-      return (
-        await query(
-          m,
-          `SELECT m.*,v.id AS version_id,v.version,v.revision,v.section_id,v.title,v.status FROM meals m JOIN meal_versions v ON v.meal_id=m.id WHERE m.id=$1`,
-          [id],
-        )
-      )[0];
+      const [created] = await query(
+        m,
+        `SELECT m.*,v.id AS version_id,v.version,v.revision,v.section_id,v.title,v.preparation_steps,v.media_id,v.status,ma.storage_key AS media_storage_key
+         FROM meals m
+         JOIN meal_versions v ON v.meal_id=m.id
+         LEFT JOIN media_assets ma ON ma.id=v.media_id AND ma.status='READY' AND NOT ma.library_archived
+         WHERE m.id=$1`,
+        [id],
+      );
+      const { media_storage_key, ...rest } = created;
+      const imageUrl = media_storage_key
+        ? await this.media.tryPresignReadyKey(String(media_storage_key))
+        : null;
+      return {
+        ...rest,
+        preparation_steps: Array.isArray(rest.preparation_steps)
+          ? rest.preparation_steps
+          : [],
+        image_url: imageUrl,
+      };
     });
   }
 
@@ -1019,6 +1109,8 @@ export class NutritionLibraryService {
     sectionId: string,
     title: string,
     items: MealItemInput[],
+    preparationSteps?: string[],
+    mediaId?: string | null,
   ) {
     return this.db.transaction(async (m) => {
       const [meal] = await query(
@@ -1046,17 +1138,40 @@ export class NutritionLibraryService {
         [id],
       );
       if (!current) throw new ApiError('NOT_FOUND', 404);
+      const nextMediaId =
+        mediaId === undefined ? (current.media_id ?? null) : mediaId;
+      await this.assertMealImageReady(m, nextMediaId);
+      const nextSteps =
+        preparationSteps === undefined
+          ? (current.preparation_steps ?? [])
+          : preparationSteps;
       await query(m, `DELETE FROM meal_items WHERE meal_version_id=$1`, [
         current.id,
       ]);
       await this.insertMealItems(m, current.id, items, true);
       const [updated] = await query(
         m,
-        `UPDATE meal_versions SET section_id=$2,title=$3,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
-        [current.id, sectionId, title],
+        `UPDATE meal_versions SET section_id=$2,title=$3,preparation_steps=$4,media_id=$5,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
+        [current.id, sectionId, title, nextSteps, nextMediaId],
       );
       await this.syncPendingScheduledMealsForMealVersion(m, current.id);
-      return updated;
+      const [mediaRow] = nextMediaId
+        ? await query(
+            m,
+            `SELECT storage_key FROM media_assets WHERE id=$1 AND status='READY' AND NOT library_archived`,
+            [nextMediaId],
+          )
+        : [null];
+      const imageUrl = mediaRow?.storage_key
+        ? await this.media.tryPresignReadyKey(String(mediaRow.storage_key))
+        : null;
+      return {
+        ...updated,
+        preparation_steps: Array.isArray(updated.preparation_steps)
+          ? updated.preparation_steps
+          : [],
+        image_url: imageUrl,
+      };
     });
   }
 

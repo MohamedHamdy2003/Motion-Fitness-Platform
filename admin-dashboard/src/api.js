@@ -111,6 +111,7 @@ function formatInUseReferenceError(code, rawDetails) {
   }
   if (code === 'LOOKUP_VALUE_IN_USE') {
     const users = Number(rawDetails.usersCount || 0);
+    const foods = Number(rawDetails.foodsCount || 0);
     const ings = Number(rawDetails.ingredientsCount || 0);
     if (users > 0) {
       const label =
@@ -122,6 +123,17 @@ function formatInUseReferenceError(code, rawDetails) {
               ? `ملفات ${users} متدربين`
               : `ملفات ${users} متدرباً`;
       return `لا يمكن حذف مسبب الحساسية هذا حالياً لأنه مسجّل في ${label}.`;
+    }
+    if (foods > 0) {
+      const label =
+        foods === 1
+          ? 'طعام واحد'
+          : foods === 2
+            ? 'طعامَين'
+            : foods <= 10
+              ? `${foods} أطعمة`
+              : `${foods} طعاماً`;
+      return `لا يمكن حذف مسبب الحساسية هذا حالياً لأنه مرتبط بـ ${label}. افتح التعديل واضغط «مسح التحديد» لإزالة الارتباط أولاً.`;
     }
     if (ings > 0) {
       const label =
@@ -204,6 +216,8 @@ export class ApiError extends Error {
       INTERNAL_ERROR: 'حدث خطأ غير متوقع على الخادم. حاول مجدداً بعد قليل.',
       ALREADY_PUBLISHED: 'هذا الإصدار منشور بالفعل.',
       CONTENT_ARCHIVED: 'هذا العنصر مؤرشف ولا يمكن تعديله.',
+      FOOD_UNAVAILABLE:
+        'أحد الأطعمة المختارة غير موجود أو مؤرشف. اختر أطعمة متاحة.',
       INGREDIENT_UNAVAILABLE:
         'أحد المكوّنات المختارة غير موجود. اختر مكوّناً متاحاً.',
       INGREDIENT_IN_USE:
@@ -214,7 +228,7 @@ export class ApiError extends Error {
         'رقم ترتيب العرض مستخدم بالفعل، اختر رقماً آخر.',
       LOOKUP_LAST_ACTIVE_VALUE: 'لا يمكن حذف آخر مسبب حساسية في النظام.',
       LOOKUP_VALUE_IN_USE:
-        'لا يمكن حذف مسبب الحساسية حالياً لأنه مرتبط بمكونات أو مسجّل لدى متدربين.',
+        'لا يمكن حذف مسبب الحساسية حالياً لأنه مرتبط بأطعمة أو مسجّل لدى متدربين.',
       LOOKUP_VALUE_PROTECTED: 'لا يمكن تعديل هذه القائمة المحمية.',
       INVALID_LOOKUP_FIELD: 'الحقل المرسل غير مدعوم لهذه القائمة.',
       FOOD_VERSION_NOT_FOUND: 'إصدار الطعام المحدد غير موجود أو تم حذفه.',

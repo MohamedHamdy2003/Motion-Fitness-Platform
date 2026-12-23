@@ -1,5 +1,6 @@
 import { EntityManager } from 'typeorm';
 import { query } from '../../infrastructure/database/query';
+import { CURATED_MEAL_PREPARATION_STEPS } from './food-categories';
 
 export const MAIN_MEAL_TYPES = ['BREAKFAST', 'LUNCH', 'DINNER'] as const;
 export const FLEXIBLE_MEAL_TYPES = [
@@ -332,6 +333,16 @@ export async function syncCanonicalMealSectionsAndMeals(
     }
   }
 
+  const [prepCol] = await exec(
+    `SELECT 1 AS ok
+     FROM information_schema.columns
+     WHERE table_schema = 'public'
+       AND table_name = 'meal_versions'
+       AND column_name = 'preparation_steps'
+     LIMIT 1`,
+  );
+  const hasPrepSteps = Boolean(prepCol?.ok);
+
   // Seed extra meals idempotently only when prerequisite foods/exchange members exist.
   for (const meal of EXTRA_SEEDED_MEALS) {
     const [existingMeal] = await exec(
@@ -384,12 +395,22 @@ export async function syncCanonicalMealSectionsAndMeals(
       `INSERT INTO meals(id, slug) VALUES($1, $2) ON CONFLICT (id) DO NOTHING`,
       [meal.id, meal.slug],
     );
-    await exec(
-      `INSERT INTO meal_versions(id, meal_id, version, section_id, title, status, availability_status)
-       VALUES($1, $2, 1, $3, $4, 'DRAFT', 'AVAILABLE')
-       ON CONFLICT (id) DO NOTHING`,
-      [meal.versionId, meal.id, sectionId, meal.title],
-    );
+    if (hasPrepSteps) {
+      const steps = [...(CURATED_MEAL_PREPARATION_STEPS[meal.slug] ?? [])];
+      await exec(
+        `INSERT INTO meal_versions(id, meal_id, version, section_id, title, preparation_steps, status, availability_status)
+         VALUES($1, $2, 1, $3, $4, $5, 'DRAFT', 'AVAILABLE')
+         ON CONFLICT (id) DO NOTHING`,
+        [meal.versionId, meal.id, sectionId, meal.title, steps],
+      );
+    } else {
+      await exec(
+        `INSERT INTO meal_versions(id, meal_id, version, section_id, title, status, availability_status)
+         VALUES($1, $2, 1, $3, $4, 'DRAFT', 'AVAILABLE')
+         ON CONFLICT (id) DO NOTHING`,
+        [meal.versionId, meal.id, sectionId, meal.title],
+      );
+    }
     for (const item of resolvedItems) {
       await exec(
         `INSERT INTO meal_items(meal_version_id, default_exchange_member_id, exchange_units, position)

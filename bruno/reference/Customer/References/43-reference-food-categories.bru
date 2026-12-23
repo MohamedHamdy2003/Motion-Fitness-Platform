@@ -1,0 +1,21 @@
+meta {
+  name: Reference food categories
+  type: http
+  seq: 43
+}
+
+get {
+  url: {{baseUrl}}/references/food-categories
+  body: none
+}
+
+tests {
+  test("Expected HTTP status", function () { expect(res.getStatus()).to.equal(200); });
+  test("Server request ID", function () { expect(res.getHeader("x-request-id")).to.be.a("string"); });
+}
+
+docs {
+  Contract version: v1 / 0.4.0.
+  Public GET with no body. Returns the canonical evidence-based food categories used to classify foods in the nutrition library (PROTEIN, CARBOHYDRATES, HEALTHY_FATS, VEGETABLES, FRUITS, DAIRY, LEGUMES, CONDIMENTS_SWEETENERS).
+  Never commit populated credentials or runtime tokens.
+}

@@ -1,4 +1,5 @@
 import { foodDisplay } from './food-display';
+import { FoodCategoryCode } from './food-categories';
 import { Inject, Injectable } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
@@ -25,6 +26,7 @@ export class ContentService {
       includeArchived?: boolean;
       preferPublished?: boolean;
       hasVideo?: boolean;
+      category?: FoodCategoryCode;
       ids?: string[];
     } = {},
   ) {
@@ -58,6 +60,10 @@ export class ContentService {
         filters.hasVideo ? 'v.media_id IS NOT NULL' : 'v.media_id IS NULL',
       );
     }
+    if (kind === 'foods' && filters.category) {
+      params.push(filters.category);
+      conditions.push(`i.category = $${params.length}`);
+    }
     if (filters.search) {
       params.push(`%${escapeLike(filters.search)}%`);
       conditions.push(
@@ -74,10 +80,23 @@ export class ContentService {
     const limitIdx = params.length + 1;
     const offsetIdx = params.length + 2;
 
+    const foodExtraSelect =
+      kind === 'foods'
+        ? `,
+                ARRAY(SELECT allergen_code FROM food_allergens WHERE food_id=i.id ORDER BY allergen_code) AS allergen_codes,
+                ARRAY(
+                  SELECT a.label
+                  FROM food_allergens fa
+                  JOIN allergens a ON a.code = fa.allergen_code
+                  WHERE fa.food_id = i.id
+                  ORDER BY a.display_order ASC, a.code ASC
+                ) AS allergen_labels`
+        : '';
+
     const [rows, countRows, summaryRows] = await Promise.all([
       query(
         this.db,
-        `SELECT i.*,v.id AS version_id,v.version,v.revision,v.status,v.content,
+        `SELECT i.*,v.id AS version_id,v.version,v.revision,v.status,v.content${foodExtraSelect},
                 (SELECT count(*)::integer FROM ${versions} vv WHERE vv.${fk}=i.id AND vv.deleted_at IS NULL) AS version_count,
                 (SELECT count(*)::integer FROM ${versions} vv WHERE vv.${fk}=i.id AND vv.deleted_at IS NULL AND vv.version < COALESCE((SELECT max(vp.version) FROM ${versions} vp WHERE vp.${fk}=i.id AND vp.deleted_at IS NULL AND vp.status='PUBLISHED'), 0)) AS superseded_version_count
          ${baseFrom} ORDER BY i.slug LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
@@ -95,30 +114,58 @@ export class ContentService {
              JOIN LATERAL (SELECT media_id FROM exercise_revisions WHERE exercise_id=i.id AND deleted_at IS NULL ORDER BY version DESC LIMIT 1) v ON true
              WHERE NOT i.archived AND i.deleted_at IS NULL`,
           )
-        : Promise.resolve(null),
+        : query(
+            this.db,
+            `SELECT i.category, count(*)::integer AS count
+             FROM foods i
+             WHERE NOT i.archived AND i.deleted_at IS NULL
+             GROUP BY i.category`,
+          ),
     ]);
+
+    const summary =
+      kind === 'exercises'
+        ? {
+            totalActive: Number(summaryRows?.[0]?.total_active ?? 0),
+            withVideo: Number(summaryRows?.[0]?.with_video ?? 0),
+            withoutVideo: Number(summaryRows?.[0]?.without_video ?? 0),
+          }
+        : (() => {
+            const byCategory: Record<string, number> = {};
+            let totalActive = 0;
+            for (const row of summaryRows ?? []) {
+              const c = Number(row.count ?? 0);
+              byCategory[String(row.category)] = c;
+              totalActive += c;
+            }
+            return { totalActive, byCategory };
+          })();
 
     return {
       items: rows,
       total: countRows[0]?.total ?? 0,
       limit,
       offset,
-      ...(summaryRows
-        ? {
-            summary: {
-              totalActive: Number(summaryRows[0]?.total_active ?? 0),
-              withVideo: Number(summaryRows[0]?.with_video ?? 0),
-              withoutVideo: Number(summaryRows[0]?.without_video ?? 0),
-            },
-          }
-        : {}),
+      summary,
     };
   }
   async get(kind: Kind, id: string) {
     const [items, versions, fk] = tables[kind];
+    const extraFoodCols =
+      kind === 'foods'
+        ? `,
+          ARRAY(SELECT allergen_code FROM food_allergens WHERE food_id=i.id ORDER BY allergen_code) AS allergen_codes,
+          ARRAY(
+            SELECT a.label
+            FROM food_allergens fa
+            JOIN allergens a ON a.code = fa.allergen_code
+            WHERE fa.food_id = i.id
+            ORDER BY a.display_order ASC, a.code ASC
+          ) AS allergen_labels`
+        : '';
     const [item] = await query(
       this.db,
-      `SELECT * FROM ${items} WHERE id=$1 AND deleted_at IS NULL`,
+      `SELECT i.*${extraFoodCols} FROM ${items} i WHERE i.id=$1 AND i.deleted_at IS NULL`,
       [id],
     );
     if (!item) throw new ApiError('NOT_FOUND', 404);
@@ -142,20 +189,25 @@ export class ContentService {
   async create(kind: Kind, slug: string, content: Record<string, unknown>) {
     return this.db.transaction(async (m) => {
       const id = randomUUID();
-      if (kind === 'foods')
+      if (kind === 'foods') {
+        const foodData = content as z.infer<typeof dto.food>;
+        await this.assertValidAllergenCodes(m, foodData.allergenCodes ?? []);
+        const displayName = foodDisplay(foodData.title).name;
         await query(
           m,
-          `INSERT INTO food_reference_items(id,name,kind,description) VALUES($1,$2,'FOOD',$3)`,
-          [
-            id,
-            ...Object.values(
-              foodDisplay(
-                content.title as string,
-                content.description as string | undefined,
-              ),
-            ),
-          ],
+          `INSERT INTO food_reference_items(id,name,kind,description) VALUES($1,$2,'FOOD',NULL)`,
+          [id, displayName],
         );
+        await query(
+          m,
+          `INSERT INTO foods(id,slug,category,dietary_tags) VALUES($1,$2,$3,$4)`,
+          [id, slug, foodData.category, foodData.dietaryTags ?? []],
+        );
+        await this.syncFoodAllergens(m, id, foodData.allergenCodes ?? []);
+        return this.insertVersion(m, kind, id, 1, content, {
+          publish: true,
+        });
+      }
       await query(m, `INSERT INTO ${tables[kind][0]}(id,slug) VALUES($1,$2)`, [
         id,
         slug,
@@ -176,30 +228,27 @@ export class ContentService {
     await this.validateReferences(m, content, kind);
     const [, versions, fk] = tables[kind];
     const id = randomUUID();
+    const storedContent =
+      kind === 'foods' ? this.extractStoredFoodContent(content) : content;
+    const mediaId =
+      kind === 'exercises'
+        ? ((content.mediaId as string | null | undefined) ?? null)
+        : null;
     const [row] = await query(
       m,
       options.revision !== undefined
         ? `INSERT INTO ${versions}(id,${fk},version,revision,content,media_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING *`
         : `INSERT INTO ${versions}(id,${fk},version,content,media_id) VALUES($1,$2,$3,$4,$5) RETURNING *`,
       options.revision !== undefined
-        ? [id, itemId, version, options.revision, content, content.mediaId]
-        : [id, itemId, version, content, content.mediaId],
+        ? [id, itemId, version, options.revision, storedContent, mediaId]
+        : [id, itemId, version, storedContent, mediaId],
     );
-    await this.ingredients(m, kind, id, content);
     if (options.publish) {
       if (kind === 'foods') {
         await query(
           m,
-          `UPDATE food_reference_items SET name=$2,description=$3 WHERE id=$1`,
-          [
-            itemId,
-            ...Object.values(
-              foodDisplay(
-                content.title as string,
-                content.description as string | undefined,
-              ),
-            ),
-          ],
+          `UPDATE food_reference_items SET name=$2,description=NULL WHERE id=$1`,
+          [itemId, foodDisplay(storedContent.title as string).name],
         );
       }
       const [published] = await query(
@@ -207,16 +256,21 @@ export class ContentService {
         `UPDATE ${versions} SET status='PUBLISHED' WHERE id=$1 RETURNING *`,
         [id],
       );
+      if (kind === 'foods') {
+        return this.enrichFoodVersionReturn(m, itemId, published);
+      }
       return published;
     }
-    return row;
+    return kind === 'foods'
+      ? this.enrichFoodVersionReturn(m, itemId, row)
+      : row;
   }
   async validateReferences(
     m: EntityManager,
     content: Record<string, unknown>,
     kind: Kind,
   ) {
-    if (content.mediaId) {
+    if (kind === 'exercises' && content.mediaId) {
       const [media] = await query(
         m,
         `SELECT id FROM media_assets WHERE id=$1 AND status='READY' AND owner_user_id IS NULL AND library_asset AND NOT library_archived FOR SHARE`,
@@ -225,45 +279,92 @@ export class ContentService {
       if (!media) throw new ApiError('CONTENT_MEDIA_NOT_READY', 422);
     }
     if (kind === 'foods') {
-      const ingredientIds = [
-        ...new Set(
-          (content as z.infer<typeof dto.food>).ingredients.map(
-            (ingredient) => ingredient.ingredientId,
-          ),
-        ),
-      ];
-      if (ingredientIds.length) {
-        const rows = await query(
-          m,
-          `SELECT id FROM ingredients WHERE id = ANY($1::uuid[]) AND NOT archived FOR SHARE`,
-          [ingredientIds],
-        );
-        if (rows.length !== ingredientIds.length) {
-          throw new ApiError('INGREDIENT_UNAVAILABLE', 422);
-        }
-      }
+      const allergenCodes = Array.isArray(content.allergenCodes)
+        ? (content.allergenCodes as string[])
+        : [];
+      await this.assertValidAllergenCodes(m, allergenCodes);
     }
   }
-  async ingredients(
+  private extractStoredFoodContent(content: Record<string, unknown>) {
+    const foodData = content as z.infer<typeof dto.food>;
+    return {
+      title: foodData.title,
+      category: foodData.category,
+      energyKcal100g: foodData.energyKcal100g ?? null,
+      proteinG100g: foodData.proteinG100g ?? null,
+      carbohydrateG100g: foodData.carbohydrateG100g ?? null,
+      fatG100g: foodData.fatG100g ?? null,
+      fiberG100g: foodData.fiberG100g ?? null,
+      nutrientSource: foodData.nutrientSource,
+    };
+  }
+  private async assertValidAllergenCodes(
     m: EntityManager,
-    kind: Kind,
-    id: string,
-    content: Record<string, unknown>,
+    rawCodes: readonly string[],
   ) {
-    if (kind !== 'foods') return;
-    await query(m, `DELETE FROM food_ingredients WHERE food_version_id=$1`, [
-      id,
-    ]);
-    const list = (content as z.infer<typeof dto.food>).ingredients;
-    if (list.length) {
-      await query(
-        m,
-        `INSERT INTO food_ingredients(food_version_id, ingredient_id, quantity_g)
-         SELECT $1, ing_id, qty
-         FROM unnest($2::uuid[], $3::numeric[]) AS t(ing_id, qty)`,
-        [id, list.map((i) => i.ingredientId), list.map((i) => i.quantityG)],
+    const codes = [...new Set(rawCodes.map((c) => c.trim().toUpperCase()))];
+    if (!codes.length) return;
+    const known = await query(
+      m,
+      `SELECT code FROM allergens WHERE active AND code=ANY($1::text[]) FOR SHARE`,
+      [codes],
+    );
+    const knownCodes = new Set(known.map((row: { code: string }) => row.code));
+    const unknown = codes.find((code) => !knownCodes.has(code));
+    if (unknown) {
+      throw new ApiError(
+        'ALLERGEN_CODE_NOT_FOUND',
+        422,
+        `Allergen value "${unknown}" is unavailable or inactive. Fetch GET /references/allergens for currently available values.`,
+        { allergen_code: unknown },
       );
     }
+  }
+  private async syncFoodAllergens(
+    m: EntityManager,
+    foodId: string,
+    rawCodes: readonly string[],
+  ) {
+    const codes = [...new Set(rawCodes.map((c) => c.trim().toUpperCase()))];
+    await query(m, `DELETE FROM food_allergens WHERE food_id=$1`, [foodId]);
+    if (codes.length) {
+      await query(
+        m,
+        `INSERT INTO food_allergens(food_id, allergen_code)
+         SELECT $1, code FROM unnest($2::text[]) AS code
+         ON CONFLICT DO NOTHING`,
+        [foodId, codes],
+      );
+    }
+  }
+  private async enrichFoodVersionReturn(
+    m: EntityManager,
+    foodId: string,
+    versionRow: Record<string, unknown>,
+  ) {
+    const [meta] = await query(
+      m,
+      `SELECT f.category,
+              f.dietary_tags,
+              ARRAY(SELECT allergen_code FROM food_allergens WHERE food_id=f.id ORDER BY allergen_code) AS allergen_codes,
+              ARRAY(
+                SELECT a.label
+                FROM food_allergens fa
+                JOIN allergens a ON a.code = fa.allergen_code
+                WHERE fa.food_id = f.id
+                ORDER BY a.display_order ASC, a.code ASC
+              ) AS allergen_labels
+       FROM foods f
+       WHERE f.id=$1`,
+      [foodId],
+    );
+    return {
+      ...versionRow,
+      category: meta?.category ?? null,
+      dietary_tags: meta?.dietary_tags ?? [],
+      allergen_codes: meta?.allergen_codes ?? [],
+      allergen_labels: meta?.allergen_labels ?? [],
+    };
   }
   async revise(
     kind: Kind,
@@ -288,28 +389,28 @@ export class ContentService {
       if (!v) throw new ApiError('NOT_FOUND', 404);
       if (publish) {
         if (v.status !== 'DRAFT') {
-          if (v.status === 'PUBLISHED') return v;
+          if (v.status === 'PUBLISHED') {
+            return kind === 'foods'
+              ? this.enrichFoodVersionReturn(m, id, v)
+              : v;
+          }
           throw new ApiError('ALREADY_PUBLISHED', 409);
         }
         await this.validateReferences(m, v.content, kind);
         if (kind === 'foods')
           await query(
             m,
-            `UPDATE food_reference_items SET name=$2,description=$3 WHERE id=$1`,
-            [
-              id,
-              ...Object.values(
-                foodDisplay(v.content.title, v.content.description),
-              ),
-            ],
+            `UPDATE food_reference_items SET name=$2,description=NULL WHERE id=$1`,
+            [id, foodDisplay(v.content.title).name],
           );
-        return (
-          await query(
-            m,
-            `UPDATE ${versions} SET status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
-            [v.id],
-          )
-        )[0];
+        const [published] = await query(
+          m,
+          `UPDATE ${versions} SET status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
+          [v.id],
+        );
+        return kind === 'foods'
+          ? this.enrichFoodVersionReturn(m, id, published)
+          : published;
       }
       if (kind === 'exercises') {
         // Exercises are unversioned in practice: edit in place so linked programs & trainees get updated videos/cues immediately.
@@ -323,28 +424,26 @@ export class ContentService {
         )[0];
       }
       // Foods are also edited in place (no draft or v2 sprawl) so exchange groups, meals, and trainees immediately reflect updates.
+      const foodData = content as z.infer<typeof dto.food>;
       await this.validateReferences(m, content!, kind);
-      await this.ingredients(m, kind, v.id, content!);
       await query(
         m,
-        `UPDATE food_reference_items SET name=$2,description=$3 WHERE id=$1`,
-        [
-          id,
-          ...Object.values(
-            foodDisplay(
-              content!.title as string,
-              content!.description as string | undefined,
-            ),
-          ),
-        ],
+        `UPDATE foods SET category=$2,dietary_tags=$3 WHERE id=$1`,
+        [id, foodData.category, foodData.dietaryTags ?? []],
       );
-      return (
-        await query(
-          m,
-          `UPDATE ${versions} SET content=$2,media_id=$3,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
-          [v.id, content, content!.mediaId],
-        )
-      )[0];
+      await this.syncFoodAllergens(m, id, foodData.allergenCodes ?? []);
+      await query(
+        m,
+        `UPDATE food_reference_items SET name=$2,description=NULL WHERE id=$1`,
+        [id, foodDisplay(foodData.title).name],
+      );
+      const storedContent = this.extractStoredFoodContent(content!);
+      const [updated] = await query(
+        m,
+        `UPDATE ${versions} SET content=$2,media_id=NULL,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
+        [v.id, storedContent],
+      );
+      return this.enrichFoodVersionReturn(m, id, updated);
     });
   }
   async archive(kind: Kind, id: string) {
@@ -496,6 +595,9 @@ export class ContentService {
             ]);
           }
         } else {
+          if (kind === 'foods') {
+            await query(m, `DELETE FROM food_allergens WHERE food_id=$1`, [id]);
+          }
           await query(
             m,
             `UPDATE ${items} SET deleted_at = now(), archived = true WHERE id=$1`,
@@ -513,16 +615,8 @@ export class ContentService {
         if (latestPub?.content) {
           await query(
             m,
-            `UPDATE food_reference_items SET name=$2,description=$3 WHERE id=$1`,
-            [
-              id,
-              ...Object.values(
-                foodDisplay(
-                  latestPub.content.title,
-                  latestPub.content.description,
-                ),
-              ),
-            ],
+            `UPDATE food_reference_items SET name=$2,description=NULL WHERE id=$1`,
+            [id, foodDisplay(latestPub.content.title).name],
           );
         }
       }

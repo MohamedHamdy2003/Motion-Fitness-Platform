@@ -101,7 +101,8 @@ const USED_BY_EXERCISES_SQL = `COALESCE(
 
 const ACTIVE_USAGE_COUNT_SQL = `(
   (SELECT count(*)::int FROM exercise_revisions er JOIN exercises e ON e.id = er.exercise_id WHERE er.media_id = m.id AND er.deleted_at IS NULL AND e.deleted_at IS NULL) +
-  (SELECT count(*)::int FROM food_versions fv JOIN foods f ON f.id = fv.food_id WHERE fv.media_id = m.id AND fv.deleted_at IS NULL AND f.deleted_at IS NULL)
+  (SELECT count(*)::int FROM food_versions fv JOIN foods f ON f.id = fv.food_id WHERE fv.media_id = m.id AND fv.deleted_at IS NULL AND f.deleted_at IS NULL) +
+  (SELECT count(*)::int FROM meal_versions mv JOIN meals ml ON ml.id = mv.meal_id WHERE mv.media_id = m.id AND mv.deleted_at IS NULL AND ml.deleted_at IS NULL)
 ) AS usage_count`;
 
 function normalizeMetadata(input: MediaMetadataInput): MediaMetadataInput {
@@ -415,6 +416,11 @@ export class ContentMediaController {
          JOIN foods f ON f.id = fv.food_id
          WHERE fv.media_id=$1 AND fv.deleted_at IS NULL AND f.deleted_at IS NULL
          UNION ALL
+         SELECT mv.id
+         FROM meal_versions mv
+         JOIN meals ml ON ml.id = mv.meal_id
+         WHERE mv.media_id=$1 AND mv.deleted_at IS NULL AND ml.deleted_at IS NULL
+         UNION ALL
          SELECT id FROM media_assets WHERE thumbnail_media_id=$1 AND NOT library_archived`,
         [id],
       );
@@ -437,6 +443,8 @@ export class ContentMediaController {
              SELECT 1 FROM exercise_revisions WHERE media_id=$1
              UNION ALL
              SELECT 1 FROM food_versions WHERE media_id=$1
+             UNION ALL
+             SELECT 1 FROM meal_versions WHERE media_id=$1
            ) AS has_ref`,
           [id],
         );
@@ -463,7 +471,12 @@ export class ContentMediaController {
            SELECT fv.id
            FROM food_versions fv
            JOIN foods f ON f.id = fv.food_id
-           WHERE fv.media_id=$1 AND fv.deleted_at IS NULL AND f.deleted_at IS NULL`,
+           WHERE fv.media_id=$1 AND fv.deleted_at IS NULL AND f.deleted_at IS NULL
+           UNION ALL
+           SELECT mv.id
+           FROM meal_versions mv
+           JOIN meals ml ON ml.id = mv.meal_id
+           WHERE mv.media_id=$1 AND mv.deleted_at IS NULL AND ml.deleted_at IS NULL`,
           [asset.thumbnail_media_id, id],
         );
         if (!thumbRefs.length) {
@@ -483,6 +496,8 @@ export class ContentMediaController {
                  SELECT 1 FROM exercise_revisions WHERE media_id=$1
                  UNION ALL
                  SELECT 1 FROM food_versions WHERE media_id=$1
+                 UNION ALL
+                 SELECT 1 FROM meal_versions WHERE media_id=$1
                ) AS has_ref`,
               [archivedThumb.id],
             );
