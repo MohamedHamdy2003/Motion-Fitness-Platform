@@ -187,6 +187,11 @@ export async function importLibrary(db: DataSource, path: string) {
         );
         memberIds.set(`${member.foodId}:${section.slug}`, memberId);
       }
+      await query(
+        m,
+        `UPDATE food_exchange_group_versions SET status='PUBLISHED' WHERE id=$1`,
+        [groupVersionId],
+      );
     }
     for (const section of data.mealSections)
       await query(
@@ -225,6 +230,11 @@ export async function importLibrary(db: DataSource, path: string) {
           [versionId, memberId, item.exchangeUnits, item.position],
         );
       }
+      await query(
+        m,
+        `UPDATE meal_versions SET status='PUBLISHED' WHERE id=$1`,
+        [versionId],
+      );
     }
     await query(m, `INSERT INTO content_seed_imports VALUES($1,$2,$3)`, [
       data.datasetId,

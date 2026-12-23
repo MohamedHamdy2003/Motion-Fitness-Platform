@@ -95,7 +95,7 @@ export class ExerciseFittingService {
           'equipment', er.content->'equipment'
         ) ORDER BY we.position,we.id)
         FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
-        WHERE we.workout_revision_id=pd.workout_revision_id AND er.status='PUBLISHED'), '[]'::jsonb) AS exercises
+        WHERE we.workout_revision_id=pd.workout_revision_id AND we.deleted_at IS NULL AND er.status='PUBLISHED'), '[]'::jsonb) AS exercises
       FROM scheduled_days sd
       JOIN program_enrollments en ON en.id=sd.enrollment_id AND en.user_id=$1 AND en.ended_at IS NULL
       LEFT JOIN user_profiles up ON up.user_id=en.user_id

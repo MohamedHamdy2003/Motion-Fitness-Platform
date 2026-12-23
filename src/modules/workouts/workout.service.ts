@@ -228,7 +228,13 @@ export class WorkoutService {
           (mc.workout_exercise_id IS NOT NULL) AS manual
        FROM workout_exercises we JOIN exercise_revisions er ON er.id=we.exercise_revision_id
        LEFT JOIN workout_manual_completions mc ON mc.workout_exercise_id=we.id AND mc.session_id=$2
-       WHERE we.workout_revision_id=$1 ORDER BY we.position`,
+       WHERE we.workout_revision_id=$1
+         AND (
+           we.deleted_at IS NULL
+           OR mc.workout_exercise_id IS NOT NULL
+           OR EXISTS (SELECT 1 FROM workout_set_logs wsl WHERE wsl.session_id=$2 AND wsl.workout_exercise_id=we.id)
+         )
+       ORDER BY we.position`,
       [session.workoutRevisionId, sessionId],
     );
     const logs = await query(
@@ -300,7 +306,7 @@ export class WorkoutService {
     this.assertEditable(session);
     const [exercise] = await query(
       manager,
-      'SELECT set_count FROM workout_exercises WHERE id=$1 AND workout_revision_id=$2',
+      'SELECT set_count FROM workout_exercises WHERE id=$1 AND workout_revision_id=$2 AND deleted_at IS NULL',
       [exerciseId, session.workoutRevisionId],
     );
     if (!exercise) throw new ApiError('NOT_FOUND', 404);

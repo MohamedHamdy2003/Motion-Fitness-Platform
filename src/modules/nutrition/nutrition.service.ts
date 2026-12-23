@@ -412,7 +412,7 @@ export class UserNutritionService {
     const slots = await query(
       manager,
       `SELECT id,position,meal_type,local_time::text AS local_time,default_meal_version_id
-       FROM meal_slots WHERE template_day_id=$1 ORDER BY position`,
+       FROM meal_slots WHERE template_day_id=$1 AND deleted_at IS NULL ORDER BY position`,
       [templateDay.id],
     );
     if (slots.length) {
@@ -1021,6 +1021,7 @@ export class UserNutritionService {
        JOIN food_versions fv ON fv.id=fem.food_version_id
        JOIN foods f ON f.id=fv.food_id
        WHERE fem.group_version_id=$1
+         AND fem.deleted_at IS NULL
          AND fem.id <> $2
          AND fgv.status='PUBLISHED'
          AND fv.status='PUBLISHED'

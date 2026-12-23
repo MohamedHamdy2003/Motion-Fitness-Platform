@@ -780,7 +780,9 @@ export class ProgramEnrollmentService {
            LEFT JOIN nutrition_days nd ON nd.enrollment_id=$2 AND nd.local_date=$3::date
            LEFT JOIN scheduled_meals sm ON sm.nutrition_day_id=nd.id AND sm.meal_slot_id=ms.id
            JOIN meal_versions mv ON mv.id=COALESCE(sm.selected_meal_version_id,ms.default_meal_version_id)
-           WHERE ms.template_day_id=$1 ORDER BY ms.position`,
+           WHERE ms.template_day_id=$1
+             AND (ms.deleted_at IS NULL OR sm.id IS NOT NULL)
+           ORDER BY ms.position`,
           [day.nutritionTemplateDayId, day.enrollmentId, date],
         );
 
@@ -803,8 +805,20 @@ export class ProgramEnrollmentService {
                    AND ma.library_asset AND NOT ma.library_archived
                LEFT JOIN media_assets th ON th.id=ma.thumbnail_media_id AND th.status='READY'
                    AND th.library_asset AND NOT th.library_archived
-               WHERE we.workout_revision_id=$1 ORDER BY we.position`,
-              [day.workoutRevisionId],
+               WHERE we.workout_revision_id=$1
+                 AND (
+                   we.deleted_at IS NULL
+                   OR EXISTS (
+                     SELECT 1
+                     FROM workout_sessions ws
+                     LEFT JOIN workout_set_logs wsl ON wsl.session_id=ws.id AND wsl.workout_exercise_id=we.id
+                     LEFT JOIN workout_manual_completions wmc ON wmc.session_id=ws.id AND wmc.workout_exercise_id=we.id
+                     WHERE ws.scheduled_day_id=$2
+                       AND (wsl.workout_exercise_id IS NOT NULL OR wmc.workout_exercise_id IS NOT NULL)
+                   )
+                 )
+               ORDER BY we.position`,
+              [day.workoutRevisionId, day.id],
             )
           : [];
         return { day, meals, exercises };

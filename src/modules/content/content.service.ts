@@ -322,49 +322,26 @@ export class ContentService {
           )
         )[0];
       }
-      if (v.status === 'PUBLISHED') {
-        const [maxRow] = await query(
-          m,
-          `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM ${versions} WHERE ${fk}=$1`,
-          [id],
-        );
-        return this.insertVersion(
-          m,
-          kind,
-          id,
-          Number(maxRow?.max_version ?? v.version) + 1,
-          content!,
-          { publish: kind === 'foods', revision: v.revision + 1 },
-        );
-      }
+      // Foods are also edited in place (no draft or v2 sprawl) so exchange groups, meals, and trainees immediately reflect updates.
       await this.validateReferences(m, content!, kind);
       await this.ingredients(m, kind, v.id, content!);
-      if (kind === 'foods') {
-        await query(
-          m,
-          `UPDATE food_reference_items SET name=$2,description=$3 WHERE id=$1`,
-          [
-            id,
-            ...Object.values(
-              foodDisplay(
-                content!.title as string,
-                content!.description as string | undefined,
-              ),
+      await query(
+        m,
+        `UPDATE food_reference_items SET name=$2,description=$3 WHERE id=$1`,
+        [
+          id,
+          ...Object.values(
+            foodDisplay(
+              content!.title as string,
+              content!.description as string | undefined,
             ),
-          ],
-        );
-        return (
-          await query(
-            m,
-            `UPDATE ${versions} SET content=$2,media_id=$3,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
-            [v.id, content, content!.mediaId],
-          )
-        )[0];
-      }
+          ),
+        ],
+      );
       return (
         await query(
           m,
-          `UPDATE ${versions} SET content=$2,media_id=$3,revision=revision+1 WHERE id=$1 RETURNING *`,
+          `UPDATE ${versions} SET content=$2,media_id=$3,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
           [v.id, content, content!.mediaId],
         )
       )[0];
