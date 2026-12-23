@@ -3,11 +3,19 @@ import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { z } from 'zod';
 import { ApiError, escapeLike, parse, uuid } from '../../common/http';
+import {
+  FOOD_CATEGORIES,
+  FOOD_CATEGORY_CODES,
+} from '../content/food-categories';
+import { MediaService } from '../media/media.service';
 import { listQuery, TrainingWeekday } from './profile.dto';
 import { minimumAge } from './profile.policy';
 @Controller('references')
 export class ReferenceController {
-  constructor(@Inject(DataSource) private db: DataSource) {}
+  constructor(
+    @Inject(DataSource) private db: DataSource,
+    @Inject(MediaService) private media: MediaService,
+  ) {}
   @Get('body-areas') async bodyAreas() {
     return {
       items: await query(
@@ -56,24 +64,52 @@ export class ReferenceController {
       ),
     };
   }
+  @Get('food-categories') foodCategories() {
+    return {
+      items: FOOD_CATEGORIES.map((c) => ({
+        code: c.code,
+        label: c.labelEn,
+        label_ar: c.labelAr,
+        display_order: c.displayOrder,
+      })),
+    };
+  }
   @Get('foods') async foods(@Query() input: unknown) {
     const q = parse(
-      listQuery.extend({ search: z.string().max(100).default('') }),
+      listQuery.extend({
+        search: z.string().max(100).default(''),
+        category: z.enum(FOOD_CATEGORY_CODES).optional(),
+      }),
       input,
     );
     const term = q.search.trim();
+    const params: unknown[] = [];
+    const conditions: string[] = [];
+    if (term) {
+      params.push(`%${escapeLike(term)}%`);
+      conditions.push(
+        `(r.name ILIKE $${params.length} ESCAPE '\\' OR COALESCE(r.description, '') ILIKE $${params.length} ESCAPE '\\')`,
+      );
+    }
+    if (q.category) {
+      params.push(q.category);
+      conditions.push(`f.category = $${params.length}`);
+    }
+    const whereClause = conditions.length
+      ? `WHERE ${conditions.join(' AND ')}`
+      : '';
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
     const [items, status] = await Promise.all([
-      term
-        ? query(
-            this.db,
-            `SELECT id,name,kind,description FROM available_food_references WHERE (name ILIKE $1 ESCAPE '\\' OR description ILIKE $1 ESCAPE '\\') ORDER BY name,id LIMIT $2 OFFSET $3`,
-            [`%${escapeLike(term)}%`, q.limit, q.offset],
-          )
-        : query(
-            this.db,
-            `SELECT id,name,kind,description FROM available_food_references ORDER BY name,id LIMIT $1 OFFSET $2`,
-            [q.limit, q.offset],
-          ),
+      query(
+        this.db,
+        `SELECT r.id,r.name,r.kind,r.description,f.category
+         FROM available_food_references r
+         JOIN foods f ON f.id = r.id
+         ${whereClause}
+         ORDER BY r.name,r.id LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        [...params, q.limit, q.offset],
+      ),
       query(
         this.db,
         `SELECT EXISTS(SELECT 1 FROM foods f JOIN food_versions v ON v.food_id=f.id WHERE NOT f.archived AND f.deleted_at IS NULL AND v.deleted_at IS NULL AND v.status='PUBLISHED') AS seeded`,
@@ -95,40 +131,49 @@ export class ReferenceController {
     const { items, total } = await this.db.transaction(
       'REPEATABLE READ',
       async (m) => {
-        const rows = term
-          ? await query(
-              m,
-              `SELECT i.id,i.slug,i.title,f.description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes
-                 FROM ingredients i
-                 LEFT JOIN food_reference_items f ON f.id=i.id
-                 WHERE NOT i.archived
-                   AND (i.title ILIKE $1 ESCAPE '\\' OR i.slug ILIKE $1 ESCAPE '\\' OR COALESCE(f.description,'') ILIKE $1 ESCAPE '\\')
-                 ORDER BY i.title,i.id LIMIT $2 OFFSET $3`,
-              [`%${escapeLike(term)}%`, q.limit, q.offset],
-            )
-          : await query(
-              m,
-              `SELECT i.id,i.slug,i.title,f.description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes
-                 FROM ingredients i
-                 LEFT JOIN food_reference_items f ON f.id=i.id
-                 WHERE NOT i.archived
-                 ORDER BY i.title,i.id LIMIT $1 OFFSET $2`,
-              [q.limit, q.offset],
-            );
-        const count = term
-          ? await query(
-              m,
-              `SELECT count(*)::integer AS total
-                 FROM ingredients i
-                 LEFT JOIN food_reference_items f ON f.id=i.id
-                 WHERE NOT i.archived
-                   AND (i.title ILIKE $1 ESCAPE '\\' OR i.slug ILIKE $1 ESCAPE '\\' OR COALESCE(f.description,'') ILIKE $1 ESCAPE '\\')`,
-              [`%${escapeLike(term)}%`],
-            )
-          : await query(
-              m,
-              `SELECT count(*)::integer AS total FROM ingredients i WHERE NOT i.archived`,
-            );
+        const baseWhere = `WHERE NOT f.archived AND f.deleted_at IS NULL AND v.status='PUBLISHED' AND v.deleted_at IS NULL${
+          term
+            ? ` AND (COALESCE(v.content->>'title', f.slug) ILIKE $1 ESCAPE '\\' OR f.slug ILIKE $1 ESCAPE '\\')`
+            : ''
+        }`;
+        const rows = await query(
+          m,
+          `SELECT f.id,
+                  f.slug,
+                  COALESCE(v.content->>'title', f.slug) AS title,
+                  NULL::text AS description,
+                  f.category,
+                  f.dietary_tags,
+                  'VERIFIED'::text AS verification_status,
+                  v.revision AS metadata_version,
+                  ARRAY(SELECT allergen_code FROM food_allergens WHERE food_id=f.id ORDER BY allergen_code) AS allergen_codes
+           FROM foods f
+           JOIN LATERAL (
+             SELECT content, status, deleted_at, revision
+             FROM food_versions
+             WHERE food_id=f.id AND deleted_at IS NULL
+             ORDER BY version DESC LIMIT 1
+           ) v ON true
+           ${baseWhere}
+           ORDER BY COALESCE(v.content->>'title', f.slug), f.id
+           LIMIT $${term ? 2 : 1} OFFSET $${term ? 3 : 2}`,
+          term
+            ? [`%${escapeLike(term)}%`, q.limit, q.offset]
+            : [q.limit, q.offset],
+        );
+        const count = await query(
+          m,
+          `SELECT count(*)::integer AS total
+           FROM foods f
+           JOIN LATERAL (
+             SELECT content, status, deleted_at
+             FROM food_versions
+             WHERE food_id=f.id AND deleted_at IS NULL
+             ORDER BY version DESC LIMIT 1
+           ) v ON true
+           ${baseWhere}`,
+          term ? [`%${escapeLike(term)}%`] : [],
+        );
         return { items: rows, total: count[0].total };
       },
     );
@@ -136,13 +181,35 @@ export class ReferenceController {
   }
   @Get('ingredients/:id') async ingredient(@Param('id') input: string) {
     const id = parse(uuid, input);
-    const [item] = await query(
+    const [foodItem] = await query(
+      this.db,
+      `SELECT f.id,
+              f.slug,
+              COALESCE(v.content->>'title', f.slug) AS title,
+              NULL::text AS description,
+              f.category,
+              f.dietary_tags,
+              'VERIFIED'::text AS verification_status,
+              v.revision AS metadata_version,
+              ARRAY(SELECT allergen_code FROM food_allergens WHERE food_id=f.id ORDER BY allergen_code) AS allergen_codes
+       FROM foods f
+       JOIN LATERAL (
+         SELECT content, status, deleted_at, revision
+         FROM food_versions
+         WHERE food_id=f.id AND deleted_at IS NULL
+         ORDER BY version DESC LIMIT 1
+       ) v ON true
+       WHERE f.id=$1 AND NOT f.archived AND f.deleted_at IS NULL AND v.status='PUBLISHED'`,
+      [id],
+    );
+    if (foodItem) return { item: foodItem };
+    const [legacyItem] = await query(
       this.db,
       `SELECT i.id,i.slug,i.title,(SELECT description FROM food_reference_items WHERE id=i.id) AS description,i.dietary_tags,i.verification_status,i.metadata_version,ARRAY(SELECT allergen_code FROM ingredient_allergens WHERE ingredient_id=i.id ORDER BY allergen_code) AS allergen_codes FROM ingredients i WHERE i.id=$1 AND NOT i.archived`,
       [id],
     );
-    if (!item) throw new ApiError('NOT_FOUND', 404);
-    return { item };
+    if (!legacyItem) throw new ApiError('NOT_FOUND', 404);
+    return { item: legacyItem };
   }
   @Get('meal-sections') async mealSections() {
     return {
@@ -181,15 +248,17 @@ export class ReferenceController {
   }
   @Get('meals') async meals(@Query() input: unknown) {
     const q = parse(listQuery, input);
-    const items = await query(
+    const rows = await query(
       this.db,
-      `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title
+      `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title,
+              v.preparation_steps,v.media_id,ma.storage_key AS media_storage_key
        FROM meals m
        JOIN LATERAL (
          SELECT * FROM meal_versions
          WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED'
          ORDER BY version DESC LIMIT 1
        ) v ON true
+       LEFT JOIN media_assets ma ON ma.id=v.media_id AND ma.status='READY' AND NOT ma.library_archived
        JOIN meal_sections s ON s.id=v.section_id
        WHERE NOT m.archived
          AND m.deleted_at IS NULL
@@ -209,20 +278,35 @@ export class ReferenceController {
        ORDER BY v.title,m.slug LIMIT $1 OFFSET $2`,
       [q.limit, q.offset],
     );
+    const items = await Promise.all(
+      rows.map(
+        async ({ media_storage_key, ...rest }: Record<string, unknown>) => ({
+          ...rest,
+          preparation_steps: Array.isArray(rest.preparation_steps)
+            ? rest.preparation_steps
+            : [],
+          image_url: media_storage_key
+            ? await this.media.tryPresignReadyKey(String(media_storage_key))
+            : null,
+        }),
+      ),
+    );
     return { items, limit: q.limit, offset: q.offset };
   }
   @Get('meals/:id') async meal(@Param('id') input: string) {
     const id = parse(uuid, input);
-    return this.db.transaction('REPEATABLE READ', async (m) => {
+    const result = await this.db.transaction('REPEATABLE READ', async (m) => {
       const [meal] = await query(
         m,
-        `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title
+        `SELECT m.id,m.slug,v.id AS version_id,v.version,v.section_id,s.slug AS section_slug,v.title,
+                v.preparation_steps,v.media_id,ma.storage_key AS media_storage_key
          FROM meals m
          JOIN LATERAL (
            SELECT * FROM meal_versions
            WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED'
            ORDER BY version DESC LIMIT 1
          ) v ON true
+         LEFT JOIN media_assets ma ON ma.id=v.media_id AND ma.status='READY' AND NOT ma.library_archived
          JOIN meal_sections s ON s.id=v.section_id
          WHERE m.id=$1
            AND NOT m.archived
@@ -245,11 +329,25 @@ export class ReferenceController {
       if (!meal) throw new ApiError('NOT_FOUND', 404);
       const items = await query(
         m,
-        `SELECT i.position,i.exchange_units,member.id AS member_id,member.group_version_id,member.food_version_id,member.portion_g_per_unit,member.display_portion,f.content->>'title' AS food_title,NULLIF(btrim(COALESCE(f.content->>'description', '')), '') AS food_description FROM meal_items i JOIN food_exchange_members member ON member.id=i.default_exchange_member_id JOIN food_exchange_group_versions group_version ON group_version.id=member.group_version_id AND group_version.deleted_at IS NULL AND group_version.status='PUBLISHED' JOIN food_exchange_groups group_identity ON group_identity.id=group_version.group_id AND NOT group_identity.archived AND group_identity.deleted_at IS NULL JOIN food_versions f ON f.id=member.food_version_id AND f.deleted_at IS NULL AND f.status='PUBLISHED' JOIN foods food ON food.id=f.food_id AND NOT food.archived AND food.deleted_at IS NULL WHERE i.meal_version_id=$1 ORDER BY i.position`,
+        `SELECT i.position,i.exchange_units,member.id AS member_id,member.group_version_id,member.food_version_id,member.portion_g_per_unit,member.display_portion,f.content->>'title' AS food_title,food.category AS food_category,NULL::text AS food_description FROM meal_items i JOIN food_exchange_members member ON member.id=i.default_exchange_member_id JOIN food_exchange_group_versions group_version ON group_version.id=member.group_version_id AND group_version.deleted_at IS NULL AND group_version.status='PUBLISHED' JOIN food_exchange_groups group_identity ON group_identity.id=group_version.group_id AND NOT group_identity.archived AND group_identity.deleted_at IS NULL JOIN food_versions f ON f.id=member.food_version_id AND f.deleted_at IS NULL AND f.status='PUBLISHED' JOIN foods food ON food.id=f.food_id AND NOT food.archived AND food.deleted_at IS NULL WHERE i.meal_version_id=$1 ORDER BY i.position`,
         [meal.version_id],
       );
-      return { item: { ...meal, items } };
+      return { meal, items };
     });
+    const { media_storage_key, ...mealRest } = result.meal;
+    const imageUrl = media_storage_key
+      ? await this.media.tryPresignReadyKey(String(media_storage_key))
+      : null;
+    return {
+      item: {
+        ...mealRest,
+        preparation_steps: Array.isArray(mealRest.preparation_steps)
+          ? mealRest.preparation_steps
+          : [],
+        image_url: imageUrl,
+        items: result.items,
+      },
+    };
   }
   @Get('onboarding') async options() {
     const [primary_goals, genderRows, fitness_levels] = await Promise.all([

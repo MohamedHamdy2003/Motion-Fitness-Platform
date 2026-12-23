@@ -1,7 +1,14 @@
 import { z } from 'zod';
 import { uuid } from '../../common/http';
+import { FOOD_CATEGORY_CODES } from './food-categories';
 const text = z.string().trim().min(1).max(4000);
 const tags = z.array(z.string().trim().min(1).max(100)).max(100);
+export const foodCategory = z.enum(FOOD_CATEGORY_CODES);
+const allergenCode = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z][A-Z0-9_]{1,49}$/);
 export const slug = z
   .string()
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
@@ -24,50 +31,23 @@ const nutrient = z.number().min(0).max(10000).nullable();
 export const food = z
   .object({
     title: text,
-    description: text.optional(),
-    preparation: text,
-    preparationState: z.enum(['RAW', 'COOKED', 'READY_TO_EAT']),
-    prepMinutes: z.number().int().min(0).max(10080),
+    category: foodCategory,
     energyKcal100g: nutrient,
     proteinG100g: nutrient,
     carbohydrateG100g: nutrient,
     fatG100g: nutrient,
     fiberG100g: nutrient,
     nutrientSource: source,
-    mediaId: uuid.nullable(),
-    ingredients: z
-      .array(
-        z
-          .object({
-            ingredientId: uuid,
-            quantityG: z.number().positive().max(100000),
-          })
-          .strict(),
-      )
-      .min(1)
-      .max(100),
+    allergenCodes: z.array(allergenCode).max(100).default([]),
+    dietaryTags: tags.default([]),
   })
-  .strict()
-  .refine(
-    (v) =>
-      new Set(v.ingredients.map((i) => i.ingredientId)).size ===
-      v.ingredients.length,
-    'Duplicate ingredient',
-  );
+  .strict();
 export const ingredient = z
   .object({
     title: text,
     description: text.nullable().optional(),
     dietaryTags: tags,
-    allergenCodes: z
-      .array(
-        z
-          .string()
-          .trim()
-          .toUpperCase()
-          .regex(/^[A-Z][A-Z0-9_]{1,49}$/),
-      )
-      .max(100),
+    allergenCodes: z.array(allergenCode).max(100),
     verificationStatus: z.enum(['UNKNOWN', 'VERIFIED']).default('VERIFIED'),
   })
   .strict();
@@ -102,6 +82,8 @@ const mealFields = z
     slug,
     sectionId: uuid,
     title: text,
+    preparationSteps: z.array(text).max(30).default([]),
+    mediaId: uuid.nullable().optional(),
     items: z
       .array(
         z
@@ -128,6 +110,9 @@ export const foodSectionUpdate = foodSectionFields
   .refine(uniqueFoodVersions, 'Duplicate food version');
 export const mealUpdate = mealFields
   .omit({ slug: true })
+  .extend({
+    preparationSteps: z.array(text).max(30).optional(),
+  })
   .refine(uniqueMealPositions, 'Duplicate meal item position');
 export const mealItem = z
   .object({
@@ -173,6 +158,7 @@ export const page = z
     includeArchived: z.enum(['true', 'false']).optional(),
     preferPublished: z.enum(['true', 'false']).optional(),
     hasVideo: z.enum(['true', 'false']).optional(),
+    category: foodCategory.optional(),
     ids: csvIds,
   })
   .strict();

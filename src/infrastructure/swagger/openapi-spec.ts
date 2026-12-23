@@ -384,14 +384,23 @@ const ROUTES: RouteDoc[] = [
   },
   {
     method: 'get',
+    path: '/references/food-categories',
+    audience: 'customer',
+    tag: '02. References & Lookups',
+    summary: 'List canonical evidence-based food categories',
+    auth: 'none',
+  },
+  {
+    method: 'get',
     path: '/references/foods',
     audience: 'customer',
     tag: '02. References & Lookups',
-    summary: 'List selectable foods and ingredients for dislike preferences',
+    summary: 'List published foods for dislike preferences',
     auth: 'none',
     params: [
       ...paginationParams(),
-      queryParam('search', 'Filter by food name or description'),
+      queryParam('search', 'Filter by food name'),
+      queryParam('category', 'Optional canonical food category code'),
     ],
   },
   {

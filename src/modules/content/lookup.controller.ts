@@ -41,14 +41,14 @@ const code = z
 const label = z.string().trim().min(1).max(100);
 const displayOrder = z.number().int().min(0).max(100000);
 const parentCode = code.nullable().optional();
-const ingredientIdsSchema = z.array(uuid).max(500).optional();
+const foodIdsSchema = z.array(uuid).max(500).optional();
 const createValue = z
   .object({
     code,
     label,
     display_order: displayOrder,
     parent_code: parentCode,
-    ingredient_ids: ingredientIdsSchema,
+    food_ids: foodIdsSchema,
   })
   .strict();
 const updateValue = z
@@ -57,36 +57,44 @@ const updateValue = z
     display_order: displayOrder.optional(),
     parent_code: parentCode,
     active: z.boolean().optional(),
-    ingredient_ids: ingredientIdsSchema,
+    food_ids: foodIdsSchema,
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0);
 
-const ALLERGEN_WITH_INGREDIENTS_SELECT = `
+const ALLERGEN_WITH_FOODS_SELECT = `
   SELECT a.code,
          a.label,
          a.display_order,
          a.active,
-         COALESCE(COUNT(i.id) FILTER (WHERE NOT i.archived), 0)::integer AS ingredient_count,
+         COALESCE(COUNT(f.id) FILTER (WHERE f.id IS NOT NULL AND NOT f.archived AND f.deleted_at IS NULL), 0)::integer AS food_count,
          COALESCE(
-           ARRAY_AGG(i.id ORDER BY i.title, i.slug) FILTER (WHERE i.id IS NOT NULL AND NOT i.archived),
+           ARRAY_AGG(f.id ORDER BY COALESCE(fv.content->>'title', f.slug), f.slug)
+             FILTER (WHERE f.id IS NOT NULL AND NOT f.archived AND f.deleted_at IS NULL),
            '{}'::uuid[]
-         ) AS ingredient_ids,
+         ) AS food_ids,
          COALESCE(
            JSONB_AGG(
              JSONB_BUILD_OBJECT(
-               'id', i.id,
-               'slug', i.slug,
-               'title', i.title,
-               'verification_status', i.verification_status
+               'id', f.id,
+               'slug', f.slug,
+               'title', COALESCE(fv.content->>'title', f.slug),
+               'category', f.category
              )
-             ORDER BY i.title, i.slug
-           ) FILTER (WHERE i.id IS NOT NULL AND NOT i.archived),
+             ORDER BY COALESCE(fv.content->>'title', f.slug), f.slug
+           ) FILTER (WHERE f.id IS NOT NULL AND NOT f.archived AND f.deleted_at IS NULL),
            '[]'::jsonb
-         ) AS ingredients
+         ) AS foods
   FROM allergens a
-  LEFT JOIN ingredient_allergens ia ON ia.allergen_code = a.code
-  LEFT JOIN ingredients i ON i.id = ia.ingredient_id
+  LEFT JOIN food_allergens fa ON fa.allergen_code = a.code
+  LEFT JOIN foods f ON f.id = fa.food_id AND NOT f.archived AND f.deleted_at IS NULL
+  LEFT JOIN LATERAL (
+    SELECT content
+    FROM food_versions
+    WHERE food_id = f.id AND deleted_at IS NULL
+    ORDER BY version DESC
+    LIMIT 1
+  ) fv ON true
 `;
 
 @Controller('admin/lookups')
@@ -99,7 +107,7 @@ export class LookupAdminController {
     if (table === 'allergens') {
       const items = await query(
         this.db,
-        `${ALLERGEN_WITH_INGREDIENTS_SELECT}
+        `${ALLERGEN_WITH_FOODS_SELECT}
          WHERE a.active
          GROUP BY a.code, a.label, a.display_order, a.active
          ORDER BY a.display_order, a.code`,
@@ -128,7 +136,7 @@ export class LookupAdminController {
       );
     const value = parse(createValue, body);
     this.assertParentField(table, value.parent_code);
-    this.assertIngredientIdsField(table, value.ingredient_ids);
+    this.assertFoodIdsField(table, value.food_ids);
     return this.db.transaction(async (m) => {
       await query(m, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         `lookup:${table}`,
@@ -156,12 +164,8 @@ export class LookupAdminController {
               [value.code, value.label, value.display_order],
             );
           }
-          if (value.ingredient_ids !== undefined) {
-            await this.syncAllergenIngredients(
-              m,
-              value.code,
-              value.ingredient_ids,
-            );
+          if (value.food_ids !== undefined) {
+            await this.syncAllergenFoods(m, value.code, value.food_ids);
           }
           return this.loadAllergen(m, value.code);
         }
@@ -224,7 +228,7 @@ export class LookupAdminController {
         'Use DELETE to deactivate a lookup value.',
       );
     this.assertParentField(table, value.parent_code);
-    this.assertIngredientIdsField(table, value.ingredient_ids);
+    this.assertFoodIdsField(table, value.food_ids);
     return this.db.transaction(async (m) => {
       await query(m, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
         `lookup:${table}`,
@@ -284,8 +288,8 @@ export class LookupAdminController {
       if (!updatedRow) throw new ApiError('NOT_FOUND', 404);
 
       if (table === 'allergens') {
-        if (value.ingredient_ids !== undefined) {
-          await this.syncAllergenIngredients(m, key, value.ingredient_ids);
+        if (value.food_ids !== undefined) {
+          await this.syncAllergenFoods(m, key, value.food_ids);
         }
         return this.loadAllergen(m, key);
       }
@@ -358,32 +362,37 @@ export class LookupAdminController {
             'LOOKUP_VALUE_IN_USE',
             409,
             'This allergen is currently used in trainee profiles and cannot be deleted.',
-            { usersCount: Number(userRef.count), ingredientsCount: 0 },
+            { usersCount: Number(userRef.count), foodsCount: 0 },
           );
         }
-        const [ingRef] = await query(
+        const [foodRef] = await query(
           m,
           `SELECT count(*)::integer AS count
-           FROM ingredient_allergens ia
-           JOIN ingredients i ON i.id = ia.ingredient_id
-           WHERE ia.allergen_code=$1 AND NOT i.archived`,
+           FROM food_allergens fa
+           JOIN foods f ON f.id = fa.food_id
+           WHERE fa.allergen_code=$1 AND NOT f.archived AND f.deleted_at IS NULL`,
           [key],
         );
-        if (Number(ingRef?.count || 0) > 0) {
+        if (Number(foodRef?.count || 0) > 0) {
           throw new ApiError(
             'LOOKUP_VALUE_IN_USE',
             409,
-            'This allergen is currently linked to ingredients. Unlink all ingredients first before deleting it.',
-            { usersCount: 0, ingredientsCount: Number(ingRef.count) },
+            'This allergen is currently linked to foods. Unlink all foods first before deleting it.',
+            { usersCount: 0, foodsCount: Number(foodRef.count) },
           );
         }
         await query(
           m,
-          `DELETE FROM ingredient_allergens ia
-           USING ingredients i
-           WHERE ia.ingredient_id = i.id
-             AND ia.allergen_code = $1
-             AND i.archived`,
+          `DELETE FROM food_allergens fa
+           USING foods f
+           WHERE fa.food_id = f.id
+             AND fa.allergen_code = $1
+             AND (f.archived OR f.deleted_at IS NOT NULL)`,
+          [key],
+        );
+        await query(
+          m,
+          `DELETE FROM ingredient_allergens WHERE allergen_code = $1`,
           [key],
         );
         const [removed] = await query(
@@ -415,22 +424,19 @@ export class LookupAdminController {
       );
   }
 
-  private assertIngredientIdsField(
-    table: LookupTable,
-    value: string[] | undefined,
-  ) {
+  private assertFoodIdsField(table: LookupTable, value: string[] | undefined) {
     if (table !== 'allergens' && value !== undefined)
       throw new ApiError(
         'INVALID_LOOKUP_FIELD',
         400,
-        'ingredient_ids is only supported for allergens.',
+        'food_ids is only supported for allergens.',
       );
   }
 
   private async loadAllergen(m: EntityManager, allergenCode: string) {
     const [row] = await query(
       m,
-      `${ALLERGEN_WITH_INGREDIENTS_SELECT}
+      `${ALLERGEN_WITH_FOODS_SELECT}
        WHERE a.code = $1
        GROUP BY a.code, a.label, a.display_order, a.active`,
       [allergenCode],
@@ -438,37 +444,37 @@ export class LookupAdminController {
     return row;
   }
 
-  private async syncAllergenIngredients(
+  private async syncAllergenFoods(
     m: EntityManager,
     allergenCode: string,
     rawIds: string[],
   ) {
     const desiredIds = [...new Set(rawIds)];
     if (desiredIds.length > 0) {
-      const existingIngredients = await query(
+      const existingFoods = await query(
         m,
-        `SELECT id FROM ingredients WHERE id = ANY($1::uuid[]) AND NOT archived FOR SHARE`,
+        `SELECT id FROM foods WHERE id = ANY($1::uuid[]) AND NOT archived AND deleted_at IS NULL FOR SHARE`,
         [desiredIds],
       );
-      if (existingIngredients.length !== desiredIds.length) {
+      if (existingFoods.length !== desiredIds.length) {
         throw new ApiError(
-          'INGREDIENT_UNAVAILABLE',
+          'FOOD_UNAVAILABLE',
           422,
-          'One or more selected ingredients do not exist or are archived.',
+          'One or more selected foods do not exist or are archived.',
         );
       }
     }
 
     const currentRows = await query(
       m,
-      `SELECT ia.ingredient_id
-       FROM ingredient_allergens ia
-       JOIN ingredients i ON i.id = ia.ingredient_id
-       WHERE ia.allergen_code = $1 AND NOT i.archived`,
+      `SELECT fa.food_id
+       FROM food_allergens fa
+       JOIN foods f ON f.id = fa.food_id
+       WHERE fa.allergen_code = $1 AND NOT f.archived AND f.deleted_at IS NULL`,
       [allergenCode],
     );
     const currentSet = new Set<string>(
-      currentRows.map((row: { ingredient_id: string }) => row.ingredient_id),
+      currentRows.map((row: { food_id: string }) => row.food_id),
     );
     const desiredSet = new Set<string>(desiredIds);
 
@@ -478,8 +484,8 @@ export class LookupAdminController {
     if (toRemove.length > 0) {
       await query(
         m,
-        `DELETE FROM ingredient_allergens
-         WHERE allergen_code = $1 AND ingredient_id = ANY($2::uuid[])`,
+        `DELETE FROM food_allergens
+         WHERE allergen_code = $1 AND food_id = ANY($2::uuid[])`,
         [allergenCode, toRemove],
       );
     }
@@ -487,22 +493,11 @@ export class LookupAdminController {
     if (toAdd.length > 0) {
       await query(
         m,
-        `INSERT INTO ingredient_allergens(ingredient_id, allergen_code)
-         SELECT ing_id, $2
-         FROM unnest($1::uuid[]) AS ing_id
+        `INSERT INTO food_allergens(food_id, allergen_code)
+         SELECT food_id, $2
+         FROM unnest($1::uuid[]) AS food_id
          ON CONFLICT DO NOTHING`,
         [toAdd, allergenCode],
-      );
-    }
-
-    const affectedIds = [...toRemove, ...toAdd];
-    if (affectedIds.length > 0) {
-      await query(
-        m,
-        `UPDATE ingredients
-         SET metadata_version = metadata_version + 1
-         WHERE id = ANY($1::uuid[])`,
-        [affectedIds],
       );
     }
   }

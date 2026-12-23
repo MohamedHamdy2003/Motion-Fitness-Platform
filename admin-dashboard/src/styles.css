@@ -3059,6 +3059,25 @@ tbody tr:hover {
   font-weight: 600;
 }
 
+.meal-image-preview {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
+}
+
+.meal-image-preview img {
+  width: 96px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 8px;
+  display: block;
+}
+
 /* =========================================================
    EXERCISE VIDEO LIBRARY & EXERCISE VIDEO PICKER
    ========================================================= */

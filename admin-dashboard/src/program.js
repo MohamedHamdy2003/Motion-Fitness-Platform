@@ -23,6 +23,44 @@ export const MUSCLE_GROUP_OPTIONS = [
   { code: 'CORE', label: 'البطن والجذع (Core)' },
 ];
 
+export const FOOD_CATEGORY_OPTIONS = [
+  { code: 'PROTEIN', value: 'PROTEIN', label: 'البروتينات (Proteins)' },
+  {
+    code: 'CARBOHYDRATES',
+    value: 'CARBOHYDRATES',
+    label: 'الكربوهيدرات والحبوب (Carbohydrates)',
+  },
+  {
+    code: 'HEALTHY_FATS',
+    value: 'HEALTHY_FATS',
+    label: 'الدهون الصحية (Healthy Fats)',
+  },
+  { code: 'VEGETABLES', value: 'VEGETABLES', label: 'الخضروات (Vegetables)' },
+  { code: 'FRUITS', value: 'FRUITS', label: 'الفواكه (Fruits)' },
+  { code: 'DAIRY', value: 'DAIRY', label: 'الألبان ومنتجاتها (Dairy)' },
+  { code: 'LEGUMES', value: 'LEGUMES', label: 'البقوليات (Legumes)' },
+  {
+    code: 'CONDIMENTS_SWEETENERS',
+    value: 'CONDIMENTS_SWEETENERS',
+    label: 'الإضافات والمحليات (Condiments & Sweeteners)',
+  },
+];
+
+const FOOD_CATEGORY_SHORT_MAP = {
+  PROTEIN: 'البروتينات',
+  CARBOHYDRATES: 'الكربوهيدرات والحبوب',
+  HEALTHY_FATS: 'الدهون الصحية',
+  VEGETABLES: 'الخضروات',
+  FRUITS: 'الفواكه',
+  DAIRY: 'الألبان ومنتجاتها',
+  LEGUMES: 'البقوليات',
+  CONDIMENTS_SWEETENERS: 'الإضافات والمحليات',
+};
+
+export const foodCategoryLabel = (code) =>
+  FOOD_CATEGORY_SHORT_MAP[String(code || '').toUpperCase()] ||
+  readableCode(code);
+
 export const MAIN_MEAL_TYPES = ['BREAKFAST', 'LUNCH', 'DINNER'];
 export const FLEXIBLE_MEAL_TYPES = ['SNACK', 'PRE_WORKOUT', 'POST_WORKOUT'];
 export const TIMELESS_MEAL_TYPES = ['PRE_WORKOUT', 'POST_WORKOUT'];

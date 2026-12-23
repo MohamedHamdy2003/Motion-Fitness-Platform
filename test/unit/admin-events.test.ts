@@ -32,18 +32,18 @@ describe('routeToRealtimeTopics', () => {
     ).toEqual(['ingredients', 'allergens']);
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/lookups/allergens'),
-    ).toEqual(['allergens', 'ingredients']);
+    ).toEqual(['allergens', 'foods']);
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/matching/rulesets'),
     ).toEqual(['matching', 'analytics']);
     expect(routeToRealtimeTopics('PATCH', '/api/v1/admin/media/abc')).toEqual([
       'videos',
       'exercises',
-      'foods',
+      'meals',
     ]);
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/foods/123/publish'),
-    ).toEqual(['foods', 'food-sections', 'meals']);
+    ).toEqual(['foods', 'allergens', 'food-sections', 'meals']);
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/food-sections/123/publish'),
     ).toEqual(['food-sections', 'meals']);

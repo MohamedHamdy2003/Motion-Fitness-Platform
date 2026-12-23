@@ -35,7 +35,6 @@ import {
   Sparkles,
   Users,
   Utensils,
-  Wheat,
 } from 'lucide-react';
 import {
   fetchPage,
@@ -48,7 +47,13 @@ import {
 } from './api';
 import { LogoutConfirmation } from './LogoutConfirmation';
 import { Presence } from './presence';
-import { gymEquipmentLabel, muscleGroupLabel, readableCode } from './program';
+import {
+  FOOD_CATEGORY_OPTIONS,
+  foodCategoryLabel,
+  gymEquipmentLabel,
+  muscleGroupLabel,
+  readableCode,
+} from './program';
 import { useAdminRealtime } from './realtime';
 import {
   Brand,
@@ -116,11 +121,6 @@ const AllergensStudio = lazyWithReload(() =>
 );
 const AnalyticsStudio = lazyWithReload(() =>
   import('./AnalyticsStudio').then((m) => ({ default: m.AnalyticsStudio })),
-);
-const IngredientEditorDialog = lazyWithReload(() =>
-  import('./IngredientEditorDialog').then((m) => ({
-    default: m.IngredientEditorDialog,
-  })),
 );
 const LibraryEditor = lazyWithReload(() =>
   import('./LibraryEditor').then((m) => ({ default: m.LibraryEditor })),
@@ -195,18 +195,11 @@ const sections = [
   },
   {
     key: 'foods',
-    label: 'الأطعمة',
+    label: 'مكتبة الأطعمة',
     singular: 'طعام',
     Icon: Apple,
-    intro: 'إدارة القيم الغذائية لكل 100 جم وربط الأطعمة بالمكونات.',
-  },
-  {
-    key: 'ingredients',
-    label: 'المكونات',
-    singular: 'مكوّن',
-    Icon: Wheat,
     intro:
-      'إدارة المكونات الغذائية ومسببات الحساسية لفحص أمان الوجبات تلقائياً.',
+      'إدارة الأطعمة النقية وتصنيفها الغذائي وقيمها لكل 100 جم وربطها بمسببات الحساسية.',
   },
   {
     key: 'allergens',
@@ -214,7 +207,7 @@ const sections = [
     singular: 'مسبب حساسية',
     Icon: ShieldAlert,
     intro:
-      'إدارة مسببات الحساسية المتاحة للمتدربين وربطها مباشرةً بالمكونات الغذائية.',
+      'إدارة مسببات الحساسية المتاحة للمتدربين وربطها مباشرةً بمكتبة الأطعمة.',
   },
   {
     key: 'matching',
@@ -290,6 +283,19 @@ const columns = {
           'عنصراً',
         ),
     },
+    {
+      label: 'خطوات التحضير',
+      value: (item) =>
+        item.preparation_steps?.length
+          ? formatCountAr(
+              item.preparation_steps.length,
+              'خطوة',
+              'خطوتان',
+              'خطوات',
+              'خطوة',
+            )
+          : 'غير مضافة',
+    },
   ],
   'food-sections': [
     {
@@ -306,6 +312,10 @@ const columns = {
   ],
   foods: [
     {
+      label: 'القسم',
+      value: (item) => foodCategoryLabel(item.category) || '—',
+    },
+    {
       label: 'السعرات',
       value: (item) =>
         item.content?.energyKcal100g != null
@@ -319,8 +329,6 @@ const columns = {
           ? `${item.content.proteinG100g} جم`
           : '—',
     },
-  ],
-  ingredients: [
     {
       label: 'مسببات الحساسية',
       value: (item) =>
@@ -1344,28 +1352,12 @@ function LibraryPage({
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
   const [videoFilter, setVideoFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
-  const [ingredientModal, setIngredientModal] = useState(null);
-  const [allergenOptions, setAllergenOptions] = useState([]);
   const loadedOnce = useRef(false);
-
-  useEffect(() => {
-    if (section.key !== 'ingredients') return;
-    let active = true;
-    api('/references/allergens')
-      .then((res) => {
-        if (active) setAllergenOptions(res.items || []);
-      })
-      .catch(() => {
-        if (active) setAllergenOptions([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [api, section.key, realtimeTick]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -1392,6 +1384,9 @@ function LibraryPage({
           : {}),
         ...(section.key === 'exercises' && videoFilter
           ? { hasVideo: videoFilter }
+          : {}),
+        ...(section.key === 'foods' && categoryFilter
+          ? { category: categoryFilter }
           : {}),
       },
       signal: controller.signal,
@@ -1426,6 +1421,7 @@ function LibraryPage({
     search,
     filter,
     videoFilter,
+    categoryFilter,
     reload,
     realtimeTick,
   ]);
@@ -1452,15 +1448,7 @@ function LibraryPage({
           <h1>{section.label}</h1>
           <p>{section.intro}</p>
         </div>
-        <button
-          className="button primary"
-          type="button"
-          onClick={() =>
-            section.key === 'ingredients'
-              ? setIngredientModal({ mode: 'create', item: null })
-              : onCreate()
-          }
-        >
+        <button className="button primary" type="button" onClick={onCreate}>
           <Plus size={18} /> إضافة {section.singular}
         </button>
       </header>
@@ -1544,25 +1532,52 @@ function LibraryPage({
                 </button>
               ))}
             </div>
+          ) : section.key === 'foods' ? (
+            <div
+              className="filter-tabs"
+              role="group"
+              aria-label="تصفية حسب قسم الطعام"
+            >
+              {[
+                [
+                  '',
+                  summary?.totalActive != null
+                    ? `الكل (${summary.totalActive})`
+                    : 'الكل',
+                ],
+                ...FOOD_CATEGORY_OPTIONS.map((opt) => {
+                  const count = summary?.byCategory?.[opt.code];
+                  const shortLabel = foodCategoryLabel(opt.code);
+                  return [
+                    opt.code,
+                    count != null ? `${shortLabel} (${count})` : shortLabel,
+                  ];
+                }),
+              ].map(([val, text]) => (
+                <button
+                  key={val}
+                  type="button"
+                  aria-pressed={categoryFilter === val}
+                  onClick={() => {
+                    setCategoryFilter(val);
+                    setPage(0);
+                  }}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
           ) : null
         }
-        hasExtraFilter={section.key === 'exercises' && Boolean(videoFilter)}
+        hasExtraFilter={
+          (section.key === 'exercises' && Boolean(videoFilter)) ||
+          (section.key === 'foods' && Boolean(categoryFilter))
+        }
         columns={columns[section.key]}
         isLoading={loading}
         isFetching={fetching}
-        onCreate={() =>
-          section.key === 'ingredients'
-            ? setIngredientModal({ mode: 'create', item: null })
-            : onCreate()
-        }
-        onOpen={(id) => {
-          if (section.key === 'ingredients') {
-            const found = items.find((entry) => entry.id === id) || { id };
-            setIngredientModal({ mode: 'edit', item: found });
-            return;
-          }
-          onOpen(id);
-        }}
+        onCreate={onCreate}
+        onOpen={onOpen}
         error={error}
         onRetry={() => {
           setError(null);
@@ -1572,30 +1587,6 @@ function LibraryPage({
         statusFilters={statusFilters}
         showStatus={statusFilters.length > 0}
       />
-      {section.key === 'ingredients' && ingredientModal && (
-        <Suspense fallback={null}>
-          <IngredientEditorDialog
-            api={api}
-            item={ingredientModal.item}
-            allergenOptions={allergenOptions}
-            onClose={() => setIngredientModal(null)}
-            onSaved={(_saved, wasEditing) => {
-              setIngredientModal(null);
-              setReload((value) => value + 1);
-              onNotice?.(
-                wasEditing
-                  ? 'تم تحديث بيانات المكوّن بنجاح.'
-                  : 'تمت إضافة المكوّن بنجاح.',
-              );
-            }}
-            onDeleted={() => {
-              setIngredientModal(null);
-              setReload((value) => value + 1);
-              onNotice?.('تم حذف المكوّن نهائياً من النظام.');
-            }}
-          />
-        </Suspense>
-      )}
     </>
   );
 }

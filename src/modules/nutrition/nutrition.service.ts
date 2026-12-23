@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { ApiError } from '../../common/http';
 import { query } from '../../infrastructure/database/query';
+import { MediaService } from '../media/media.service';
 
 export type NutrientTotals = {
   energyKcal: number;
@@ -17,6 +18,7 @@ type RawFoodMetadata = {
   foodId: string;
   foodVersionId: string;
   foodTitle: string;
+  foodCategory: string | null;
   foodDescription: string | null;
   preparation: string | null;
   preparationState: string | null;
@@ -39,7 +41,24 @@ type UserPreferenceSnapshot = {
 
 @Injectable()
 export class UserNutritionService {
-  constructor(@Inject(DataSource) private readonly db: DataSource) {}
+  constructor(
+    @Inject(DataSource) private readonly db: DataSource,
+    @Inject(MediaService) private readonly media: MediaService,
+  ) {}
+
+  private async resolveImageUrls(
+    storageKeys: readonly (string | null | undefined)[],
+  ): Promise<Map<string, string | null>> {
+    const unique = [
+      ...new Set(storageKeys.filter((k): k is string => Boolean(k))),
+    ];
+    const entries = await Promise.all(
+      unique.map(
+        async (key) => [key, await this.media.tryPresignReadyKey(key)] as const,
+      ),
+    );
+    return new Map(entries);
+  }
 
   private withUser<T>(
     userId: string,
@@ -188,34 +207,26 @@ export class UserNutritionService {
       `SELECT fv.id AS "foodVersionId",
               fv.food_id AS "foodId",
               fv.content->>'title' AS "foodTitle",
-              NULLIF(btrim(COALESCE(fv.content->>'description', '')), '') AS "foodDescription",
-              fv.content->>'preparation' AS preparation,
-              fv.content->>'preparationState' AS "preparationState",
-              (fv.content->>'prepMinutes')::numeric AS "prepMinutes",
+              f.category AS "foodCategory",
+              NULL::text AS "foodDescription",
+              NULL::text AS preparation,
+              NULL::text AS "preparationState",
+              NULL::numeric AS "prepMinutes",
               (fv.content->>'energyKcal100g')::numeric AS "energyKcal100g",
               (fv.content->>'proteinG100g')::numeric AS "proteinG100g",
               (fv.content->>'carbohydrateG100g')::numeric AS "carbohydrateG100g",
               (fv.content->>'fatG100g')::numeric AS "fatG100g",
               (fv.content->>'fiberG100g')::numeric AS "fiberG100g",
+              '{}'::uuid[] AS "ingredientIds",
               COALESCE(ARRAY(
-                SELECT fi.ingredient_id FROM food_ingredients fi
-                WHERE fi.food_version_id=fv.id ORDER BY fi.ingredient_id
-              ), '{}'::uuid[]) AS "ingredientIds",
-              COALESCE(ARRAY(
-                SELECT DISTINCT ia.allergen_code
-                FROM food_ingredients fi
-                JOIN ingredient_allergens ia ON ia.ingredient_id=fi.ingredient_id
-                WHERE fi.food_version_id=fv.id ORDER BY ia.allergen_code
+                SELECT fa.allergen_code
+                FROM food_allergens fa
+                WHERE fa.food_id = fv.food_id
+                ORDER BY fa.allergen_code
               ), '{}'::text[]) AS "allergenCodes",
-              (
-                NOT EXISTS(SELECT 1 FROM food_ingredients fi WHERE fi.food_version_id=fv.id)
-                OR EXISTS(
-                  SELECT 1 FROM food_ingredients fi
-                  JOIN ingredients i ON i.id=fi.ingredient_id
-                  WHERE fi.food_version_id=fv.id AND i.verification_status <> 'VERIFIED'
-                )
-              ) AS "hasUnverifiedIngredients"
+              false AS "hasUnverifiedIngredients"
        FROM food_versions fv
+       JOIN foods f ON f.id = fv.food_id
        WHERE fv.id = ANY($1::uuid[])`,
       [unique],
     );
@@ -620,9 +631,13 @@ export class UserNutritionService {
               sm.local_time::text AS "localTime",sm.original_meal_version_id AS "originalMealVersionId",
               sm.selected_meal_version_id AS "selectedMealVersionId",sm.selection_version AS "selectionVersion",
               sm.version,sm.status,sm.completed_at AS "completedAt",
-              mv.title,mv.section_id AS "sectionId",mv.meal_id AS "mealId"
+              mv.title,mv.section_id AS "sectionId",mv.meal_id AS "mealId",
+              mv.preparation_steps AS "preparationSteps",
+              mv.media_id AS "mediaId",
+              ma.storage_key AS "mediaStorageKey"
        FROM scheduled_meals sm
        JOIN meal_versions mv ON mv.id=sm.selected_meal_version_id
+       LEFT JOIN media_assets ma ON ma.id=mv.media_id AND ma.status='READY' AND NOT ma.library_archived
        WHERE sm.nutrition_day_id=$1
        ORDER BY sm.position`,
       [nutritionDayId],
@@ -716,9 +731,14 @@ export class UserNutritionService {
         )
       : [];
 
-    const foodMap = await this.loadFoodMetadataMap(manager, [
-      ...activeRows.map((i: { foodVersionId: string }) => i.foodVersionId),
-      ...templateRows.map((i: { foodVersionId: string }) => i.foodVersionId),
+    const [foodMap, imageUrlByKey] = await Promise.all([
+      this.loadFoodMetadataMap(manager, [
+        ...activeRows.map((i: { foodVersionId: string }) => i.foodVersionId),
+        ...templateRows.map((i: { foodVersionId: string }) => i.foodVersionId),
+      ]),
+      this.resolveImageUrls(
+        mealRows.map((m) => m.mediaStorageKey as string | null | undefined),
+      ),
     ]);
 
     const activeByMeal = new Map<string, Record<string, any>[]>();
@@ -757,6 +777,7 @@ export class UserNutritionService {
           foodId: food.foodId,
           foodVersionId: row.foodVersionId,
           foodTitle: food.foodTitle,
+          foodCategory: food.foodCategory,
           foodDescription: food.foodDescription,
           preparation: food.preparation,
           preparationState: food.preparationState,
@@ -796,6 +817,13 @@ export class UserNutritionService {
         mealId: mealRow.mealId,
         sectionId: mealRow.sectionId,
         title: mealRow.title,
+        preparationSteps: Array.isArray(mealRow.preparationSteps)
+          ? mealRow.preparationSteps
+          : [],
+        mediaId: mealRow.mediaId ?? null,
+        imageUrl: mealRow.mediaStorageKey
+          ? (imageUrlByKey.get(String(mealRow.mediaStorageKey)) ?? null)
+          : null,
         selectionVersion: mealRow.selectionVersion,
         version: mealRow.version,
         totals: {
@@ -825,12 +853,16 @@ export class UserNutritionService {
               sm.selected_meal_version_id AS "selectedMealVersionId",sm.selection_version AS "selectionVersion",
               sm.version,sm.status,sm.completed_at AS "completedAt",
               mv.title,mv.section_id AS "sectionId",mv.meal_id AS "mealId",
+              mv.preparation_steps AS "preparationSteps",
+              mv.media_id AS "mediaId",
+              ma.storage_key AS "mediaStorageKey",
               orig_mv.section_id AS "originalSectionId",
               (e.ended_at IS NULL) AS "enrollmentActive"
        FROM scheduled_meals sm
        JOIN nutrition_days nd ON nd.id=sm.nutrition_day_id
        JOIN program_enrollments e ON e.id=nd.enrollment_id
        JOIN meal_versions mv ON mv.id=sm.selected_meal_version_id
+       LEFT JOIN media_assets ma ON ma.id=mv.media_id AND ma.status='READY' AND NOT ma.library_archived
        JOIN meal_versions orig_mv ON orig_mv.id=sm.original_meal_version_id
        WHERE sm.id=$1 AND e.user_id=$2${forUpdate ? '\n       FOR UPDATE OF sm' : ''}`,
       [mealId, userId],
@@ -1053,6 +1085,7 @@ export class UserNutritionService {
         foodId: food.foodId,
         foodVersionId: member.foodVersionId,
         foodTitle: food.foodTitle,
+        foodCategory: food.foodCategory,
         foodDescription: food.foodDescription,
         preparation: food.preparation,
         preparationState: food.preparationState,
@@ -1183,13 +1216,17 @@ export class UserNutritionService {
               mv.id AS "mealVersionId",
               mv.version,
               mv.title,
-              mv.section_id AS "sectionId"
+              mv.section_id AS "sectionId",
+              mv.preparation_steps AS "preparationSteps",
+              mv.media_id AS "mediaId",
+              ma.storage_key AS "mediaStorageKey"
        FROM meals m
        JOIN LATERAL (
          SELECT * FROM meal_versions
          WHERE meal_id=m.id AND deleted_at IS NULL AND status='PUBLISHED'
          ORDER BY version DESC LIMIT 1
        ) mv ON true
+       LEFT JOIN media_assets ma ON ma.id=mv.media_id AND ma.status='READY' AND NOT ma.library_archived
        JOIN meal_sections ms ON ms.id=mv.section_id
        WHERE mv.section_id=$1
          AND mv.availability_status='AVAILABLE'
@@ -1246,10 +1283,17 @@ export class UserNutritionService {
       list.push(row);
       itemsByCandidate.set(row.mealVersionId, list);
     }
-    const foodMap = await this.loadFoodMetadataMap(
-      manager,
-      allRawItems.map((i: { foodVersionId: string }) => i.foodVersionId),
-    );
+    const [foodMap, imageUrlByKey] = await Promise.all([
+      this.loadFoodMetadataMap(
+        manager,
+        allRawItems.map((i: { foodVersionId: string }) => i.foodVersionId),
+      ),
+      this.resolveImageUrls(
+        candidateMeals.map(
+          (c: { mediaStorageKey?: string | null }) => c.mediaStorageKey,
+        ),
+      ),
+    ]);
     const results = [];
     for (const candidate of candidateMeals) {
       const rawItems = itemsByCandidate.get(candidate.mealVersionId) ?? [];
@@ -1296,6 +1340,7 @@ export class UserNutritionService {
           foodId: food.foodId,
           foodVersionId: row.foodVersionId,
           foodTitle: food.foodTitle,
+          foodCategory: food.foodCategory,
           foodDescription: food.foodDescription,
           preparation: food.preparation,
           preparationState: food.preparationState,
@@ -1313,6 +1358,13 @@ export class UserNutritionService {
         mealVersionId: candidate.mealVersionId,
         sectionId: candidate.sectionId,
         title: candidate.title,
+        preparationSteps: Array.isArray(candidate.preparationSteps)
+          ? candidate.preparationSteps
+          : [],
+        mediaId: candidate.mediaId ?? null,
+        imageUrl: candidate.mediaStorageKey
+          ? (imageUrlByKey.get(String(candidate.mediaStorageKey)) ?? null)
+          : null,
         totals: this.sumNutrients(hydratedItems),
         items: hydratedItems,
       });

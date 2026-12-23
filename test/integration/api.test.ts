@@ -1381,9 +1381,7 @@ describe('F03 content library', () => {
     expect(ingredientDetails.body.id).toBe(added.body.id);
     const content = {
       title: 'Fixture food',
-      preparation: 'Test only',
-      preparationState: 'RAW',
-      prepMinutes: 0,
+      category: 'PROTEIN',
       energyKcal100g: null,
       proteinG100g: null,
       carbohydrateG100g: null,
@@ -1394,14 +1392,26 @@ describe('F03 content library', () => {
         reference: 'test-only',
         licenseNotes: 'Test only',
       },
-      mediaId: null,
-      ingredients: [{ ingredientId: added.body.id, quantityG: 100 }],
+      allergenCodes: [],
+      dietaryTags: [],
     };
+    expect(
+      (
+        await api
+          .post(prefix + '/admin/foods')
+          .set(headers)
+          .send({
+            slug: 'invalid-food-allergen',
+            content: { ...content, allergenCodes: ['NOT_REAL'] },
+          })
+      ).status,
+    ).toBe(422);
     const food = await api
       .post(prefix + '/admin/foods')
       .set(headers)
       .send({ slug: 'fixture-food', content });
     expect(food.status, food.text).toBe(201);
+    expect(food.body.category).toBe('PROTEIN');
     expect(food.body.content.energyKcal100g).toBeNull();
     expect(
       (
@@ -1514,25 +1524,9 @@ it('creates and publishes an admin food section and a meal from published foods'
   const user = await register();
   const headers = bearer(user.accessToken);
   await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [user.user.id]);
-  const ingredient = await api
-    .post(prefix + '/admin/ingredients')
-    .set(headers)
-    .send({
-      slug: 'f08-fixture-ingredient',
-      content: {
-        title: 'F08 fixture ingredient',
-        description: 'Ingredient details',
-        dietaryTags: [],
-        allergenCodes: [],
-        verificationStatus: 'UNKNOWN',
-      },
-    });
   const foodContent = (title: string) => ({
     title,
-    description: 'Food display details',
-    preparation: 'Fixture preparation',
-    preparationState: 'COOKED',
-    prepMinutes: 0,
+    category: 'PROTEIN',
     energyKcal100g: 100,
     proteinG100g: 10,
     carbohydrateG100g: 10,
@@ -1543,13 +1537,16 @@ it('creates and publishes an admin food section and a meal from published foods'
       reference: 'Test fixture',
       licenseNotes: 'Test only',
     },
-    mediaId: null,
-    ingredients: [{ ingredientId: ingredient.body.id, quantityG: 100 }],
+    allergenCodes: [],
+    dietaryTags: [],
   });
   expect(
     (await api.get(prefix + '/references/foods').set(headers)).body
       .contentStatus,
   ).toBe('CATALOG_NOT_SEEDED');
+  const foodCategories = await api.get(prefix + '/references/food-categories');
+  expect(foodCategories.status).toBe(200);
+  expect(foodCategories.body.items).toHaveLength(8);
   const foodA = await api
     .post(prefix + '/admin/foods')
     .set(headers)
@@ -1574,13 +1571,15 @@ it('creates and publishes an admin food section and a meal from published foods'
       ).status,
     ).toBe(201);
   const display = await api
-    .get(prefix + '/references/foods?search=display%20details')
+    .get(prefix + '/references/foods?search=F08%20food&category=PROTEIN')
     .set(headers);
   expect(display.status).toBe(200);
   expect(display.body.items).toHaveLength(2);
+  expect(display.body.items[0].category).toBe('PROTEIN');
   expect(display.body.items[0]).toMatchObject({
     kind: 'FOOD',
-    description: 'Food display details',
+    description: null,
+    category: 'PROTEIN',
   });
   const section = await api
     .post(prefix + '/admin/food-sections')
@@ -1779,6 +1778,11 @@ it('creates and publishes an admin food section and a meal from published foods'
     .send({
       sectionId: mealSection.body.id,
       title: 'Fixture meal updated',
+      preparationSteps: [
+        'Season the protein lightly and cook through.',
+        'Serve warm alongside the remaining portioned items.',
+      ],
+      mediaId: null,
       items: [
         {
           memberId: sectionAfterEdit.body.versions[0].members[0].id,
@@ -1790,6 +1794,23 @@ it('creates and publishes an admin food section and a meal from published foods'
     .expect(200);
   expect(editedMealInPlace.body.version).toBe(1);
   expect(editedMealInPlace.body.status).toBe('PUBLISHED');
+  expect(editedMealInPlace.body.preparation_steps).toEqual([
+    'Season the protein lightly and cook through.',
+    'Serve warm alongside the remaining portioned items.',
+  ]);
+  const mealsList = await api
+    .get(prefix + '/admin/meals?search=f08-fixture-meal')
+    .set(headers)
+    .expect(200);
+  expect(mealsList.body.items[0]).toMatchObject({
+    id: meal.body.id,
+    preparation_steps: [
+      'Season the protein lightly and cook through.',
+      'Serve warm alongside the remaining portioned items.',
+    ],
+    media_id: null,
+    image_url: null,
+  });
 
   // Last-version food deletion checks user_disliked_foods (SOFT delete) and allows slug reuse via partial unique index
   const singleFood = await api
@@ -1875,24 +1896,9 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
         .send({})
     ).status,
   ).toBe(201);
-  const ingredient = await api
-    .post(prefix + '/admin/ingredients')
-    .set(headers)
-    .send({
-      slug: 'f04-fixture-ingredient',
-      content: {
-        title: 'F04 fixture ingredient',
-        dietaryTags: [],
-        allergenCodes: [],
-        verificationStatus: 'UNKNOWN',
-      },
-    });
   const foodContent = (title: string) => ({
     title,
-    description: 'Food display details',
-    preparation: 'Fixture preparation',
-    preparationState: 'COOKED',
-    prepMinutes: 0,
+    category: 'PROTEIN',
     energyKcal100g: 100,
     proteinG100g: 10,
     carbohydrateG100g: 10,
@@ -1903,8 +1909,8 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
       reference: 'Test fixture',
       licenseNotes: 'Test only',
     },
-    mediaId: null,
-    ingredients: [{ ingredientId: ingredient.body.id, quantityG: 100 }],
+    allergenCodes: [],
+    dietaryTags: [],
   });
   const foods = await Promise.all(
     ['one', 'two'].map((suffix) =>
@@ -2367,23 +2373,9 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
   const user = await register();
   const headers = bearer(user.accessToken);
   await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [user.user.id]);
-  const ing = await api
-    .post(prefix + '/admin/ingredients')
-    .set(headers)
-    .send({
-      slug: 'visibility-ingredient',
-      content: {
-        title: 'Visibility ingredient',
-        dietaryTags: [],
-        allergenCodes: [],
-        verificationStatus: 'UNKNOWN',
-      },
-    });
   const content = {
     title: 'Visibility draft',
-    preparation: 'Fixture only',
-    preparationState: 'RAW',
-    prepMinutes: 0,
+    category: 'CARBOHYDRATES',
     energyKcal100g: null,
     proteinG100g: null,
     carbohydrateG100g: null,
@@ -2394,8 +2386,8 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
       reference: 'Test only',
       licenseNotes: 'Test only',
     },
-    mediaId: null,
-    ingredients: [{ ingredientId: ing.body.id, quantityG: 100 }],
+    allergenCodes: ['WHEAT'],
+    dietaryTags: ['whole_grain'],
   };
   const made = await api
     .post(prefix + '/admin/foods')
@@ -2403,6 +2395,8 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
     .send({ slug: 'visibility-food', content });
   expect(made.status, made.text).toBe(201);
   expect(made.body.status).toBe('PUBLISHED');
+  expect(made.body.category).toBe('CARBOHYDRATES');
+  expect(made.body.allergen_codes).toEqual(['WHEAT']);
   expect(
     (
       await db.query(`SELECT name FROM available_food_references WHERE id=$1`, [
@@ -2416,7 +2410,12 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
         .patch(prefix + '/admin/foods/' + made.body.food_id)
         .set(headers)
         .send({
-          content: { ...content, title: 'Published fixture' },
+          content: {
+            ...content,
+            title: 'Published fixture',
+            category: 'LEGUMES',
+            allergenCodes: [],
+          },
         }),
     ),
   );
@@ -2436,12 +2435,16 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
       ])
     )[0].name,
   ).toBe('Published fixture');
-  // In-place recipe edits update food_ingredients directly on v1 without creating v2
-  const [ingRow] = await db.query(
-    `SELECT quantity_g::numeric AS quantity_g FROM food_ingredients WHERE food_version_id=$1`,
-    [made.body.id],
+  // In-place food edits update category and food_allergens directly without creating v2
+  const [foodRow] = await db.query(`SELECT category FROM foods WHERE id=$1`, [
+    made.body.food_id,
+  ]);
+  expect(foodRow.category).toBe('LEGUMES');
+  const allergenRows = await db.query(
+    `SELECT allergen_code FROM food_allergens WHERE food_id=$1`,
+    [made.body.food_id],
   );
-  expect(Number(ingRow.quantity_g)).toBe(100);
+  expect(allergenRows).toEqual([]);
   expect(
     (
       await api
@@ -2773,16 +2776,13 @@ it('preserves ingredient descriptions when omitted and clears them only with exp
     .send({ content: { ...withoutDescription, title: 'Renamed ingredient' } });
   expect(edited.status, edited.text).toBe(200);
   expect(edited.body.description).toBe(omitted);
+  // Public /references/foods excludes legacy INGREDIENT rows to prevent duplicates in onboarding
   const reference = await api
-    .get(prefix + '/references/foods?search=Keep%20these%20source')
+    .get(prefix + '/references/foods?search=Renamed%20ingredient')
     .set(headers);
-  expect(reference.body.items).toContainEqual(
-    expect.objectContaining({
-      id: created.body.id,
-      name: 'Renamed ingredient',
-      description: omitted,
-    }),
-  );
+  expect(
+    reference.body.items.some((r: { id: string }) => r.id === created.body.id),
+  ).toBe(false);
   const cleared = await api
     .patch(prefix + '/admin/ingredients/' + created.body.id)
     .set(headers)
@@ -4113,12 +4113,15 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
 
     // Breakfast is oats-yogurt-banana; the Greek yogurt item has MILK allergen -> isBlocked: true, but meal itself is not blocked!
     const breakfast = nutritionDay.body.meals[0];
+    expect(Array.isArray(breakfast.preparationSteps)).toBe(true);
+    expect(breakfast.preparationSteps.length).toBeGreaterThanOrEqual(2);
     const yogurtItem = breakfast.items.find(
       (i: { isBlocked: boolean }) => i.isBlocked,
     );
     expect(yogurtItem).toBeDefined();
-    expect(yogurtItem.foodTitle).toBe('Plain Nonfat Greek Yogurt');
-    expect(yogurtItem.foodDescription).toBeTruthy();
+    expect(yogurtItem.foodTitle).toBe('Nonfat Greek Yogurt');
+    expect(yogurtItem.foodCategory).toBe('DAIRY');
+    expect(yogurtItem.foodDescription).toBeNull();
     expect(yogurtItem.matchedAllergens).toEqual(['MILK']);
     expect(breakfast.status).toBe('PENDING');
 
@@ -4129,7 +4132,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(itemAlts.body.status).toBe('AVAILABLE');
     expect(itemAlts.body.items.length).toBeGreaterThan(0);
-    expect(itemAlts.body.items[0].foodDescription).toBeTruthy();
+    expect(itemAlts.body.items[0].foodCategory).toBeTruthy();
 
     // Swap the yogurt item with the first safe alternative
     const swappedMeal = await api
@@ -4150,7 +4153,10 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(mealAlts.body.status).toBe('AVAILABLE');
     expect(mealAlts.body.items.length).toBeGreaterThan(0);
-    expect(mealAlts.body.items[0].items[0].foodDescription).toBeTruthy();
+    expect(
+      mealAlts.body.items[0].preparationSteps.length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(mealAlts.body.items[0].items[0].foodCategory).toBeTruthy();
 
     // Swap whole breakfast meal before any item is completed
     const wholeSwapped = await api
@@ -5323,41 +5329,48 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(del2.body).toEqual({ removed: false });
   });
 
-  it('manages admin allergens with linked ingredients multi-select sync and soft deactivation', async () => {
+  it('manages admin allergens with linked foods multi-select sync and safe deletion', async () => {
     const admin = await register('allergens-admin@example.test');
     const headers = bearer(admin.accessToken);
     await db.query(`INSERT INTO user_roles VALUES($1,'ADMIN')`, [
       admin.user.id,
     ]);
 
-    const ingA = await api
-      .post(prefix + '/admin/ingredients')
+    const makeFoodBody = (title: string) => ({
+      title,
+      category: 'CARBOHYDRATES',
+      energyKcal100g: 360,
+      proteinG100g: 12,
+      carbohydrateG100g: 66,
+      fatG100g: 6,
+      fiberG100g: 10,
+      nutrientSource: {
+        title: 'Fixture',
+        reference: 'test-only',
+        licenseNotes: 'Test only',
+      },
+      allergenCodes: [],
+      dietaryTags: ['whole_grain'],
+    });
+
+    const foodA = await api
+      .post(prefix + '/admin/foods')
       .set(headers)
       .send({
         slug: 'allergen-test-oats',
-        content: {
-          title: 'Test Oats',
-          dietaryTags: ['CARBOHYDRATE'],
-          allergenCodes: [],
-          verificationStatus: 'VERIFIED',
-        },
+        content: makeFoodBody('Test Oats'),
       })
       .expect(201);
-    const ingB = await api
-      .post(prefix + '/admin/ingredients')
+    const foodB = await api
+      .post(prefix + '/admin/foods')
       .set(headers)
       .send({
         slug: 'allergen-test-barley',
-        content: {
-          title: 'Test Barley',
-          dietaryTags: ['CARBOHYDRATE'],
-          allergenCodes: [],
-          verificationStatus: 'VERIFIED',
-        },
+        content: makeFoodBody('Test Barley'),
       })
       .expect(201);
 
-    // Reject ingredient_ids on non-allergens lookup table
+    // Reject food_ids on non-allergens lookup table
     await api
       .post(prefix + '/admin/lookups/fitness-levels')
       .set(headers)
@@ -5365,11 +5378,11 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         code: 'PRO_LEVEL',
         label: 'Pro',
         display_order: 99,
-        ingredient_ids: [ingA.body.id],
+        food_ids: [foodA.body.food_id],
       })
       .expect(400);
 
-    // Create allergen with linked ingredient
+    // Create allergen with linked food
     const created = await api
       .post(prefix + '/admin/lookups/allergens')
       .set(headers)
@@ -5377,83 +5390,65 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         code: 'GLUTEN',
         label: 'Gluten',
         display_order: 50,
-        ingredient_ids: [ingA.body.id],
+        food_ids: [foodA.body.food_id],
       })
       .expect(201);
     expect(created.body.code).toBe('GLUTEN');
-    expect(created.body.ingredient_count).toBe(1);
-    expect(created.body.ingredient_ids).toEqual([ingA.body.id]);
+    expect(created.body.food_count).toBe(1);
+    expect(created.body.food_ids).toEqual([foodA.body.food_id]);
 
-    // Ingredient endpoint reflects the linked allergen immediately
-    const fetchedIngA = await api
-      .get(prefix + '/admin/ingredients/' + ingA.body.id)
+    // Food endpoint reflects the linked allergen immediately
+    const fetchedFoodA = await api
+      .get(prefix + '/admin/foods/' + foodA.body.food_id)
       .set(headers)
       .expect(200);
-    expect(fetchedIngA.body.allergen_codes).toContain('GLUTEN');
-    expect(fetchedIngA.body.metadata_version).toBe(2);
+    expect(fetchedFoodA.body.allergen_codes).toContain('GLUTEN');
+    expect(fetchedFoodA.body.category).toBe('CARBOHYDRATES');
 
-    // Update allergen: swap linked ingredients from ingA to ingB
+    // Update allergen: swap linked foods from foodA to foodB
     const updated = await api
       .patch(prefix + '/admin/lookups/allergens/GLUTEN')
       .set(headers)
       .send({
         label: 'Gluten Grains',
-        ingredient_ids: [ingB.body.id],
+        food_ids: [foodB.body.food_id],
       })
       .expect(200);
     expect(updated.body.label).toBe('Gluten Grains');
-    expect(updated.body.ingredient_ids).toEqual([ingB.body.id]);
-    expect(updated.body.ingredient_count).toBe(1);
+    expect(updated.body.food_ids).toEqual([foodB.body.food_id]);
+    expect(updated.body.food_count).toBe(1);
 
-    // Ingredient list exposes allergen display labels (not only codes) and defaults verification_status to VERIFIED
-    const ingListAfterLink = await api
-      .get(prefix + '/admin/ingredients?search=allergen-test-barley')
+    // Food list exposes allergen display labels & category filter
+    const foodListAfterLink = await api
+      .get(
+        prefix +
+          '/admin/foods?search=allergen-test-barley&category=CARBOHYDRATES',
+      )
       .set(headers)
       .expect(200);
-    expect(ingListAfterLink.body.items[0]).toMatchObject({
-      id: ingB.body.id,
-      verification_status: 'VERIFIED',
+    expect(foodListAfterLink.body.items[0]).toMatchObject({
+      id: foodB.body.food_id,
+      category: 'CARBOHYDRATES',
       allergen_codes: ['GLUTEN'],
       allergen_labels: ['Gluten Grains'],
     });
 
-    // Creating an ingredient without verificationStatus or description succeeds with VERIFIED default
-    const minimalIng = await api
-      .post(prefix + '/admin/ingredients')
-      .set(headers)
-      .send({
-        slug: 'minimal-olive-oil',
-        content: {
-          title: 'Olive Oil',
-          dietaryTags: ['vegan'],
-          allergenCodes: [],
-        },
-      })
-      .expect(201);
-    expect(minimalIng.body.verification_status).toBe('VERIFIED');
-    expect(minimalIng.body.description).toBeNull();
-    await api
-      .delete(prefix + '/admin/ingredients/' + minimalIng.body.id)
-      .set(headers)
-      .send({})
-      .expect(200);
-
-    // Deleting an allergen while still linked to an ingredient is blocked with 409 LOOKUP_VALUE_IN_USE
+    // Deleting an allergen while still linked to a food is blocked with 409 LOOKUP_VALUE_IN_USE
     const blockedAllergenDelete = await api
       .delete(prefix + '/admin/lookups/allergens/GLUTEN')
       .set(headers)
       .expect(409);
     expect(blockedAllergenDelete.body.code).toBe('LOOKUP_VALUE_IN_USE');
-    expect(blockedAllergenDelete.body.details.ingredientsCount).toBe(1);
+    expect(blockedAllergenDelete.body.details.foodsCount).toBe(1);
 
-    // Unlink all ingredients via PATCH with only ingredient_ids
+    // Unlink all foods via PATCH with only food_ids
     const cleared = await api
       .patch(prefix + '/admin/lookups/allergens/GLUTEN')
       .set(headers)
-      .send({ ingredient_ids: [] })
+      .send({ food_ids: [] })
       .expect(200);
-    expect(cleared.body.ingredient_count).toBe(0);
-    expect(cleared.body.ingredient_ids).toEqual([]);
+    expect(cleared.body.food_count).toBe(0);
+    expect(cleared.body.food_ids).toEqual([]);
 
     // Now hard-delete allergen -> permanently removed from both public and admin lists
     const deletedAllergen = await api
@@ -5475,19 +5470,22 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       adminList.body.items.some((a: { code: string }) => a.code === 'GLUTEN'),
     ).toBe(false);
 
-    // Deleting an unused ingredient permanently removes it
-    const deletedIng = await api
-      .delete(prefix + '/admin/ingredients/' + ingB.body.id)
+    // Deleting an unused food permanently removes it
+    const deletedFood = await api
+      .delete(
+        prefix + `/admin/foods/${foodB.body.food_id}/versions/${foodB.body.id}`,
+      )
       .set(headers)
       .send({})
       .expect(200);
-    expect(deletedIng.body).toEqual({
-      id: ingB.body.id,
+    expect(deletedFood.body).toMatchObject({
+      id: foodB.body.food_id,
       deleted: true,
+      deletedItem: true,
       deletionMode: 'HARD',
     });
     await api
-      .get(prefix + '/admin/ingredients/' + ingB.body.id)
+      .get(prefix + '/admin/foods/' + foodB.body.food_id)
       .set(headers)
       .expect(404);
   });

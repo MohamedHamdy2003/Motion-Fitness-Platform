@@ -60,7 +60,7 @@ export function routeToRealtimeTopics(
     return ['exercises', 'programs', 'analytics'];
   }
   if (path.startsWith('/api/v1/admin/media')) {
-    return ['videos', 'exercises', 'foods'];
+    return ['videos', 'exercises', 'meals'];
   }
   if (path.startsWith('/api/v1/admin/meals')) {
     return ['meals', 'programs', 'analytics'];
@@ -72,13 +72,13 @@ export function routeToRealtimeTopics(
     return ['food-sections', 'meals'];
   }
   if (path.startsWith('/api/v1/admin/foods')) {
-    return ['foods', 'food-sections', 'meals'];
+    return ['foods', 'allergens', 'food-sections', 'meals'];
   }
   if (path.startsWith('/api/v1/admin/ingredients')) {
     return ['ingredients', 'allergens'];
   }
   if (path.startsWith('/api/v1/admin/lookups/allergens')) {
-    return ['allergens', 'ingredients'];
+    return ['allergens', 'foods'];
   }
   if (path.startsWith('/api/v1/admin/users')) {
     return ['users', 'analytics'];
