@@ -5,6 +5,10 @@ import {
   CURATED_MEAL_PREPARATION_STEPS,
   inferFoodCategoryFromLegacy,
 } from '../../../modules/content/food-categories';
+import {
+  resolveCanonicalExchangeGroupSlug,
+  syncSixCanonicalFoodExchangeGroups,
+} from '../../../modules/content/food-exchange-groups';
 import { foodDisplay } from '../../../modules/content/food-display';
 import { syncCanonicalMealSectionsAndMeals } from '../../../modules/content/meal-sections';
 import { query } from '../query';
@@ -1352,147 +1356,151 @@ export async function syncCuratedCatalogExpansion(
     foodVersionIdBySlug.set(food.slug, foodVerId);
   }
 
-  // 5. Ensure Healthy Fats exchange group & publish expanded exchange group versions
-  const groupConfigs: readonly {
-    slug:
-      | 'protein-options'
-      | 'carbohydrate-options'
-      | 'vegetable-options'
-      | 'healthy-fat-options';
-    title: string;
-  }[] = [
-    { slug: 'protein-options', title: 'Protein Exchange Options' },
-    { slug: 'carbohydrate-options', title: 'Carbohydrate & Fruit Options' },
-    { slug: 'vegetable-options', title: 'Vegetable & Greens Options' },
-    { slug: 'healthy-fat-options', title: 'Healthy Fat Options' },
-  ];
+  // 5 & 6. Ensure exchange groups & canonical meal sections
+  if (isUnifiedFoods) {
+    await syncCanonicalMealSectionsAndMeals(runner);
+    await syncSixCanonicalFoodExchangeGroups(runner);
+  } else {
+    const groupConfigs: readonly {
+      slug:
+        | 'protein-options'
+        | 'carbohydrate-options'
+        | 'vegetable-options'
+        | 'healthy-fat-options';
+      title: string;
+    }[] = [
+      { slug: 'protein-options', title: 'Protein Exchange Options' },
+      { slug: 'carbohydrate-options', title: 'Carbohydrate & Fruit Options' },
+      { slug: 'vegetable-options', title: 'Vegetable & Greens Options' },
+      { slug: 'healthy-fat-options', title: 'Healthy Fat Options' },
+    ];
 
-  for (const cfg of groupConfigs) {
-    const newFoodsForGroup = CURATED_ADDITIONAL_FOODS.filter(
-      (f) => f.exchangeGroupSlug === cfg.slug,
-    );
-    if (!newFoodsForGroup.length) continue;
+    for (const cfg of groupConfigs) {
+      const newFoodsForGroup = CURATED_ADDITIONAL_FOODS.filter(
+        (f) => f.exchangeGroupSlug === cfg.slug,
+      );
+      if (!newFoodsForGroup.length) continue;
 
-    let [group] = await exec(
-      `SELECT id FROM food_exchange_groups WHERE slug = $1 AND deleted_at IS NULL LIMIT 1`,
-      [cfg.slug],
-    );
+      let [group] = await exec(
+        `SELECT id FROM food_exchange_groups WHERE slug = $1 AND deleted_at IS NULL LIMIT 1`,
+        [cfg.slug],
+      );
 
-    if (!group) {
-      if (cfg.slug !== 'healthy-fat-options') {
-        // Base food exchange group has not been seeded yet; skip until seed runs.
+      if (!group) {
+        if (cfg.slug !== 'healthy-fat-options') {
+          // Base food exchange group has not been seeded yet; skip until seed runs.
+          continue;
+        }
+        const groupId = stableUuid(`motion-curated-food-group:${cfg.slug}`);
+        await exec(
+          `INSERT INTO food_exchange_groups(id, slug) VALUES($1, $2) ON CONFLICT (id) DO NOTHING`,
+          [groupId, cfg.slug],
+        );
+        group = { id: groupId };
+      }
+
+      const [latestVer] = await exec(
+        `SELECT id, version, title, status
+         FROM food_exchange_group_versions
+         WHERE group_id = $1 AND deleted_at IS NULL
+         ORDER BY version DESC LIMIT 1`,
+        [group.id],
+      );
+
+      const existingMembers: Array<{
+        food_version_id: string;
+        portion_g_per_unit: string | number;
+        display_portion: string;
+      }> = latestVer
+        ? await exec(
+            `SELECT food_version_id, portion_g_per_unit, display_portion
+             FROM food_exchange_members
+             WHERE group_version_id = $1`,
+            [latestVer.id],
+          )
+        : [];
+
+      const existingFoodVersionIds = new Set(
+        existingMembers.map((m) => m.food_version_id),
+      );
+      const missingFoods = newFoodsForGroup.filter((f) => {
+        const fvId = foodVersionIdBySlug.get(f.slug);
+        return fvId && !existingFoodVersionIds.has(fvId);
+      });
+      if (!missingFoods.length) continue;
+
+      if (latestVer && latestVer.status === 'DRAFT') {
+        for (const f of missingFoods) {
+          const fvId = foodVersionIdBySlug.get(f.slug)!;
+          const memberId = stableUuid(
+            `motion-curated-member:${cfg.slug}:v${latestVer.version}:${f.slug}`,
+          );
+          await exec(
+            `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
+             VALUES($1, $2, $3, $4, $5)
+             ON CONFLICT DO NOTHING`,
+            [memberId, latestVer.id, fvId, f.portionGPerUnit, f.displayPortion],
+          );
+        }
+        await exec(
+          `UPDATE food_exchange_group_versions SET status = 'PUBLISHED' WHERE id = $1 AND status = 'DRAFT'`,
+          [latestVer.id],
+        );
         continue;
       }
-      const groupId = stableUuid(`motion-curated-food-group:${cfg.slug}`);
-      await exec(
-        `INSERT INTO food_exchange_groups(id, slug) VALUES($1, $2) ON CONFLICT (id) DO NOTHING`,
-        [groupId, cfg.slug],
+
+      const nextVersion = latestVer ? Number(latestVer.version) + 1 : 1;
+      const nextVersionId = stableUuid(
+        `motion-curated-food-group-ver:${cfg.slug}:v${nextVersion}`,
       );
-      group = { id: groupId };
-    }
+      await exec(
+        `INSERT INTO food_exchange_group_versions(id, group_id, version, title, status)
+         VALUES($1, $2, $3, $4, 'DRAFT')
+         ON CONFLICT (id) DO NOTHING`,
+        [nextVersionId, group.id, nextVersion, cfg.title],
+      );
 
-    const [latestVer] = await exec(
-      `SELECT id, version, title, status
-       FROM food_exchange_group_versions
-       WHERE group_id = $1 AND deleted_at IS NULL
-       ORDER BY version DESC LIMIT 1`,
-      [group.id],
-    );
-
-    const existingMembers: Array<{
-      food_version_id: string;
-      portion_g_per_unit: string | number;
-      display_portion: string;
-    }> = latestVer
-      ? await exec(
-          `SELECT food_version_id, portion_g_per_unit, display_portion
-           FROM food_exchange_members
-           WHERE group_version_id = $1`,
-          [latestVer.id],
-        )
-      : [];
-
-    const existingFoodVersionIds = new Set(
-      existingMembers.map((m) => m.food_version_id),
-    );
-    const missingFoods = newFoodsForGroup.filter((f) => {
-      const fvId = foodVersionIdBySlug.get(f.slug);
-      return fvId && !existingFoodVersionIds.has(fvId);
-    });
-    if (!missingFoods.length) continue;
-
-    if (latestVer && latestVer.status === 'DRAFT') {
-      for (const f of missingFoods) {
-        const fvId = foodVersionIdBySlug.get(f.slug)!;
+      // Carry over all existing members from previous version
+      for (const prev of existingMembers) {
         const memberId = stableUuid(
-          `motion-curated-member:${cfg.slug}:v${latestVer.version}:${f.slug}`,
+          `motion-curated-member:${cfg.slug}:v${nextVersion}:prev:${prev.food_version_id}`,
         );
         await exec(
           `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
            VALUES($1, $2, $3, $4, $5)
            ON CONFLICT DO NOTHING`,
-          [memberId, latestVer.id, fvId, f.portionGPerUnit, f.displayPortion],
+          [
+            memberId,
+            nextVersionId,
+            prev.food_version_id,
+            prev.portion_g_per_unit,
+            prev.display_portion,
+          ],
         );
       }
+
+      // Add the newly curated foods
+      for (const f of missingFoods) {
+        const fvId = foodVersionIdBySlug.get(f.slug)!;
+        const memberId = stableUuid(
+          `motion-curated-member:${cfg.slug}:v${nextVersion}:${f.slug}`,
+        );
+        await exec(
+          `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
+           VALUES($1, $2, $3, $4, $5)
+           ON CONFLICT DO NOTHING`,
+          [memberId, nextVersionId, fvId, f.portionGPerUnit, f.displayPortion],
+        );
+      }
+
       await exec(
         `UPDATE food_exchange_group_versions SET status = 'PUBLISHED' WHERE id = $1 AND status = 'DRAFT'`,
-        [latestVer.id],
-      );
-      continue;
-    }
-
-    const nextVersion = latestVer ? Number(latestVer.version) + 1 : 1;
-    const nextVersionId = stableUuid(
-      `motion-curated-food-group-ver:${cfg.slug}:v${nextVersion}`,
-    );
-    await exec(
-      `INSERT INTO food_exchange_group_versions(id, group_id, version, title, status)
-       VALUES($1, $2, $3, $4, 'DRAFT')
-       ON CONFLICT (id) DO NOTHING`,
-      [nextVersionId, group.id, nextVersion, cfg.title],
-    );
-
-    // Carry over all existing members from previous version
-    for (const prev of existingMembers) {
-      const memberId = stableUuid(
-        `motion-curated-member:${cfg.slug}:v${nextVersion}:prev:${prev.food_version_id}`,
-      );
-      await exec(
-        `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
-         VALUES($1, $2, $3, $4, $5)
-         ON CONFLICT DO NOTHING`,
-        [
-          memberId,
-          nextVersionId,
-          prev.food_version_id,
-          prev.portion_g_per_unit,
-          prev.display_portion,
-        ],
+        [nextVersionId],
       );
     }
 
-    // Add the newly curated foods
-    for (const f of missingFoods) {
-      const fvId = foodVersionIdBySlug.get(f.slug)!;
-      const memberId = stableUuid(
-        `motion-curated-member:${cfg.slug}:v${nextVersion}:${f.slug}`,
-      );
-      await exec(
-        `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
-         VALUES($1, $2, $3, $4, $5)
-         ON CONFLICT DO NOTHING`,
-        [memberId, nextVersionId, fvId, f.portionGPerUnit, f.displayPortion],
-      );
-    }
-
-    await exec(
-      `UPDATE food_exchange_group_versions SET status = 'PUBLISHED' WHERE id = $1 AND status = 'DRAFT'`,
-      [nextVersionId],
-    );
+    await syncCanonicalMealSectionsAndMeals(runner);
   }
-
-  // 6. Ensure canonical meal sections & base extra meals exist first
-  await syncCanonicalMealSectionsAndMeals(runner);
 
   const sectionRows = await exec(
     `SELECT id, slug FROM meal_sections WHERE NOT archived`,
@@ -1521,6 +1529,9 @@ export async function syncCuratedCatalogExpansion(
 
     for (let position = 0; position < meal.items.length; position++) {
       const item = meal.items[position];
+      const effectiveGroupSlug = isUnifiedFoods
+        ? resolveCanonicalExchangeGroupSlug(item.foodSlug, item.foodSectionSlug)
+        : item.foodSectionSlug;
       const [member] = await exec(
         `SELECT fem.id
          FROM food_exchange_members fem
@@ -1530,6 +1541,7 @@ export async function syncCuratedCatalogExpansion(
          JOIN foods f ON f.id = fv.food_id
          WHERE f.slug = $1
            AND g.slug = $2
+           AND (to_jsonb(fem)->>'deleted_at') IS NULL
            AND f.deleted_at IS NULL
            AND NOT f.archived
            AND g.deleted_at IS NULL
@@ -1540,7 +1552,7 @@ export async function syncCuratedCatalogExpansion(
            AND gv.status = 'PUBLISHED'
          ORDER BY gv.version DESC, fv.version DESC
          LIMIT 1`,
-        [item.foodSlug, item.foodSectionSlug],
+        [item.foodSlug, effectiveGroupSlug],
       );
       if (!member?.id) {
         ready = false;

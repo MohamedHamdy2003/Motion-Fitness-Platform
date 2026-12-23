@@ -1,6 +1,7 @@
 import { EntityManager } from 'typeorm';
 import { query } from '../../infrastructure/database/query';
 import { CURATED_MEAL_PREPARATION_STEPS } from './food-categories';
+import { resolveCanonicalExchangeGroupSlug } from './food-exchange-groups';
 
 export const MAIN_MEAL_TYPES = ['BREAKFAST', 'LUNCH', 'DINNER'] as const;
 export const FLEXIBLE_MEAL_TYPES = [
@@ -361,6 +362,10 @@ export async function syncCanonicalMealSectionsAndMeals(
     }[] = [];
     let ready = true;
     for (const item of meal.items) {
+      const preferredGroupSlug = resolveCanonicalExchangeGroupSlug(
+        item.foodSlug,
+        item.foodSectionSlug,
+      );
       const [member] = await exec(
         `SELECT fem.id
          FROM food_exchange_members fem
@@ -369,15 +374,15 @@ export async function syncCanonicalMealSectionsAndMeals(
          JOIN food_versions fv ON fv.id = fem.food_version_id
          JOIN foods f ON f.id = fv.food_id
          WHERE f.slug = $1
-           AND g.slug = $2
+           AND g.slug IN ($2, $3)
            AND (to_jsonb(fem)->>'deleted_at') IS NULL
            AND f.deleted_at IS NULL
            AND g.deleted_at IS NULL
            AND fv.deleted_at IS NULL
            AND gv.deleted_at IS NULL
-         ORDER BY gv.version DESC, fv.version DESC
+         ORDER BY (g.slug = $2) DESC, gv.version DESC, fv.version DESC
          LIMIT 1`,
-        [item.foodSlug, item.foodSectionSlug],
+        [item.foodSlug, preferredGroupSlug, item.foodSectionSlug],
       );
       if (!member?.id) {
         ready = false;
