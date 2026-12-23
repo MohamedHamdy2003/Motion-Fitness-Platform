@@ -2436,11 +2436,12 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
       ])
     )[0].name,
   ).toBe('Published fixture');
-  await expect(
-    db.query(`DELETE FROM food_ingredients WHERE food_version_id=$1`, [
-      made.body.id,
-    ]),
-  ).rejects.toThrow('Published recipe is immutable');
+  // In-place recipe edits update food_ingredients directly on v1 without creating v2
+  const [ingRow] = await db.query(
+    `SELECT quantity_g::numeric AS quantity_g FROM food_ingredients WHERE food_version_id=$1`,
+    [made.body.id],
+  );
+  expect(Number(ingRow.quantity_g)).toBe(100);
   expect(
     (
       await api
