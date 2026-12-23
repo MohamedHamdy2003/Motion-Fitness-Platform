@@ -267,7 +267,23 @@ const columns = {
       value: (item) => (item.content?.mediaId ? 'مرتبط بفيديو' : 'بدون فيديو'),
     },
   ],
-  meals: [{ label: 'الإصدار', value: (item) => <VersionCell item={item} /> }],
+  meals: [
+    {
+      label: 'القسم',
+      value: (item) => item.section_title || '—',
+    },
+    {
+      label: 'العناصر',
+      value: (item) =>
+        formatCountAr(
+          item.item_count ?? 0,
+          'عنصر',
+          'عنصران',
+          'عناصر',
+          'عنصراً',
+        ),
+    },
+  ],
   'food-sections': [
     {
       label: 'عدد البدائل',
@@ -280,7 +296,6 @@ const columns = {
           'طعاماً',
         ),
     },
-    { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
   foods: [
     {
@@ -297,7 +312,6 @@ const columns = {
           ? `${item.content.proteinG100g} جم`
           : '—',
     },
-    { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
   ingredients: [
     {
@@ -1403,13 +1417,7 @@ function LibraryPage({
   ]);
 
   const statusFilters =
-    section.key === 'ingredients' ||
-    section.key === 'foods' ||
-    section.key === 'exercises'
-      ? []
-      : section.key === 'food-sections' || section.key === 'meals'
-        ? ['DRAFT', 'PUBLISHED']
-        : ['DRAFT', 'PUBLISHED', 'ARCHIVED'];
+    section.key === 'programs' ? ['DRAFT', 'PUBLISHED', 'ARCHIVED'] : [];
 
   const exerciseCoveragePercent =
     section.key === 'exercises' && summary?.totalActive > 0

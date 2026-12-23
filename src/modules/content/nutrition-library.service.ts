@@ -67,13 +67,14 @@ export class NutritionLibraryService {
       query(
         this.db,
         `SELECT g.*,v.id AS version_id,v.version,v.revision,v.title,v.status,
-                (SELECT count(*)::integer FROM food_exchange_members m WHERE m.group_version_id=v.id) AS member_count,
+                (SELECT count(*)::integer FROM food_exchange_members m WHERE m.group_version_id=v.id AND m.deleted_at IS NULL) AS member_count,
                 (SELECT count(*)::integer FROM food_exchange_group_versions vv WHERE vv.group_id=g.id AND vv.deleted_at IS NULL) AS version_count,
                 (SELECT count(*)::integer FROM food_exchange_group_versions vv WHERE vv.group_id=g.id AND vv.deleted_at IS NULL AND vv.version < COALESCE((SELECT max(vp.version) FROM food_exchange_group_versions vp WHERE vp.group_id=g.id AND vp.deleted_at IS NULL AND vp.status='PUBLISHED'), 0)) AS superseded_version_count,
                 (SELECT count(DISTINCT cur.food_id)::integer
                  FROM food_exchange_members fm
                  JOIN food_versions cur ON cur.id = fm.food_version_id
                  WHERE fm.group_version_id = v.id
+                   AND fm.deleted_at IS NULL
                    AND EXISTS (
                      SELECT 1 FROM food_versions newer
                      JOIN foods nf ON nf.id = newer.food_id
@@ -140,7 +141,7 @@ export class NutritionLibraryService {
            ORDER BY (status = 'PUBLISHED') DESC, version DESC
            LIMIT 1
          ) v ON true
-         JOIN food_exchange_members m ON m.group_version_id = v.id
+         JOIN food_exchange_members m ON m.group_version_id = v.id AND m.deleted_at IS NULL
          JOIN food_versions f ON f.id = m.food_version_id AND f.deleted_at IS NULL
          JOIN foods food ON food.id = f.food_id AND food.deleted_at IS NULL
          ${whereClause}`;
@@ -203,6 +204,7 @@ export class NutritionLibraryService {
          FROM food_exchange_members m
          JOIN food_versions f ON f.id=m.food_version_id
          WHERE m.group_version_id = ANY($1::uuid[])
+           AND m.deleted_at IS NULL
          ORDER BY f.content->>'title'`,
         [versionIds],
       ),
@@ -233,6 +235,9 @@ export class NutritionLibraryService {
 
   createFoodSection(slug: string, title: string, members: MemberInput[]) {
     return this.db.transaction(async (m) => {
+      if (members.length < 2) {
+        throw new ApiError('FOOD_SECTION_NEEDS_ALTERNATIVES', 422);
+      }
       const id = randomUUID();
       const versionId = randomUUID();
       await query(
@@ -242,10 +247,10 @@ export class NutritionLibraryService {
       );
       await query(
         m,
-        `INSERT INTO food_exchange_group_versions(id,group_id,version,title) VALUES($1,$2,1,$3)`,
+        `INSERT INTO food_exchange_group_versions(id,group_id,version,title,status) VALUES($1,$2,1,$3,'PUBLISHED')`,
         [versionId, id, title],
       );
-      await this.insertFoodMembers(m, versionId, members);
+      await this.insertFoodMembers(m, versionId, members, true);
       return (
         await query(
           m,
@@ -258,6 +263,9 @@ export class NutritionLibraryService {
 
   reviseFoodSection(id: string, title: string, members: MemberInput[]) {
     return this.db.transaction(async (m) => {
+      if (members.length < 2) {
+        throw new ApiError('FOOD_SECTION_NEEDS_ALTERNATIVES', 422);
+      }
       const [group] = await query(
         m,
         `SELECT * FROM food_exchange_groups WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
@@ -271,43 +279,11 @@ export class NutritionLibraryService {
         [id],
       );
       if (!current) throw new ApiError('NOT_FOUND', 404);
-      if (current.status === 'PUBLISHED') {
-        const [maxRow] = await query(
-          m,
-          `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM food_exchange_group_versions WHERE group_id=$1`,
-          [id],
-        );
-        const versionId = randomUUID();
-        await query(
-          m,
-          `INSERT INTO food_exchange_group_versions(id,group_id,version,revision,title) VALUES($1,$2,$3,$4,$5)`,
-          [
-            versionId,
-            id,
-            Number(maxRow?.max_version ?? current.version) + 1,
-            current.revision + 1,
-            title,
-          ],
-        );
-        await this.insertFoodMembers(m, versionId, members);
-        return (
-          await query(
-            m,
-            `SELECT * FROM food_exchange_group_versions WHERE id=$1`,
-            [versionId],
-          )
-        )[0];
-      }
-      await query(
-        m,
-        `DELETE FROM food_exchange_members WHERE group_version_id=$1`,
-        [current.id],
-      );
-      await this.insertFoodMembers(m, current.id, members);
+      await this.syncFoodMembersInPlace(m, current.id, members);
       return (
         await query(
           m,
-          `UPDATE food_exchange_group_versions SET title=$2,revision=revision+1 WHERE id=$1 RETURNING *`,
+          `UPDATE food_exchange_group_versions SET title=$2,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
           [current.id, title],
         )
       )[0];
@@ -484,11 +460,13 @@ export class NutritionLibraryService {
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
-      if (version.status !== 'DRAFT')
+      if (version.status !== 'DRAFT') {
+        if (version.status === 'PUBLISHED') return version;
         throw new ApiError('ALREADY_PUBLISHED', 409);
+      }
       const members = await query(
         m,
-        `SELECT m.food_version_id,f.status,f.food_id,f.deleted_at AS food_version_deleted,food.archived,food.deleted_at AS food_deleted FROM food_exchange_members m JOIN food_versions f ON f.id=m.food_version_id JOIN foods food ON food.id=f.food_id WHERE m.group_version_id=$1 FOR SHARE OF f,food`,
+        `SELECT m.food_version_id,f.status,f.food_id,f.deleted_at AS food_version_deleted,food.archived,food.deleted_at AS food_deleted FROM food_exchange_members m JOIN food_versions f ON f.id=m.food_version_id JOIN foods food ON food.id=f.food_id WHERE m.group_version_id=$1 AND m.deleted_at IS NULL FOR SHARE OF f,food`,
         [version.id],
       );
       if (members.length < 2)
@@ -692,6 +670,8 @@ export class NutritionLibraryService {
       query(
         this.db,
         `SELECT m.*,v.id AS version_id,v.version,v.revision,v.section_id,v.title,v.status,v.availability_status,
+                (SELECT sec.title FROM meal_sections sec WHERE sec.id=v.section_id) AS section_title,
+                (SELECT count(*)::integer FROM meal_items mi WHERE mi.meal_version_id=v.id) AS item_count,
                 (SELECT count(*)::integer FROM meal_versions vv WHERE vv.meal_id=m.id AND vv.deleted_at IS NULL) AS version_count,
                 (SELECT count(*)::integer FROM meal_versions vv WHERE vv.meal_id=m.id AND vv.deleted_at IS NULL AND vv.version < COALESCE((SELECT max(vp.version) FROM meal_versions vp WHERE vp.meal_id=m.id AND vp.deleted_at IS NULL AND vp.status='PUBLISHED'), 0)) AS superseded_version_count,
                 (
@@ -828,12 +808,12 @@ export class NutritionLibraryService {
           throw new ApiError('MEAL_ITEM_POSITION_EXISTS', 409);
         throw error;
       }
-      if (!version.createdFromPublished)
-        await query(
-          m,
-          `UPDATE meal_versions SET revision=revision+1 WHERE id=$1`,
-          [version.id],
-        );
+      await query(
+        m,
+        `UPDATE meal_versions SET status='PUBLISHED',revision=revision+1 WHERE id=$1`,
+        [version.id],
+      );
+      await this.syncPendingScheduledMealsForMealVersion(m, version.id);
       const [updated] = await query(
         m,
         `SELECT * FROM meal_versions WHERE id=$1`,
@@ -875,12 +855,12 @@ export class NutritionLibraryService {
           throw new ApiError('MEAL_ITEM_POSITION_EXISTS', 409);
         throw error;
       }
-      if (!version.createdFromPublished)
-        await query(
-          m,
-          `UPDATE meal_versions SET revision=revision+1 WHERE id=$1`,
-          [version.id],
-        );
+      await query(
+        m,
+        `UPDATE meal_versions SET status='PUBLISHED',revision=revision+1 WHERE id=$1`,
+        [version.id],
+      );
+      await this.syncPendingScheduledMealsForMealVersion(m, version.id);
       const [updated] = await query(
         m,
         `SELECT * FROM meal_versions WHERE id=$1`,
@@ -893,18 +873,30 @@ export class NutritionLibraryService {
   deleteMealItem(mealId: string, position: number) {
     return this.db.transaction(async (m) => {
       const version = await this.prepareMealItemEdit(m, mealId);
+      const [countRow] = await query(
+        m,
+        `SELECT count(*)::int AS count FROM meal_items WHERE meal_version_id=$1`,
+        [version.id],
+      );
+      if (Number(countRow?.count ?? 0) <= 1) {
+        throw new ApiError(
+          'MEAL_NEEDS_ITEMS',
+          422,
+          'A meal must contain at least one item.',
+        );
+      }
       const result = await query(
         m,
         `DELETE FROM meal_items WHERE meal_version_id=$1 AND position=$2 RETURNING position`,
         [version.id, position],
       );
       if (!result.length) throw new ApiError('NOT_FOUND', 404);
-      if (!version.createdFromPublished)
-        await query(
-          m,
-          `UPDATE meal_versions SET revision=revision+1 WHERE id=$1`,
-          [version.id],
-        );
+      await query(
+        m,
+        `UPDATE meal_versions SET status='PUBLISHED',revision=revision+1 WHERE id=$1`,
+        [version.id],
+      );
+      await this.syncPendingScheduledMealsForMealVersion(m, version.id);
       const [updated] = await query(
         m,
         `SELECT * FROM meal_versions WHERE id=$1`,
@@ -928,34 +920,7 @@ export class NutritionLibraryService {
       [mealId],
     );
     if (!current) throw new ApiError('NOT_FOUND', 404);
-    if (current.status !== 'PUBLISHED')
-      return { ...current, createdFromPublished: false };
-
-    const [maxRow] = await query(
-      m,
-      `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM meal_versions WHERE meal_id=$1`,
-      [mealId],
-    );
-    const id = randomUUID();
-    const [draft] = await query(
-      m,
-      `INSERT INTO meal_versions(id,meal_id,version,revision,section_id,title,availability_status) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [
-        id,
-        mealId,
-        Number(maxRow?.max_version ?? current.version) + 1,
-        current.revision + 1,
-        current.section_id,
-        current.title,
-        current.availability_status,
-      ],
-    );
-    await query(
-      m,
-      `INSERT INTO meal_items(meal_version_id,default_exchange_member_id,exchange_units,position) SELECT $1,default_exchange_member_id,exchange_units,position FROM meal_items WHERE meal_version_id=$2`,
-      [id, current.id],
-    );
-    return { ...draft, createdFromPublished: true };
+    return { ...current, createdFromPublished: false };
   }
 
   private async assertMealMemberExists(m: EntityManager, memberId: string) {
@@ -967,7 +932,7 @@ export class NutritionLibraryService {
        JOIN food_exchange_groups g ON g.id = gv.group_id AND NOT g.archived AND g.deleted_at IS NULL
        JOIN food_versions fv ON fv.id = fm.food_version_id AND fv.deleted_at IS NULL
        JOIN foods f ON f.id = fv.food_id AND NOT f.archived AND f.deleted_at IS NULL
-       WHERE fm.id = $1
+       WHERE fm.id = $1 AND fm.deleted_at IS NULL
        FOR SHARE OF gv, g, fv, f`,
       [memberId],
     );
@@ -1035,10 +1000,10 @@ export class NutritionLibraryService {
       await query(m, `INSERT INTO meals(id,slug) VALUES($1,$2)`, [id, slug]);
       await query(
         m,
-        `INSERT INTO meal_versions(id,meal_id,version,section_id,title) VALUES($1,$2,1,$3,$4)`,
+        `INSERT INTO meal_versions(id,meal_id,version,section_id,title,status) VALUES($1,$2,1,$3,$4,'PUBLISHED')`,
         [versionId, id, sectionId, title],
       );
-      await this.insertMealItems(m, versionId, items);
+      await this.insertMealItems(m, versionId, items, true);
       return (
         await query(
           m,
@@ -1081,41 +1046,17 @@ export class NutritionLibraryService {
         [id],
       );
       if (!current) throw new ApiError('NOT_FOUND', 404);
-      if (current.status === 'PUBLISHED') {
-        const [maxRow] = await query(
-          m,
-          `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM meal_versions WHERE meal_id=$1`,
-          [id],
-        );
-        const versionId = randomUUID();
-        await query(
-          m,
-          `INSERT INTO meal_versions(id,meal_id,version,revision,section_id,title) VALUES($1,$2,$3,$4,$5,$6)`,
-          [
-            versionId,
-            id,
-            Number(maxRow?.max_version ?? current.version) + 1,
-            current.revision + 1,
-            sectionId,
-            title,
-          ],
-        );
-        await this.insertMealItems(m, versionId, items);
-        return (
-          await query(m, `SELECT * FROM meal_versions WHERE id=$1`, [versionId])
-        )[0];
-      }
       await query(m, `DELETE FROM meal_items WHERE meal_version_id=$1`, [
         current.id,
       ]);
-      await this.insertMealItems(m, current.id, items);
-      return (
-        await query(
-          m,
-          `UPDATE meal_versions SET section_id=$2,title=$3,revision=revision+1 WHERE id=$1 RETURNING *`,
-          [current.id, sectionId, title],
-        )
-      )[0];
+      await this.insertMealItems(m, current.id, items, true);
+      const [updated] = await query(
+        m,
+        `UPDATE meal_versions SET section_id=$2,title=$3,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
+        [current.id, sectionId, title],
+      );
+      await this.syncPendingScheduledMealsForMealVersion(m, current.id);
+      return updated;
     });
   }
 
@@ -1279,8 +1220,10 @@ export class NutritionLibraryService {
         [id],
       );
       if (!version) throw new ApiError('NOT_FOUND', 404);
-      if (version.status !== 'DRAFT')
+      if (version.status !== 'DRAFT') {
+        if (version.status === 'PUBLISHED') return version;
         throw new ApiError('ALREADY_PUBLISHED', 409);
+      }
       const items = await query(
         m,
         `SELECT i.default_exchange_member_id,m.group_version_id,g.status AS section_status,g.deleted_at AS section_version_deleted,f.status AS food_status,f.deleted_at AS food_version_deleted,fg.archived AS food_section_archived,fg.deleted_at AS food_section_deleted,food.archived AS food_archived,food.deleted_at AS food_deleted FROM meal_items i JOIN food_exchange_members m ON m.id=i.default_exchange_member_id JOIN food_exchange_group_versions g ON g.id=m.group_version_id JOIN food_exchange_groups fg ON fg.id=g.group_id JOIN food_versions f ON f.id=m.food_version_id JOIN foods food ON food.id=f.food_id WHERE i.meal_version_id=$1 FOR SHARE OF g,f,fg,food`,
@@ -1321,19 +1264,275 @@ export class NutritionLibraryService {
     });
   }
 
+  private async syncFoodMembersInPlace(
+    m: EntityManager,
+    versionId: string,
+    members: MemberInput[],
+  ) {
+    const foodIds = [...new Set(members.map((member) => member.foodVersionId))];
+    const existingFoods = await query(
+      m,
+      `SELECT fv.id, fv.status FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND NOT f.archived AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
+      [foodIds],
+    );
+    const foodById = new Map<string, { id: string; status: string }>(
+      existingFoods.map((row: { id: string; status: string }) => [row.id, row]),
+    );
+    const missing = foodIds.find((foodId) => !foodById.has(foodId));
+    if (missing) {
+      throw new ApiError(
+        'FOOD_VERSION_NOT_FOUND',
+        422,
+        `Food version "${missing}" is unavailable. Fetch GET /admin/foods to see available foods.`,
+        { food_version_id: missing },
+      );
+    }
+    const unpublished = foodIds.find(
+      (foodId) => foodById.get(foodId)?.status !== 'PUBLISHED',
+    );
+    if (unpublished) {
+      throw new ApiError('FOOD_SECTION_FOOD_NOT_PUBLISHED', 422);
+    }
+
+    const currentRows = (await query(
+      m,
+      `SELECT id, food_version_id, deleted_at
+       FROM food_exchange_members
+       WHERE group_version_id = $1
+       ORDER BY (deleted_at IS NULL) DESC, id`,
+      [versionId],
+    )) as { id: string; food_version_id: string; deleted_at: string | null }[];
+
+    const activeByFood = new Map<string, string>();
+    const deletedByFood = new Map<string, string>();
+    for (const row of currentRows) {
+      if (row.deleted_at === null) {
+        activeByFood.set(row.food_version_id, row.id);
+      } else if (!deletedByFood.has(row.food_version_id)) {
+        deletedByFood.set(row.food_version_id, row.id);
+      }
+    }
+
+    const desiredFoodSet = new Set(foodIds);
+    const removedActiveIds: string[] = [];
+    for (const [foodVersionId, memberId] of activeByFood.entries()) {
+      if (!desiredFoodSet.has(foodVersionId)) {
+        removedActiveIds.push(memberId);
+      }
+    }
+
+    if (removedActiveIds.length) {
+      const activeMealRefs = (await query(
+        m,
+        `SELECT DISTINCT mv.title AS meal_title, mi.default_exchange_member_id AS member_id
+         FROM meal_items mi
+         JOIN meal_versions mv ON mv.id = mi.meal_version_id AND mv.deleted_at IS NULL
+         JOIN meals ml ON ml.id = mv.meal_id AND ml.deleted_at IS NULL AND NOT ml.archived
+         WHERE mi.default_exchange_member_id = ANY($1::uuid[])`,
+        [removedActiveIds],
+      )) as { meal_title: string; member_id: string }[];
+      if (activeMealRefs.length) {
+        const mealNames = [
+          ...new Set(activeMealRefs.map((r) => r.meal_title)),
+        ].slice(0, 5);
+        throw new ApiError(
+          'CONTENT_VERSION_IN_USE',
+          409,
+          `Cannot remove food(s) currently used in meal(s): ${mealNames.join(', ')}.`,
+          { meals: mealNames },
+        );
+      }
+
+      const historyRefRows = (await query(
+        m,
+        `SELECT id FROM food_exchange_members fem
+         WHERE fem.id = ANY($1::uuid[])
+           AND (
+             EXISTS (SELECT 1 FROM meal_items mi WHERE mi.default_exchange_member_id = fem.id)
+             OR EXISTS (SELECT 1 FROM scheduled_meal_items smi WHERE smi.original_exchange_member_id = fem.id OR smi.selected_exchange_member_id = fem.id)
+             OR EXISTS (SELECT 1 FROM meal_item_substitutions mis WHERE mis.from_member_id = fem.id OR mis.to_member_id = fem.id)
+           )`,
+        [removedActiveIds],
+      )) as { id: string }[];
+      const historySet = new Set(historyRefRows.map((r) => r.id));
+      const softDeleteIds = removedActiveIds.filter((mid) =>
+        historySet.has(mid),
+      );
+      const hardDeleteIds = removedActiveIds.filter(
+        (mid) => !historySet.has(mid),
+      );
+
+      if (softDeleteIds.length) {
+        await query(
+          m,
+          `UPDATE food_exchange_members SET deleted_at = now() WHERE id = ANY($1::uuid[])`,
+          [softDeleteIds],
+        );
+      }
+      if (hardDeleteIds.length) {
+        await query(
+          m,
+          `DELETE FROM food_exchange_members WHERE id = ANY($1::uuid[])`,
+          [hardDeleteIds],
+        );
+      }
+    }
+
+    for (const member of members) {
+      const existingId =
+        activeByFood.get(member.foodVersionId) ??
+        deletedByFood.get(member.foodVersionId);
+      if (existingId) {
+        await query(
+          m,
+          `UPDATE food_exchange_members
+           SET portion_g_per_unit = $2, display_portion = $3, deleted_at = NULL
+           WHERE id = $1`,
+          [existingId, member.portionGPerUnit, member.displayPortion],
+        );
+        // Keep untouched today/future pending scheduled_meal_items grams in sync with updated portion_g_per_unit.
+        await query(
+          m,
+          `UPDATE scheduled_meal_items smi
+           SET portion_g = smi.exchange_units * $2, version = smi.version + 1
+           FROM scheduled_meals sm
+           JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
+           JOIN program_enrollments pe ON pe.id = nd.enrollment_id
+           LEFT JOIN user_profiles up ON up.user_id = pe.user_id
+           WHERE smi.scheduled_meal_id = sm.id
+             AND smi.selected_exchange_member_id = $1
+             AND smi.status = 'PENDING'
+             AND sm.status = 'PENDING'
+             AND nd.local_date >= (now() AT TIME ZONE COALESCE(up.timezone, pe.timezone))::date
+             AND smi.portion_g IS DISTINCT FROM (smi.exchange_units * $2)`,
+          [existingId, member.portionGPerUnit],
+        );
+      } else {
+        await query(
+          m,
+          `INSERT INTO food_exchange_members(id,group_version_id,food_version_id,portion_g_per_unit,display_portion)
+           VALUES($1,$2,$3,$4,$5)`,
+          [
+            randomUUID(),
+            versionId,
+            member.foodVersionId,
+            member.portionGPerUnit,
+            member.displayPortion,
+          ],
+        );
+      }
+    }
+  }
+
+  private async syncPendingScheduledMealsForMealVersion(
+    m: EntityManager,
+    mealVersionId: string,
+  ) {
+    const untouchedMeals = (await query(
+      m,
+      `SELECT sm.id
+       FROM scheduled_meals sm
+       JOIN nutrition_days nd ON nd.id = sm.nutrition_day_id
+       JOIN program_enrollments pe ON pe.id = nd.enrollment_id
+       LEFT JOIN user_profiles up ON up.user_id = pe.user_id
+       WHERE sm.selected_meal_version_id = $1
+         AND sm.status = 'PENDING'
+         AND sm.selection_version = 1
+         AND nd.local_date >= (now() AT TIME ZONE COALESCE(up.timezone, pe.timezone))::date
+         AND NOT EXISTS (
+           SELECT 1 FROM scheduled_meal_items smi
+           WHERE smi.scheduled_meal_id = sm.id
+             AND (smi.status <> 'PENDING' OR smi.selected_exchange_member_id <> smi.original_exchange_member_id)
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM meal_item_substitutions mis
+           JOIN scheduled_meal_items smi ON smi.id = mis.scheduled_meal_item_id
+           WHERE smi.scheduled_meal_id = sm.id
+         )
+       FOR UPDATE OF sm`,
+      [mealVersionId],
+    )) as { id: string }[];
+    if (!untouchedMeals.length) return;
+
+    const mealIds = untouchedMeals.map((row) => row.id);
+    const templateItems = (await query(
+      m,
+      `SELECT mi.position, mi.default_exchange_member_id, mi.exchange_units,
+              (mi.exchange_units * fem.portion_g_per_unit) AS portion_g
+       FROM meal_items mi
+       JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
+       WHERE mi.meal_version_id = $1
+       ORDER BY mi.position`,
+      [mealVersionId],
+    )) as {
+      position: number;
+      default_exchange_member_id: string;
+      exchange_units: string | number;
+      portion_g: string | number;
+    }[];
+
+    await query(
+      m,
+      `DELETE FROM scheduled_meal_items WHERE scheduled_meal_id = ANY($1::uuid[])`,
+      [mealIds],
+    );
+    if (templateItems.length) {
+      const itemIds: string[] = [];
+      const smIds: string[] = [];
+      const positions: number[] = [];
+      const memberIds: string[] = [];
+      const units: (string | number)[] = [];
+      const portions: (string | number)[] = [];
+      for (const smId of mealIds) {
+        for (const item of templateItems) {
+          itemIds.push(randomUUID());
+          smIds.push(smId);
+          positions.push(item.position);
+          memberIds.push(item.default_exchange_member_id);
+          units.push(item.exchange_units);
+          portions.push(item.portion_g);
+        }
+      }
+      await query(
+        m,
+        `INSERT INTO scheduled_meal_items(
+           id, scheduled_meal_id, selection_version, position,
+           original_exchange_member_id, selected_exchange_member_id,
+           exchange_units, portion_g, version, status
+         )
+         SELECT id, sm_id, 1, pos, member_id, member_id, units, portion_g, 1, 'PENDING'
+         FROM unnest($1::uuid[], $2::uuid[], $3::integer[], $4::uuid[], $5::numeric[], $6::numeric[])
+           AS t(id, sm_id, pos, member_id, units, portion_g)`,
+        [itemIds, smIds, positions, memberIds, units, portions],
+      );
+    }
+    await query(
+      m,
+      `UPDATE scheduled_meals SET version = version + 1 WHERE id = ANY($1::uuid[])`,
+      [mealIds],
+    );
+  }
+
   private async insertFoodMembers(
     m: EntityManager,
     versionId: string,
     members: MemberInput[],
+    requirePublished = false,
   ) {
     if (!members.length) return;
     const foodIds = [...new Set(members.map((member) => member.foodVersionId))];
     const existing = await query(
       m,
-      `SELECT fv.id FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND NOT f.archived AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
+      `SELECT fv.id, fv.status FROM food_versions fv JOIN foods f ON f.id=fv.food_id WHERE fv.id = ANY($1::uuid[]) AND fv.deleted_at IS NULL AND NOT f.archived AND f.deleted_at IS NULL FOR SHARE OF fv, f`,
       [foodIds],
     );
-    const known = new Set(existing.map((row: { id: string }) => row.id));
+    const known = new Map<string, string>(
+      existing.map((row: { id: string; status: string }) => [
+        row.id,
+        row.status,
+      ]),
+    );
     const missing = foodIds.find((foodId) => !known.has(foodId));
     if (missing) {
       throw new ApiError(
@@ -1342,6 +1541,12 @@ export class NutritionLibraryService {
         `Food version "${missing}" is unavailable. Fetch GET /admin/foods to see available foods.`,
         { food_version_id: missing },
       );
+    }
+    if (
+      requirePublished &&
+      foodIds.some((foodId) => known.get(foodId) !== 'PUBLISHED')
+    ) {
+      throw new ApiError('FOOD_SECTION_FOOD_NOT_PUBLISHED', 422);
     }
     await query(
       m,
@@ -1363,22 +1568,33 @@ export class NutritionLibraryService {
     m: EntityManager,
     versionId: string,
     items: MealItemInput[],
+    requirePublished = false,
   ) {
     if (!items.length) return;
     const memberIds = [...new Set(items.map((item) => item.memberId))];
     const existing = await query(
       m,
-      `SELECT fm.id
+      `SELECT fm.id, gv.status AS section_status, fv.status AS food_status
        FROM food_exchange_members fm
        JOIN food_exchange_group_versions gv ON gv.id = fm.group_version_id AND gv.deleted_at IS NULL
        JOIN food_exchange_groups g ON g.id = gv.group_id AND NOT g.archived AND g.deleted_at IS NULL
        JOIN food_versions fv ON fv.id = fm.food_version_id AND fv.deleted_at IS NULL
        JOIN foods f ON f.id = fv.food_id AND NOT f.archived AND f.deleted_at IS NULL
-       WHERE fm.id = ANY($1::uuid[])
+       WHERE fm.id = ANY($1::uuid[]) AND fm.deleted_at IS NULL
        FOR SHARE OF gv, g, fv, f`,
       [memberIds],
     );
-    const known = new Set(existing.map((row: { id: string }) => row.id));
+    const known = new Map<
+      string,
+      { section_status: string; food_status: string }
+    >(
+      existing.map(
+        (row: { id: string; section_status: string; food_status: string }) => [
+          row.id,
+          row,
+        ],
+      ),
+    );
     const missing = memberIds.find((memberId) => !known.has(memberId));
     if (missing) {
       throw new ApiError(
@@ -1387,6 +1603,18 @@ export class NutritionLibraryService {
         `Food exchange member "${missing}" is unavailable. Fetch GET /admin/food-sections to see available food members.`,
         { member_id: missing },
       );
+    }
+    if (
+      requirePublished &&
+      memberIds.some((mid) => {
+        const meta = known.get(mid);
+        return (
+          meta?.section_status !== 'PUBLISHED' ||
+          meta?.food_status !== 'PUBLISHED'
+        );
+      })
+    ) {
+      throw new ApiError('MEAL_ITEM_NOT_PUBLISHED', 422);
     }
     await query(
       m,

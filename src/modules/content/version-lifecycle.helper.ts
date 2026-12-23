@@ -1,5 +1,9 @@
 import { DataSource, EntityManager } from 'typeorm';
 import { query } from '../../infrastructure/database/query';
+import {
+  AUTO_CLEANUP_BUFFER_DAYS,
+  ENROLLMENT_INACTIVITY_GRACE_DAYS,
+} from './program-update-policy';
 
 export type LibraryEntityKind = 'exercise' | 'food' | 'food-section' | 'meal';
 
@@ -161,6 +165,7 @@ function enrollmentLinksCte(kind: LibraryEntityKind): string {
         JOIN monthly_plans mp ON mp.id = pw.monthly_plan_id
         JOIN program_enrollments pe ON pe.program_version_id = mp.program_version_id
         WHERE we.exercise_revision_id = ANY($1::uuid[])
+          AND we.deleted_at IS NULL
       `;
     case 'meal':
       return `
@@ -171,6 +176,7 @@ function enrollmentLinksCte(kind: LibraryEntityKind): string {
           JOIN program_versions pv ON pv.nutrition_plan_version_id = ntd.nutrition_plan_version_id
           JOIN program_enrollments pe ON pe.program_version_id = pv.id
           WHERE ms.default_meal_version_id = ANY($1::uuid[])
+            AND ms.deleted_at IS NULL
           UNION
           SELECT sm.original_meal_version_id AS target_id, nd.enrollment_id
           FROM scheduled_meals sm
@@ -318,7 +324,8 @@ export async function getLibraryEnrollmentStats(
                0
              ) * 28
            )
-         ) AS expected_end_date
+         ) AS expected_end_date,
+         (pe.starts_on + GREATEST(npv.duration_days - 1, 0) + ${ENROLLMENT_INACTIVITY_GRACE_DAYS}) AS max_lifecycle_end_date
        FROM distinct_enrollments de
        JOIN program_enrollments pe ON pe.id = de.enrollment_id
        LEFT JOIN user_profiles up ON up.user_id = pe.user_id
@@ -333,9 +340,13 @@ export async function getLibraryEnrollmentStats(
      active_bounds AS (
        SELECT
          *,
-         GREATEST(expected_end_date, local_today + unscheduled_months * 28) AS effective_end_date
+         LEAST(
+           GREATEST(expected_end_date, local_today + unscheduled_months * 28),
+           max_lifecycle_end_date
+         ) AS effective_end_date
        FROM enrollment_bounds
        WHERE ended_at IS NULL
+         AND local_today <= max_lifecycle_end_date
          AND (
            expected_end_date >= local_today
            OR (month_count > 0 AND completed_months < month_count)
@@ -355,7 +366,7 @@ export async function getLibraryEnrollmentStats(
              WHEN (MAX(((ab.effective_end_date + 1)::timestamp AT TIME ZONE ab.tz)) AT TIME ZONE 'UTC')::time > time '00:00:00'
              THEN 1
              ELSE 0
-           END
+           END + ${AUTO_CLEANUP_BUFFER_DAYS}
          ),
          'YYYY-MM-DD'
        ) AS earliest_deletable_on,
@@ -406,6 +417,7 @@ export async function getVisibleParentReferences(
       JOIN program_versions pv ON pv.id = mp.program_version_id AND pv.deleted_at IS NULL
       JOIN programs p ON p.id = pv.program_id AND p.deleted_at IS NULL
       WHERE we.exercise_revision_id = ANY($1::uuid[])
+        AND we.deleted_at IS NULL
       ORDER BY pv.title ASC, pv.version DESC
     `;
   } else if (kind === 'meal') {
@@ -418,6 +430,7 @@ export async function getVisibleParentReferences(
       JOIN program_versions pv ON pv.nutrition_plan_version_id = ntd.nutrition_plan_version_id AND pv.deleted_at IS NULL
       JOIN programs p ON p.id = pv.program_id AND p.deleted_at IS NULL
       WHERE ms.default_meal_version_id = ANY($1::uuid[])
+        AND ms.deleted_at IS NULL
       ORDER BY pv.title ASC, pv.version DESC
     `;
   } else if (kind === 'food-section') {
@@ -430,6 +443,7 @@ export async function getVisibleParentReferences(
       JOIN meal_versions mv ON mv.id = mi.meal_version_id AND mv.deleted_at IS NULL
       JOIN meals m ON m.id = mv.meal_id AND m.deleted_at IS NULL
       WHERE fem.group_version_id = ANY($1::uuid[])
+        AND fem.deleted_at IS NULL
       ORDER BY mv.title ASC, mv.version DESC
     `;
   } else {
@@ -441,6 +455,7 @@ export async function getVisibleParentReferences(
       JOIN food_exchange_group_versions fgv ON fgv.id = fem.group_version_id AND fgv.deleted_at IS NULL
       JOIN food_exchange_groups fg ON fg.id = fgv.group_id AND fg.deleted_at IS NULL
       WHERE fem.food_version_id = ANY($1::uuid[])
+        AND fem.deleted_at IS NULL
       ORDER BY fgv.title ASC, fgv.version DESC
     `;
   }
@@ -580,6 +595,7 @@ export async function getFoodSectionOutdatedRefs(
        LIMIT 1
      ) latest ON latest.version > cur.version
      WHERE fem.group_version_id = $1
+       AND fem.deleted_at IS NULL
      ORDER BY f.id, cur.version ASC`,
     [groupVersionId],
   );
@@ -687,7 +703,7 @@ export async function getProgramOutdatedRefs(
      FROM monthly_plans mp
      JOIN plan_weeks pw ON pw.monthly_plan_id = mp.id
      JOIN plan_days pd ON pd.week_id = pw.id
-     JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id
+     JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id AND we.deleted_at IS NULL
      JOIN exercise_revisions cur ON cur.id = we.exercise_revision_id
      JOIN exercises e ON e.id = cur.exercise_id AND e.deleted_at IS NULL AND NOT e.archived
      JOIN LATERAL (
@@ -709,7 +725,7 @@ export async function getProgramOutdatedRefs(
             cur.version AS current_version,
             latest.version AS latest_version
      FROM nutrition_template_days ntd
-     JOIN meal_slots ms ON ms.template_day_id = ntd.id
+     JOIN meal_slots ms ON ms.template_day_id = ntd.id AND ms.deleted_at IS NULL
      JOIN meal_versions cur ON cur.id = ms.default_meal_version_id
      JOIN meals m ON m.id = cur.meal_id AND m.deleted_at IS NULL AND NOT m.archived
      JOIN LATERAL (

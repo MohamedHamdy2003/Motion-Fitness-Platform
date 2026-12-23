@@ -73,17 +73,28 @@ export function formatOldVersionsAr(count) {
 
 export function VersionCell({ item }) {
   const superseded = Number(item?.superseded_version_count || 0);
+  const supersededActive = Number(item?.superseded_active_enrollments || 0);
+  const autoCleanupDate = item?.superseded_auto_cleanup_on || null;
   const outdated = Number(item?.outdated_ref_count || 0);
   return (
     <div className="version-cell">
       <span className="version-num">v{item?.version ?? 1}</span>
-      {superseded > 0 && (
+      {superseded > 0 && supersededActive > 0 && autoCleanupDate ? (
         <span
           className="version-chip is-old"
-          title={`يوجد ${formatOldVersionsAr(superseded)} يمكن مراجعتها أو حذفها من داخل العنصر`}
+          title={`يوجد ${formatActiveTraineesAr(supersededActive)} على إصدار سابق — سيُزال تلقائياً في الخلفية بتاريخ ${formatIsoDayAr(autoCleanupDate)}`}
         >
-          {superseded} قديم
+          سابق ({supersededActive}) · يُحذف {formatIsoDayAr(autoCleanupDate)}
         </span>
+      ) : (
+        superseded > 0 && (
+          <span
+            className="version-chip is-old"
+            title={`يوجد ${formatOldVersionsAr(superseded)} قيد التنظيف التلقائي أو المراجعة`}
+          >
+            {superseded} قديم
+          </span>
+        )
       )}
       {outdated > 0 && (
         <span
@@ -386,8 +397,8 @@ export function VersionDeleteDialog({
                     <span>
                       {endDateLabel && daysRemaining !== null
                         ? daysRemaining <= 1
-                          ? `ينتهي تسجيل أحدث متدرب اليوم (${endDateLabel})${unlockDateLabel ? ` — يُتاح فك القيد بدءاً من ${unlockDateLabel}` : ''}.`
-                          : `متبقٍّ ${formatRemainingDaysAr(daysRemaining)} حتى ينتهي تسجيل أحدث متدرب (${endDateLabel})${unlockDateLabel ? ` — يُتاح فك القيد في ${unlockDateLabel}` : ''}.`
+                          ? `ينتهي تسجيل أحدث متدرب اليوم (${endDateLabel})${unlockDateLabel ? (entry.is_superseded ? ` — سيُزال هذا الإصدار تلقائياً في الخلفية بتاريخ ${unlockDateLabel}` : ` — يُتاح فك القيد بدءاً من ${unlockDateLabel}`) : ''}.`
+                          : `متبقٍّ ${formatRemainingDaysAr(daysRemaining)} حتى ينتهي تسجيل أحدث متدرب (${endDateLabel})${unlockDateLabel ? (entry.is_superseded ? ` — سيُزال هذا الإصدار تلقائياً في الخلفية بتاريخ ${unlockDateLabel}` : ` — يُتاح فك القيد في ${unlockDateLabel}`) : ''}.`
                         : 'لا يمكن الحذف قبل انتهاء تسجيل جميع المتدربين النشطين.'}
                     </span>
                   </div>

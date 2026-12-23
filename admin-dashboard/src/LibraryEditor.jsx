@@ -15,7 +15,6 @@ import {
   ErrorNotice,
   Field,
   Notice,
-  Status,
   VersionSelect,
 } from './ui';
 import {
@@ -24,11 +23,6 @@ import {
   VideoPreviewModal,
   VideoUploadModal,
 } from './VideosStudio';
-import {
-  OutdatedReferencesBanner,
-  VersionDeleteDialog,
-  formatOldVersionsAr,
-} from './VersionDeleteDialog';
 
 let clientRowSeq = 0;
 const nextRowKey = () => `row-${++clientRowSeq}`;
@@ -168,8 +162,12 @@ function payload(kind, form, creating) {
     };
   }
   if (kind === 'food-sections') {
+    if (form.members.length < 2) {
+      throw new Error(
+        'يجب إضافة طعامَين على الأقل في قسم التبادل الغذائي لتمكين التبديل بين البدائل.',
+      );
+    }
     if (
-      !form.members.length ||
       form.members.some(
         (m) =>
           !m.foodVersionId ||
@@ -302,7 +300,7 @@ function dedupeOptions(list) {
 
 const mapFoodOption = (f) => ({
   value: f.version_id,
-  label: `${f.content?.title || f.slug} (v${f.version})`,
+  label: f.content?.title || f.slug,
   status: f.status,
 });
 
@@ -312,12 +310,10 @@ const mapIngredientOption = (i) => ({
 });
 
 const mapExchangeMemberOption = (m) => {
-  const foodVer = m.food_version ? ` v${m.food_version}` : '';
-  const groupVer = m.group_version ? ` v${m.group_version}` : '';
   const archivedTag = m.group_archived || m.food_archived ? ' (مؤرشف)' : '';
   return {
     value: m.id,
-    label: `${m.food_title}${foodVer} · ${m.group_title}${groupVer}${archivedTag}`,
+    label: `${m.food_title} · ${m.group_title}${archivedTag}`,
     status: m.status,
   };
 };
@@ -473,15 +469,6 @@ async function getOptions(api, kind, loadedItem) {
   };
 }
 
-const NO_ARCHIVE_KINDS = new Set([
-  'ingredients',
-  'foods',
-  'food-sections',
-  'meal-sections',
-  'meals',
-  'exercises',
-]);
-
 export function LibraryEditor({
   section,
   id,
@@ -492,10 +479,7 @@ export function LibraryEditor({
 }) {
   const { key: kind, label, singular } = section;
   const base = `/admin/${kind}`;
-  const isUnversioned = kind === 'meal-sections' || kind === 'ingredients';
-  const hideVersionUi = isUnversioned || kind === 'exercises';
-  const isAutoPublished = kind === 'foods' || kind === 'exercises';
-  const supportsArchive = !NO_ARCHIVE_KINDS.has(kind);
+  const isDirectEntity = kind === 'meal-sections' || kind === 'ingredients';
   const [item, setItem] = useState(null);
   const [form, setForm] = useState(() => contentForm(kind, null));
   const [initial, setInitial] = useState('');
@@ -508,8 +492,21 @@ export function LibraryEditor({
   const [verify, setVerify] = useState(null);
   const [busyAction, setBusyAction] = useState(null);
   const [reload, setReload] = useState(0);
+  const isFeminine = singular === 'وجبة';
+  const newItemTitle = isFeminine
+    ? `إضافة ${singular} جديدة`
+    : `إضافة ${singular} جديد`;
+  const demonstrative =
+    singular === 'وجبة'
+      ? 'هذه الوجبة'
+      : singular === 'قسم وجبات'
+        ? 'قسم الوجبات هذا'
+        : singular === 'قسم تبادل غذائي'
+          ? 'قسم التبادل الغذائي هذا'
+          : `هذا ال${singular}`;
+  const reasonPrefix = isFeminine ? 'لأنها مستخدمة' : 'لأنه مستخدم';
+
   const dirty = Boolean(options && JSON.stringify(form) !== initial);
-  const version = item?.versions?.[0];
 
   const searchFoods = useCallback(
     async (search) => {
@@ -708,7 +705,7 @@ export function LibraryEditor({
         );
         return;
       }
-      if (action === 'delete-exercise') {
+      if (action === 'delete-library') {
         setBusyAction('delete');
         const fresh = await api(`${base}/${item.id}`);
         const versionsToDelete = fresh.versions || [];
@@ -719,10 +716,10 @@ export function LibraryEditor({
             .filter(Boolean);
           const reasonMsg =
             blocked.active_enrollment_count > 0
-              ? `لا يمكن حذف هذا التمرين لأنه مستخدم حالياً في برامج ${blocked.active_enrollment_count} متدرب نشط.`
+              ? `لا يمكن حذف ${demonstrative} ${reasonPrefix} حالياً لدى ${blocked.active_enrollment_count} متدرب نشط.`
               : refTitles.length > 0
-                ? `لا يمكن حذف هذا التمرين لأنه مستخدم داخل: ${refTitles.join('، ')}.`
-                : 'لا يمكن حذف هذا التمرين لأنه مستخدم حالياً داخل برنامج تدريبي.';
+                ? `لا يمكن حذف ${demonstrative} ${reasonPrefix} داخل: ${refTitles.join('، ')}.`
+                : `لا يمكن حذف ${demonstrative} ${reasonPrefix} حالياً داخل عناصر نشطة.`;
           throw new Error(reasonMsg);
         }
         let lastRes = null;
@@ -743,24 +740,20 @@ export function LibraryEditor({
       let itemId = item?.id;
       const wasNew = !itemId;
       setBusyAction(action);
-      if (action === 'publish')
-        await api(`${base}/${itemId}/publish`, { method: 'POST', body: {} });
-      else {
-        const body = payload(kind, form, !itemId);
-        const result = await api(itemId ? `${base}/${itemId}` : base, {
-          method: itemId ? 'PATCH' : 'POST',
-          body,
-        });
-        itemId ||=
-          kind === 'exercises'
-            ? result.exercise_id
-            : kind === 'foods'
-              ? result.food_id
-              : result.group_id || result.id;
-      }
-      const result = await api(`${base}/${itemId}`);
-      const next = contentForm(kind, result);
-      setItem(result);
+      const body = payload(kind, form, !itemId);
+      const result = await api(itemId ? `${base}/${itemId}` : base, {
+        method: itemId ? 'PATCH' : 'POST',
+        body,
+      });
+      itemId ||=
+        kind === 'exercises'
+          ? result.exercise_id
+          : kind === 'foods'
+            ? result.food_id
+            : result.group_id || result.id;
+      const fresh = await api(`${base}/${itemId}`);
+      const next = contentForm(kind, fresh);
+      setItem(fresh);
       setForm(next);
       setInitial(JSON.stringify(next));
       if (wasNew && itemId) {
@@ -776,13 +769,7 @@ export function LibraryEditor({
           }
         }
       }
-      setSuccess(
-        action === 'publish'
-          ? `تم نشر ${singular} بنجاح.`
-          : isUnversioned || isAutoPublished
-            ? `تم حفظ ${singular} بنجاح.`
-            : 'تم حفظ المسودة.',
-      );
+      setSuccess(`تم حفظ ${singular} وتطبيقه بنجاح.`);
     } catch (reason) {
       setError(reason);
     } finally {
@@ -790,100 +777,6 @@ export function LibraryEditor({
       setBusyAction(null);
     }
   }
-
-  async function openDeleteDialog() {
-    setVerify('delete');
-    if (!item?.id) return;
-    try {
-      const fresh = await api(`${base}/${item.id}`);
-      setItem(fresh);
-    } catch {
-      // Keep cached versions if background refresh fails
-    }
-  }
-
-  async function archiveBeforeDelete() {
-    if (!item?.id) return;
-    setError(null);
-    setSuccess('');
-    setSaving(true);
-    setBusyAction('archive');
-    try {
-      await api(`${base}/${item.id}`, { method: 'DELETE', body: {} });
-      const fresh = await api(`${base}/${item.id}`);
-      const next = contentForm(kind, fresh);
-      setItem(fresh);
-      setForm(next);
-      setInitial(JSON.stringify(next));
-      onDirty(false);
-      setSuccess(
-        `تمت أرشفة ${singular} بنجاح. يمكنك الآن حذف الإصدارات غير المرتبطة بعناصر أو متدربين نشطين.`,
-      );
-    } catch (reason) {
-      setVerify(null);
-      setError(reason);
-    } finally {
-      setSaving(false);
-      setBusyAction(null);
-    }
-  }
-
-  async function deleteSelectedVersion(versionId) {
-    if (!item?.id || !versionId) return;
-    const deletingCurrent = versionId === version?.id;
-    setError(null);
-    setSuccess('');
-    setSaving(true);
-    setBusyAction('delete');
-    try {
-      const result = await api(`${base}/${item.id}/versions/${versionId}`, {
-        method: 'DELETE',
-        body: {},
-      });
-      setVerify(null);
-      if (result.deletedItem) {
-        onDirty(false);
-        onBack(
-          result.deletionMode === 'SOFT'
-            ? `تمت إزالة ${singular} وإخفاؤه من اللوحة مع الاحتفاظ بالسجل التاريخي للمتدربين السابقين.`
-            : `تم حذف الإصدار الأخير و${singular} نهائياً من قاعدة البيانات.`,
-        );
-        return;
-      }
-      const fresh = await api(`${base}/${item.id}`);
-      setItem(fresh);
-      if (deletingCurrent || !dirty) {
-        const next = contentForm(kind, fresh);
-        const freshOpts = await getOptions(api, kind, fresh).catch(() => null);
-        if (freshOpts) setOptions(freshOpts);
-        setForm(next);
-        setInitial(JSON.stringify(next));
-      }
-      setSuccess(
-        result.deletionMode === 'SOFT'
-          ? `تمت إزالة الإصدار ${result.version} وإخفاؤه مع الاحتفاظ بالسجل التاريخي.`
-          : `تم حذف الإصدار ${result.version} نهائياً من قاعدة البيانات.`,
-      );
-    } catch (reason) {
-      setError(reason);
-      setVerify(null);
-      if (item?.id) {
-        api(`${base}/${item.id}`)
-          .then((fresh) => setItem(fresh))
-          .catch(() => {});
-      }
-    } finally {
-      setSaving(false);
-      setBusyAction(null);
-    }
-  }
-
-  const supersededCount = (item?.versions || []).filter(
-    (entry) => entry.is_superseded,
-  ).length;
-  const cleanableOldCount = (item?.versions || []).filter(
-    (entry) => entry.is_superseded && entry.can_delete,
-  ).length;
 
   if (loading)
     return (
@@ -903,18 +796,6 @@ export function LibraryEditor({
       />
     );
 
-  const isFeminine = singular === 'وجبة';
-  const newItemTitle = isFeminine
-    ? `إضافة ${singular} جديدة`
-    : `إضافة ${singular} جديد`;
-  const demonstrative =
-    singular === 'وجبة'
-      ? 'هذه الوجبة'
-      : singular === 'قسم وجبات'
-        ? 'قسم الوجبات هذا'
-        : singular === 'قسم تبادل غذائي'
-          ? 'قسم التبادل الغذائي هذا'
-          : `هذا ال${singular}`;
   const isReadOnly = saving || Boolean(item?.archived);
 
   return (
@@ -926,110 +807,36 @@ export function LibraryEditor({
         <div>
           <div className="editor-title-row">
             <h1>{item ? form.title : newItemTitle}</h1>
-            {item && !hideVersionUi && (
-              <div className="editor-meta-line">
-                {(!isAutoPublished ||
-                  item.archived ||
-                  version?.status === 'DRAFT') && (
-                  <Status
-                    value={item.archived ? 'ARCHIVED' : version?.status}
-                  />
-                )}
-                {version && (
-                  <span className="version">الإصدار {version.version}</span>
-                )}
-                {supersededCount > 0 && (
-                  <span
-                    className="version-chip is-old"
-                    title="افتح نافذة الحذف لمراجعة الإصدارات القديمة وتنظيف غير المستخدم منها"
-                  >
-                    {formatOldVersionsAr(supersededCount)}
-                  </span>
-                )}
-              </div>
-            )}
           </div>
         </div>
         <div className="actions">
-          {item && !hideVersionUi && (
-            <button
-              type="button"
-              className="button ghost-danger"
-              disabled={saving}
-              onClick={() => void openDeleteDialog()}
-            >
-              <Trash2 size={16} aria-hidden="true" />
-              <span>
-                {cleanableOldCount > 0 ? `حذف (${cleanableOldCount})` : 'حذف'}
-              </span>
-            </button>
-          )}
-          {item && hideVersionUi && (
+          {item && (
             <button
               type="button"
               className="button ghost-danger"
               disabled={saving}
               onClick={() =>
-                setVerify(
-                  kind === 'exercises' ? 'delete-exercise' : 'delete-direct',
-                )
+                setVerify(isDirectEntity ? 'delete-direct' : 'delete-library')
               }
             >
               <Trash2 size={16} aria-hidden="true" />
               <span>حذف</span>
             </button>
           )}
-          {item && !item.archived && supportsArchive && (
-            <button
-              type="button"
-              className="button secondary"
-              disabled={saving}
-              onClick={() => setVerify('archive')}
-            >
-              أرشفة
-            </button>
-          )}
           {!item?.archived && (
             <button
               type="button"
-              className={`button ${!isAutoPublished && version?.status === 'DRAFT' && !dirty ? 'secondary' : 'primary'}`}
+              className="button primary"
               disabled={saving || Boolean(item && !dirty)}
               onClick={() => perform('save')}
             >
-              {saving && busyAction === 'save'
-                ? 'جارٍ الحفظ…'
-                : isUnversioned || isAutoPublished
-                  ? 'حفظ'
-                  : 'حفظ المسودة'}
-            </button>
-          )}
-          {!hideVersionUi && version?.status === 'DRAFT' && !item.archived && (
-            <button
-              type="button"
-              className="button primary"
-              disabled={saving || dirty}
-              onClick={() => setVerify('publish')}
-            >
-              نشر
+              {saving && busyAction === 'save' ? 'جارٍ الحفظ…' : 'حفظ'}
             </button>
           )}
         </div>
       </header>
       <ErrorNotice error={error} />
       <Notice text={success} />
-      {!hideVersionUi && (
-        <OutdatedReferencesBanner items={item?.outdated_references} />
-      )}
-      {!hideVersionUi && version?.status === 'PUBLISHED' && !item.archived && (
-        <p className="inline-help">
-          {isAutoPublished
-            ? 'حفظ أي تعديل ينشئ إصداراً جديداً منشوراً تلقائياً مع الإبقاء على الإصدار السابق للمتدربين الحاليين.'
-            : 'حفظ أي تعديل ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور الحالي.'}
-        </p>
-      )}
-      {!hideVersionUi && dirty && version?.status === 'DRAFT' && (
-        <p className="inline-help">احفظ التعديلات أولاً قبل النشر.</p>
-      )}
       <section className="editor-panel">
         <div className="editor-body field-grid">
           <Field label="الاسم / العنوان" full>
@@ -1091,58 +898,26 @@ export function LibraryEditor({
           )}
         </div>
       </section>
-      {verify === 'delete' && item && !hideVersionUi ? (
-        <VersionDeleteDialog
-          entityLabel={singular}
-          archived={Boolean(item.archived)}
-          currentVersionId={version?.id}
-          versions={item.versions || []}
-          busy={saving}
-          busyAction={busyAction}
+      {verify && (
+        <ConfirmDialog
+          title={`حذف ${demonstrative} نهائياً؟`}
+          action="تأكيد الحذف"
+          destructive
           onCancel={() => setVerify(null)}
-          onArchive={
-            supportsArchive ? () => void archiveBeforeDelete() : undefined
-          }
-          onConfirmVersion={(versionId) =>
-            void deleteSelectedVersion(versionId)
-          }
-        />
-      ) : (
-        verify && (
-          <ConfirmDialog
-            title={
-              verify === 'delete-direct' || verify === 'delete-exercise'
-                ? `حذف ${demonstrative} نهائياً؟`
-                : verify === 'archive'
-                  ? `أرشفة ${demonstrative}؟`
-                  : `نشر ${demonstrative}؟`
-            }
-            action={
-              verify === 'delete-direct' || verify === 'delete-exercise'
-                ? 'تأكيد الحذف'
-                : verify === 'archive'
-                  ? 'تأكيد الأرشفة'
-                  : 'تأكيد النشر'
-            }
-            destructive={
-              verify === 'archive' ||
-              verify === 'delete-direct' ||
-              verify === 'delete-exercise'
-            }
-            onCancel={() => setVerify(null)}
-            onConfirm={() => perform(verify)}
-          >
-            {verify === 'delete-exercise'
-              ? 'سيتم حذف هذا التمرين نهائياً من مكتبة التمارين. لن يتم الحذف إذا كان التمرين مستخدماً حالياً داخل أي برنامج تدريبي أو لدى متدرب نشط.'
-              : verify === 'delete-direct'
-                ? kind === 'ingredients'
-                  ? 'سيتم حذف هذا المكوّن نهائياً من قاعدة البيانات. لن يتم الحذف إذا كان المكوّن مستخدماً حالياً داخل أي طعام.'
-                  : 'سيتم حذف قسم الوجبات هذا من النظام. لن يتم الحذف إذا كان القسم مستخدماً حالياً داخل أي وجبة.'
-                : verify === 'archive'
-                  ? 'سيُزال هذا العنصر من المحتوى المتاح للاستخدام الجديد مع الاحتفاظ بنسخه السابقة.'
-                  : 'سيصبح هذا الإصدار متاحاً للاستخدام داخل البرامج والوجبات بعد التحقق من بياناته.'}
-          </ConfirmDialog>
-        )
+          onConfirm={() => perform(verify)}
+        >
+          {kind === 'exercises'
+            ? 'سيتم حذف هذا التمرين من مكتبة التمارين. لن يتم الحذف إذا كان التمرين مستخدماً حالياً داخل أي برنامج تدريبي أو لدى متدرب نشط.'
+            : kind === 'meals'
+              ? 'سيتم حذف هذه الوجبة من مكتبة الوجبات. لن يتم الحذف إذا كانت الوجبة مستخدمة حالياً داخل أي برنامج تدريبي أو لدى متدرب نشط.'
+              : kind === 'food-sections'
+                ? 'سيتم حذف قسم التبادل الغذائي هذا. لن يتم الحذف إذا كان مستخدماً حالياً داخل أي وجبة أو لدى متدرب نشط.'
+                : kind === 'foods'
+                  ? 'سيتم حذف هذا الطعام من النظام. لن يتم الحذف إذا كان مستخدماً حالياً داخل أي قسم تبادل غذائي أو لدى متدرب نشط.'
+                  : kind === 'ingredients'
+                    ? 'سيتم حذف هذا المكوّن نهائياً من قاعدة البيانات. لن يتم الحذف إذا كان المكوّن مستخدماً حالياً داخل أي طعام.'
+                    : 'سيتم حذف قسم الوجبات هذا من النظام. لن يتم الحذف إذا كان القسم مستخدماً حالياً داخل أي وجبة.'}
+        </ConfirmDialog>
       )}
     </>
   );
