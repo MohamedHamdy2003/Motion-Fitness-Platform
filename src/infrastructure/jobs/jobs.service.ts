@@ -14,6 +14,7 @@ import { ApiError } from '../../common/http';
 import { SocialService } from '../../modules/auth/social.service';
 import { MediaService } from '../../modules/media/media.service';
 import { SubscriptionsService } from '../../modules/subscriptions/subscriptions.service';
+import { ProgramService } from '../../modules/content/program.service';
 import { getMotionLogoPng, OTP_LOGO_CID } from '../mail/otp-email.template';
 import nodemailer from 'nodemailer';
 @Injectable()
@@ -31,6 +32,9 @@ export class JobsService
     @Optional()
     @Inject(SubscriptionsService)
     private readonly subscriptions?: SubscriptionsService,
+    @Optional()
+    @Inject(ProgramService)
+    private readonly programs?: ProgramService,
   ) {}
   private trackBackground(task: Promise<unknown>) {
     const wrapped = task
@@ -50,6 +54,13 @@ export class JobsService
         if (ticks === 1 || ticks % 60 === 0) {
           if (this.subscriptions) {
             this.trackBackground(this.subscriptions.processTrialReminders());
+          }
+        }
+        if (ticks === 1 || ticks % 720 === 0) {
+          if (this.programs) {
+            this.trackBackground(
+              this.programs.cleanupExpiredSupersededVersions(),
+            );
           }
         }
         if (ticks % 720 === 0) {

@@ -1497,14 +1497,14 @@ it('seeds the USDA food and meal catalog as idempotent drafts', async () => {
   expect(
     (
       await db.query(
-        `SELECT count(*)::int AS n FROM meal_versions WHERE meal_id IN (SELECT id FROM meals WHERE slug IN ('oats-yogurt-banana','egg-sweet-potato-spinach','chicken-rice-broccoli','salmon-quinoa-carrots','tuna-lentil-spinach-bowl','tofu-black-bean-rice-bowl')) AND status='DRAFT'`,
+        `SELECT count(*)::int AS n FROM meal_versions WHERE meal_id IN (SELECT id FROM meals WHERE slug IN ('oats-yogurt-banana','egg-sweet-potato-spinach','chicken-rice-broccoli','salmon-quinoa-carrots','tuna-lentil-spinach-bowl','tofu-black-bean-rice-bowl')) AND status='PUBLISHED'`,
       )
     )[0].n,
   ).toBe(6);
   expect(
     (
       await db.query(
-        `SELECT count(*)::int AS n FROM food_exchange_group_versions WHERE group_id IN (SELECT id FROM food_exchange_groups WHERE slug IN ('protein-options','carbohydrate-options','vegetable-options')) AND status='DRAFT'`,
+        `SELECT count(*)::int AS n FROM food_exchange_group_versions WHERE group_id IN (SELECT id FROM food_exchange_groups WHERE slug IN ('protein-options','carbohydrate-options','vegetable-options')) AND status='PUBLISHED'`,
       )
     )[0].n,
   ).toBe(3);
@@ -1663,13 +1663,16 @@ it('creates and publishes an admin food section and a meal from published foods'
       .versions[0].items,
   ).toHaveLength(1);
 
-  // Editing a food auto-publishes v2 directly and exposes outdated_references + direct delete eligibility (no archive step)
-  const foodAV2 = await api
+  // Editing foods, food exchange groups, and meals applies directly IN-PLACE (no v2 sprawl or draft steps)
+  const foodAEdited = await api
     .patch(prefix + `/admin/foods/${foodA.body.food_id}`)
     .set(headers)
     .send({ content: foodContent('F08 food one updated') })
     .expect(200);
-  expect(foodAV2.body.status).toBe('PUBLISHED');
+  expect(foodAEdited.body.id).toBe(foodA.body.id);
+  expect(foodAEdited.body.version).toBe(1);
+  expect(foodAEdited.body.status).toBe('PUBLISHED');
+  // Legacy /publish endpoint remains idempotent
   await api
     .post(prefix + `/admin/foods/${foodA.body.food_id}/publish`)
     .set(headers)
@@ -1681,49 +1684,33 @@ it('creates and publishes an admin food section and a meal from published foods'
     .set(headers)
     .expect(200);
   expect(foodsList.body.items[0]).toMatchObject({
-    version: 2,
-    version_count: 2,
-    superseded_version_count: 1,
+    version: 1,
+    version_count: 1,
+    superseded_version_count: 0,
   });
 
+  // Food section immediately sees updated food title with zero outdated references
   const sectionDetail = await api
     .get(prefix + `/admin/food-sections/${section.body.id}`)
     .set(headers)
     .expect(200);
-  expect(sectionDetail.body.outdated_references).toEqual([
-    expect.objectContaining({
-      kind: 'food',
-      id: foodA.body.food_id,
-      currentVersion: 1,
-      latestVersion: 2,
-    }),
-  ]);
+  expect(sectionDetail.body.outdated_references).toEqual([]);
+  expect(
+    sectionDetail.body.versions[0].members.some(
+      (m: { food_title: string }) => m.food_title === 'F08 food one updated',
+    ),
+  ).toBe(true);
 
-  // Live published foodA v2 does not require archive before deletion
-  const foodADetail = await api
-    .get(prefix + `/admin/foods/${foodA.body.food_id}`)
-    .set(headers)
-    .expect(200);
-  const foodAV2Meta = foodADetail.body.versions.find(
-    (v: { id: string }) => v.id === foodAV2.body.id,
-  );
-  expect(foodAV2Meta).toMatchObject({
-    is_live_published: true,
-    requires_archive: false,
-    can_delete: true,
-    block_reason: null,
-  });
-
-  // Superseded foodA v1 is blocked while food-section v1 still references it
-  const blockedOldFood = await api
+  // Food referenced by an active food section cannot be deleted directly
+  const blockedReferencedFood = await api
     .delete(
       prefix + `/admin/foods/${foodA.body.food_id}/versions/${foodA.body.id}`,
     )
     .set(headers)
     .send({})
     .expect(409);
-  expect(blockedOldFood.body.code).toBe('CONTENT_VERSION_IN_USE');
-  expect(blockedOldFood.body.details).toMatchObject({
+  expect(blockedReferencedFood.body.code).toBe('CONTENT_VERSION_IN_USE');
+  expect(blockedReferencedFood.body.details).toMatchObject({
     blockReason: 'REFERENCED_BY_CONTENT',
     referencedByCount: 1,
   });
@@ -1756,18 +1743,17 @@ it('creates and publishes an admin food section and a meal from published foods'
     .set(headers)
     .expect(404);
 
-  // Update food-section to v2 using foodA v2, then update meal to v2 using food-section v2
-  const sectionV1Id = sectionDetail.body.versions[0].id;
-  await api
+  // Editing food-section and meal stays at version 1 (in-place) and preserves member IDs
+  const editedSectionInPlace = await api
     .patch(prefix + `/admin/food-sections/${section.body.id}`)
     .set(headers)
     .send({
-      title: 'F08 alternatives v2',
+      title: 'F08 alternatives updated',
       members: [
         {
-          foodVersionId: foodAV2.body.id,
-          portionGPerUnit: 100,
-          displayPortion: '100 g',
+          foodVersionId: foodA.body.id,
+          portionGPerUnit: 120,
+          displayPortion: '120 g',
         },
         {
           foodVersionId: foodB.body.id,
@@ -1777,95 +1763,33 @@ it('creates and publishes an admin food section and a meal from published foods'
       ],
     })
     .expect(200);
-  await api
-    .post(prefix + `/admin/food-sections/${section.body.id}/publish`)
-    .set(headers)
-    .send({})
-    .expect(201);
-  const sectionV2Detail = await api
+  expect(editedSectionInPlace.body.version).toBe(1);
+  expect(editedSectionInPlace.body.status).toBe('PUBLISHED');
+
+  const sectionAfterEdit = await api
     .get(prefix + `/admin/food-sections/${section.body.id}`)
     .set(headers)
     .expect(200);
-  expect(sectionV2Detail.body.outdated_references).toEqual([]);
-  const mealBeforeUpdate = await api
-    .get(prefix + `/admin/meals/${meal.body.id}`)
-    .set(headers)
-    .expect(200);
-  const mealV1Id = mealBeforeUpdate.body.versions[0].id;
-  expect(
-    mealBeforeUpdate.body.outdated_references.length,
-  ).toBeGreaterThanOrEqual(1);
+  expect(sectionAfterEdit.body.versions).toHaveLength(1);
+  expect(sectionAfterEdit.body.outdated_references).toEqual([]);
 
-  await api
+  const editedMealInPlace = await api
     .patch(prefix + `/admin/meals/${meal.body.id}`)
     .set(headers)
     .send({
       sectionId: mealSection.body.id,
-      title: 'Fixture meal v2',
+      title: 'Fixture meal updated',
       items: [
         {
-          memberId: sectionV2Detail.body.versions[0].members[0].id,
-          exchangeUnits: 1,
+          memberId: sectionAfterEdit.body.versions[0].members[0].id,
+          exchangeUnits: 1.5,
           position: 0,
         },
       ],
     })
     .expect(200);
-  await api
-    .post(prefix + `/admin/meals/${meal.body.id}/publish`)
-    .set(headers)
-    .send({})
-    .expect(201);
-
-  // Clean up old v1 rows from top to bottom — each is physically HARD-deleted while v2 stays intact
-  const delMealV1 = await api
-    .delete(prefix + `/admin/meals/${meal.body.id}/versions/${mealV1Id}`)
-    .set(headers)
-    .send({})
-    .expect(200);
-  expect(delMealV1.body).toMatchObject({
-    version: 1,
-    deleted: true,
-    deletionMode: 'HARD',
-    deletedItem: false,
-    remainingVersions: 1,
-  });
-
-  const delSectionV1 = await api
-    .delete(
-      prefix +
-        `/admin/food-sections/${section.body.id}/versions/${sectionV1Id}`,
-    )
-    .set(headers)
-    .send({})
-    .expect(200);
-  expect(delSectionV1.body).toMatchObject({
-    version: 1,
-    deleted: true,
-    deletionMode: 'HARD',
-    deletedItem: false,
-    remainingVersions: 1,
-  });
-
-  const delFoodV1 = await api
-    .delete(
-      prefix + `/admin/foods/${foodA.body.food_id}/versions/${foodA.body.id}`,
-    )
-    .set(headers)
-    .send({})
-    .expect(200);
-  expect(delFoodV1.body).toMatchObject({
-    version: 1,
-    deleted: true,
-    deletionMode: 'HARD',
-    deletedItem: false,
-    remainingVersions: 1,
-  });
-  const [goneFoodV1] = await db.query(
-    `SELECT count(*)::int AS count FROM food_versions WHERE id = $1`,
-    [foodA.body.id],
-  );
-  expect(goneFoodV1.count).toBe(0);
+  expect(editedMealInPlace.body.version).toBe(1);
+  expect(editedMealInPlace.body.status).toBe('PUBLISHED');
 
   // Last-version food deletion checks user_disliked_foods (SOFT delete) and allows slug reuse via partial unique index
   const singleFood = await api
@@ -2145,6 +2069,23 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
     nutrition_status: 'PUBLISHED',
     duration_days: 28,
   });
+  // 1. Content-only edit on a published program applies IN-PLACE without spawning v2
+  const inPlaceEdit = await api
+    .patch(prefix + `/admin/programs/${created.body.id}`)
+    .set(headers)
+    .send({
+      ...Object.fromEntries(
+        Object.entries(aggregate).filter(([key]) => key !== 'slug'),
+      ),
+      title: 'Edited F04 fixture in place',
+    });
+  expect(inPlaceEdit.status, inPlaceEdit.text).toBe(200);
+  expect(inPlaceEdit.body.version).toBe(1);
+  expect(inPlaceEdit.body.status).toBe('PUBLISHED');
+  expect(inPlaceEdit.body.edit_mode).toBe('IN_PLACE');
+  expect(inPlaceEdit.body.title).toBe('Edited F04 fixture in place');
+
+  // 2. Structural edit (supportedGoals change) creates a new DRAFT version (v2)
   const nextDraft = await api
     .patch(prefix + `/admin/programs/${created.body.id}`)
     .set(headers)
@@ -2153,10 +2094,13 @@ it('saves an atomic paired program draft, publishes it, and versions later edits
         Object.entries(aggregate).filter(([key]) => key !== 'slug'),
       ),
       title: 'Edited F04 fixture',
+      supportedGoals: ['STRENGTH_HYPERTROPHY', 'FAT_LOSS'],
     });
   expect(nextDraft.status, nextDraft.text).toBe(200);
   expect(nextDraft.body.version).toBe(2);
   expect(nextDraft.body.status).toBe('DRAFT');
+  expect(nextDraft.body.edit_mode).toBe('NEW_VERSION');
+  expect(nextDraft.body.structural_reasons).toEqual(['SUPPORTED_GOALS']);
   await expect(
     db.query(
       'UPDATE monthly_plans SET program_version_id=$1,position=2 WHERE program_version_id=$2',
@@ -2492,11 +2436,12 @@ it('keeps food drafts private and accepts serialized editorial writes', async ()
       ])
     )[0].name,
   ).toBe('Published fixture');
-  await expect(
-    db.query(`DELETE FROM food_ingredients WHERE food_version_id=$1`, [
-      made.body.id,
-    ]),
-  ).rejects.toThrow('Published recipe is immutable');
+  // In-place recipe edits update food_ingredients directly on v1 without creating v2
+  const [ingRow] = await db.query(
+    `SELECT quantity_g::numeric AS quantity_g FROM food_ingredients WHERE food_version_id=$1`,
+    [made.body.id],
+  );
+  expect(Number(ingRow.quantity_g)).toBe(100);
   expect(
     (
       await api

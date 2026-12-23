@@ -6,6 +6,12 @@ import { RewriterService } from '../../infrastructure/ai/rewriter.service';
 import { query } from '../../infrastructure/database/query';
 import { ProgramAggregate } from './program.dto';
 import {
+  AUTO_CLEANUP_BUFFER_DAYS,
+  classifyProgramUpdate,
+  ENROLLMENT_INACTIVITY_GRACE_DAYS,
+  StructuralChangeReason,
+} from './program-update-policy';
+import {
   EMPTY_ENROLLMENT_STATS,
   EnrollmentWindowStats,
   getProgramOutdatedRefs,
@@ -72,7 +78,7 @@ export class ProgramService {
                    FROM monthly_plans mp
                    JOIN plan_weeks pw ON pw.monthly_plan_id = mp.id
                    JOIN plan_days pd ON pd.week_id = pw.id
-                   JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id
+                   JOIN workout_exercises we ON we.workout_revision_id = pd.workout_revision_id AND we.deleted_at IS NULL
                    JOIN exercise_revisions cur ON cur.id = we.exercise_revision_id
                    WHERE mp.program_version_id = pv.id
                      AND EXISTS (
@@ -83,7 +89,7 @@ export class ProgramService {
                   +
                   (SELECT count(DISTINCT cur.meal_id)::integer
                    FROM nutrition_template_days ntd
-                   JOIN meal_slots ms ON ms.template_day_id = ntd.id
+                   JOIN meal_slots ms ON ms.template_day_id = ntd.id AND ms.deleted_at IS NULL
                    JOIN meal_versions cur ON cur.id = ms.default_meal_version_id
                    WHERE ntd.nutrition_plan_version_id = pv.nutrition_plan_version_id
                      AND EXISTS (
@@ -98,6 +104,59 @@ export class ProgramService {
       ),
       query(this.db, `SELECT count(*)::integer AS total ${baseFrom}`, params),
     ]);
+
+    // Enrich list items with active trainee counts & retiring auto-cleanup dates
+    // so the Admin Dashboard programs table shows automatic version cleanup status inline.
+    if (rows.length) {
+      const programIds = rows.map((r) => r.id as string);
+      const allProgramVersions = (await query(
+        this.db,
+        `SELECT pv.id, pv.program_id, pv.version, pv.status
+         FROM program_versions pv
+         WHERE pv.program_id = ANY($1::uuid[]) AND pv.deleted_at IS NULL
+         ORDER BY pv.program_id, pv.version DESC`,
+        [programIds],
+      )) as {
+        id: string;
+        program_id: string;
+        version: number;
+        status: string;
+      }[];
+      const latestPubByProgram = new Map<string, number>();
+      for (const v of allProgramVersions) {
+        if (v.status === 'PUBLISHED' && !latestPubByProgram.has(v.program_id)) {
+          latestPubByProgram.set(v.program_id, Number(v.version));
+        }
+      }
+      const allVersionIds = allProgramVersions.map((v) => v.id);
+      const statsMap = allVersionIds.length
+        ? await this.getActiveEnrollmentStats(this.db, allVersionIds)
+        : new Map<string, EnrollmentWindowStats>();
+
+      const byProgram = new Map<string, typeof allProgramVersions>();
+      for (const v of allProgramVersions) {
+        const list = byProgram.get(v.program_id) ?? [];
+        list.push(v);
+        byProgram.set(v.program_id, list);
+      }
+
+      for (const row of rows) {
+        const versions = byProgram.get(row.id as string) ?? [];
+        const latestPub = latestPubByProgram.get(row.id as string) ?? null;
+        const allStats = versions.map(
+          (v) => statsMap.get(v.id) ?? EMPTY_ENROLLMENT_STATS,
+        );
+        const supStats = versions
+          .filter((v) => latestPub !== null && Number(v.version) < latestPub)
+          .map((v) => statsMap.get(v.id) ?? EMPTY_ENROLLMENT_STATS);
+        const totalSummary = summarizeEnrollmentStats(allStats);
+        const supSummary = summarizeEnrollmentStats(supStats);
+        row.active_enrollment_count = totalSummary.activeEnrollments;
+        row.superseded_active_enrollments = supSummary.activeEnrollments;
+        row.superseded_auto_cleanup_on = supSummary.earliestDeletableOn;
+        row.superseded_latest_ends_on = supSummary.latestEnrollmentEndsOn;
+      }
+    }
 
     return {
       items: rows,
@@ -198,12 +257,12 @@ export class ProgramService {
     );
     const exercises = await query(
       manager,
-      `SELECT d.id AS day_id,we.id,we.exercise_revision_id,we.position,we.set_count,we.reps_min,we.reps_max,we.duration_seconds,we.rest_seconds,er.content FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_exercises we ON we.workout_revision_id=d.workout_revision_id JOIN exercise_revisions er ON er.id=we.exercise_revision_id WHERE mp.program_version_id=$1 ORDER BY mp.position,w.position,d.position,we.position`,
+      `SELECT d.id AS day_id,we.id,we.exercise_revision_id,we.position,we.set_count,we.reps_min,we.reps_max,we.duration_seconds,we.rest_seconds,er.content FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_exercises we ON we.workout_revision_id=d.workout_revision_id AND we.deleted_at IS NULL JOIN exercise_revisions er ON er.id=we.exercise_revision_id WHERE mp.program_version_id=$1 ORDER BY mp.position,w.position,d.position,we.position`,
       [program.version_id],
     );
     const meals = await query(
       manager,
-      `SELECT nt.id AS day_id,ms.id,ms.position,ms.meal_type,ms.local_time,ms.default_meal_version_id,mv.meal_id,mv.version,mv.title,mv.status FROM nutrition_template_days nt JOIN meal_slots ms ON ms.template_day_id=nt.id JOIN meal_versions mv ON mv.id=ms.default_meal_version_id WHERE nt.nutrition_plan_version_id=$1 ORDER BY nt.day_position,ms.position`,
+      `SELECT nt.id AS day_id,ms.id,ms.position,ms.meal_type,ms.local_time,ms.default_meal_version_id,mv.meal_id,mv.version,mv.title,mv.status FROM nutrition_template_days nt JOIN meal_slots ms ON ms.template_day_id=nt.id AND ms.deleted_at IS NULL JOIN meal_versions mv ON mv.id=ms.default_meal_version_id WHERE nt.nutrition_plan_version_id=$1 ORDER BY nt.day_position,ms.position`,
       [program.nutrition_plan_version_id],
     );
     const monthMap = new Map<string, Record<string, any>>();
@@ -271,6 +330,8 @@ export class ProgramService {
     id: string,
     input: Omit<ProgramAggregate, 'slug'>,
   ) {
+    let editMode: 'IN_PLACE' | 'NEW_VERSION' = 'IN_PLACE';
+    let structuralReasons: StructuralChangeReason[] = [];
     const resourceId = await this.db.transaction(async (m) => {
       await this.lockActor(m, actor);
       const [program] = await query(
@@ -291,6 +352,17 @@ export class ProgramService {
         [current.nutrition_plan_version_id],
       );
       if (current.status === 'PUBLISHED') {
+        const snapshot = await this.loadStructureSnapshot(m, current);
+        const classification = classifyProgramUpdate(snapshot, input);
+        structuralReasons = classification.reasons;
+
+        if (!classification.isStructural) {
+          editMode = 'IN_PLACE';
+          await this.updatePublishedInPlace(m, current, nutrition, input);
+          return id;
+        }
+
+        editMode = 'NEW_VERSION';
         const [maxVer] = await query(
           m,
           `SELECT COALESCE(MAX(version), 0)::int AS max_version FROM program_versions WHERE program_id=$1`,
@@ -349,7 +421,572 @@ export class ProgramService {
       await this.insertSchedule(m, current.id, nutrition.id, input);
       return id;
     });
-    return this.get(resourceId);
+    const fresh = await this.get(resourceId);
+    return {
+      ...fresh,
+      edit_mode: editMode,
+      structural_reasons: structuralReasons,
+    };
+  }
+
+  private async loadStructureSnapshot(
+    m: EntityManager,
+    current: Record<string, any>,
+  ) {
+    const [goalRows, levelRows, dayRows] = await Promise.all([
+      query(
+        m,
+        `SELECT primary_goal_code FROM program_version_supported_goals WHERE program_version_id=$1`,
+        [current.id],
+      ),
+      query(
+        m,
+        `SELECT fitness_level_code FROM program_version_supported_levels WHERE program_version_id=$1`,
+        [current.id],
+      ),
+      query(
+        m,
+        `SELECT mp.position AS month_position, w.position AS week_position, d.position AS day_position, d.kind
+         FROM monthly_plans mp
+         JOIN plan_weeks w ON w.monthly_plan_id = mp.id
+         JOIN plan_days d ON d.week_id = w.id
+         WHERE mp.program_version_id = $1`,
+        [current.id],
+      ),
+    ]);
+    const dayKinds = new Map<string, string>();
+    let monthCount = 0;
+    for (const row of dayRows) {
+      monthCount = Math.max(monthCount, Number(row.month_position));
+      dayKinds.set(
+        `${row.month_position}:${row.week_position}:${row.day_position}`,
+        String(row.kind),
+      );
+    }
+    return {
+      primaryGoal: String(current.primary_goal),
+      supportedGoals: goalRows.map(
+        (r: { primary_goal_code: string }) => r.primary_goal_code,
+      ),
+      idealLevel: String(current.ideal_level),
+      supportedLevels: levelRows.map(
+        (r: { fitness_level_code: string }) => r.fitness_level_code,
+      ),
+      trainingDaysPerWeek: Number(current.training_days_per_week),
+      monthCount,
+      dayKinds,
+    };
+  }
+
+  private async updatePublishedInPlace(
+    m: EntityManager,
+    current: Record<string, any>,
+    nutrition: Record<string, any>,
+    input: Omit<ProgramAggregate, 'slug'>,
+  ) {
+    await this.validateReferences(m, input, true);
+    await query(m, `SET LOCAL motion.allow_program_in_place_edit = 'on'`);
+
+    await query(
+      m,
+      `UPDATE program_versions
+       SET title=$2, description=$3, intended_audience=$4, revision=revision+1
+       WHERE id=$1`,
+      [current.id, input.title, input.description, input.intendedAudience],
+    );
+    await query(
+      m,
+      `UPDATE nutrition_plan_versions SET revision=revision+1 WHERE id=$1`,
+      [nutrition.id],
+    );
+
+    const existingDays = (await query(
+      m,
+      `SELECT mp.id AS month_id, mp.position AS month_position,
+              w.position AS week_position,
+              d.id AS day_id, d.position AS day_position, d.kind,
+              d.workout_revision_id, d.nutrition_template_day_id
+       FROM monthly_plans mp
+       JOIN plan_weeks w ON w.monthly_plan_id = mp.id
+       JOIN plan_days d ON d.week_id = w.id
+       WHERE mp.program_version_id = $1
+       ORDER BY mp.position, w.position, d.position`,
+      [current.id],
+    )) as {
+      month_id: string;
+      month_position: number;
+      week_position: number;
+      day_id: string;
+      day_position: number;
+      kind: string;
+      workout_revision_id: string | null;
+      nutrition_template_day_id: string;
+    }[];
+
+    const monthIdByPos = new Map<number, string>();
+    const dayByKey = new Map<string, (typeof existingDays)[number]>();
+    for (const row of existingDays) {
+      monthIdByPos.set(Number(row.month_position), row.month_id);
+      dayByKey.set(
+        `${row.month_position}:${row.week_position}:${row.day_position}`,
+        row,
+      );
+    }
+
+    const workoutRevIds = existingDays
+      .map((d) => d.workout_revision_id)
+      .filter((x): x is string => Boolean(x));
+    const templateDayIds = existingDays.map((d) => d.nutrition_template_day_id);
+
+    const [existingExercises, existingSlots] = await Promise.all([
+      workoutRevIds.length
+        ? query(
+            m,
+            `SELECT we.id, we.workout_revision_id, we.exercise_revision_id, we.position,
+                    we.set_count, we.reps_min, we.reps_max, we.duration_seconds, we.rest_seconds,
+                    (
+                      EXISTS (SELECT 1 FROM workout_set_logs wsl WHERE wsl.workout_exercise_id = we.id)
+                      OR EXISTS (SELECT 1 FROM workout_manual_completions wmc WHERE wmc.workout_exercise_id = we.id)
+                    ) AS has_logs
+             FROM workout_exercises we
+             WHERE we.workout_revision_id = ANY($1::uuid[]) AND we.deleted_at IS NULL
+             ORDER BY we.workout_revision_id, we.position`,
+            [workoutRevIds],
+          )
+        : Promise.resolve([]),
+      templateDayIds.length
+        ? query(
+            m,
+            `SELECT ms.id, ms.template_day_id, ms.position, ms.meal_type,
+                    to_char(ms.local_time, 'HH24:MI') AS local_time,
+                    ms.default_meal_version_id,
+                    EXISTS (SELECT 1 FROM scheduled_meals sm WHERE sm.meal_slot_id = ms.id) AS has_scheduled
+             FROM meal_slots ms
+             WHERE ms.template_day_id = ANY($1::uuid[]) AND ms.deleted_at IS NULL
+             ORDER BY ms.template_day_id, ms.position`,
+            [templateDayIds],
+          )
+        : Promise.resolve([]),
+    ]);
+
+    const exByWorkout = new Map<string, Record<string, any>[]>();
+    for (const ex of existingExercises) {
+      const list = exByWorkout.get(ex.workout_revision_id) ?? [];
+      list.push(ex);
+      exByWorkout.set(ex.workout_revision_id, list);
+    }
+    const slotsByDay = new Map<string, Record<string, any>[]>();
+    for (const slot of existingSlots) {
+      const list = slotsByDay.get(slot.template_day_id) ?? [];
+      list.push(slot);
+      slotsByDay.set(slot.template_day_id, list);
+    }
+
+    const changedTemplateDayIds = new Set<string>();
+
+    for (let mi = 0; mi < input.months.length; mi += 1) {
+      const month = input.months[mi];
+      const monthId = monthIdByPos.get(mi + 1);
+      if (monthId) {
+        await query(m, `UPDATE monthly_plans SET title=$2 WHERE id=$1`, [
+          monthId,
+          month.title,
+        ]);
+      }
+
+      for (let wi = 0; wi < month.weeks.length; wi += 1) {
+        const week = month.weeks[wi];
+        for (let di = 0; di < week.days.length; di += 1) {
+          const day = week.days[di];
+          const existingDay = dayByKey.get(`${mi + 1}:${wi + 1}:${di + 1}`);
+          if (!existingDay) continue;
+
+          // 1. Update workout & exercises in place for training days
+          if (day.kind === 'TRAINING' && existingDay.workout_revision_id) {
+            const wrId = existingDay.workout_revision_id;
+            await query(
+              m,
+              `UPDATE workout_revisions SET title=$2, description=$3, revision=revision+1 WHERE id=$1`,
+              [wrId, day.workout.title, day.workout.description],
+            );
+
+            const curEx = exByWorkout.get(wrId) ?? [];
+            const nextEx = day.workout.exercises;
+            const sharedLen = Math.min(curEx.length, nextEx.length);
+            const hasPositionGap = curEx.some(
+              (row, idx) => Number(row.position) !== idx,
+            );
+            if (hasPositionGap) {
+              await query(
+                m,
+                `UPDATE workout_exercises SET position = position + 10000 WHERE workout_revision_id = $1 AND deleted_at IS NULL`,
+                [wrId],
+              );
+            }
+
+            for (let i = 0; i < sharedLen; i += 1) {
+              const oldRow = curEx[i];
+              const inc = nextEx[i];
+              const repsMin =
+                inc.prescription.mode === 'REPS'
+                  ? inc.prescription.repsMin
+                  : null;
+              const repsMax =
+                inc.prescription.mode === 'REPS'
+                  ? inc.prescription.repsMax
+                  : null;
+              const durationSeconds =
+                inc.prescription.mode === 'DURATION'
+                  ? inc.prescription.durationSeconds
+                  : null;
+              const unchanged =
+                !hasPositionGap &&
+                Number(oldRow.position) === i &&
+                oldRow.exercise_revision_id === inc.exerciseRevisionId &&
+                Number(oldRow.set_count) === inc.prescription.setCount &&
+                (oldRow.reps_min ?? null) === repsMin &&
+                (oldRow.reps_max ?? null) === repsMax &&
+                (oldRow.duration_seconds ?? null) === durationSeconds &&
+                Number(oldRow.rest_seconds) === inc.prescription.restSeconds;
+              if (unchanged) continue;
+
+              if (
+                oldRow.has_logs &&
+                oldRow.exercise_revision_id !== inc.exerciseRevisionId
+              ) {
+                // Soft-remove logged exercise so trainee history stays exact, then insert new row at same position.
+                await query(
+                  m,
+                  `UPDATE workout_exercises SET deleted_at = now() WHERE id = $1`,
+                  [oldRow.id],
+                );
+                await query(
+                  m,
+                  `INSERT INTO workout_exercises(id,workout_revision_id,exercise_revision_id,position,set_count,reps_min,reps_max,duration_seconds,rest_seconds)
+                   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                  [
+                    randomUUID(),
+                    wrId,
+                    inc.exerciseRevisionId,
+                    i,
+                    inc.prescription.setCount,
+                    repsMin,
+                    repsMax,
+                    durationSeconds,
+                    inc.prescription.restSeconds,
+                  ],
+                );
+              } else {
+                await query(
+                  m,
+                  `UPDATE workout_exercises
+                   SET position=$2, exercise_revision_id=$3, set_count=$4, reps_min=$5, reps_max=$6, duration_seconds=$7, rest_seconds=$8
+                   WHERE id=$1`,
+                  [
+                    oldRow.id,
+                    i,
+                    inc.exerciseRevisionId,
+                    inc.prescription.setCount,
+                    repsMin,
+                    repsMax,
+                    durationSeconds,
+                    inc.prescription.restSeconds,
+                  ],
+                );
+              }
+            }
+
+            // Extra trailing exercises to add
+            for (let i = sharedLen; i < nextEx.length; i += 1) {
+              const inc = nextEx[i];
+              await query(
+                m,
+                `INSERT INTO workout_exercises(id,workout_revision_id,exercise_revision_id,position,set_count,reps_min,reps_max,duration_seconds,rest_seconds)
+                 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+                [
+                  randomUUID(),
+                  wrId,
+                  inc.exerciseRevisionId,
+                  i,
+                  inc.prescription.setCount,
+                  inc.prescription.mode === 'REPS'
+                    ? inc.prescription.repsMin
+                    : null,
+                  inc.prescription.mode === 'REPS'
+                    ? inc.prescription.repsMax
+                    : null,
+                  inc.prescription.mode === 'DURATION'
+                    ? inc.prescription.durationSeconds
+                    : null,
+                  inc.prescription.restSeconds,
+                ],
+              );
+            }
+
+            // Removed trailing exercises
+            for (let i = nextEx.length; i < curEx.length; i += 1) {
+              const oldRow = curEx[i];
+              if (oldRow.has_logs) {
+                await query(
+                  m,
+                  `UPDATE workout_exercises SET deleted_at = now() WHERE id = $1`,
+                  [oldRow.id],
+                );
+              } else {
+                await query(m, `DELETE FROM workout_exercises WHERE id = $1`, [
+                  oldRow.id,
+                ]);
+              }
+            }
+          }
+
+          // 2. Update meal slots in place for this nutrition template day
+          const ntDayId = existingDay.nutrition_template_day_id;
+          const curSlots = slotsByDay.get(ntDayId) ?? [];
+          const nextSlots = day.meals;
+          const slotsEqual =
+            curSlots.length === nextSlots.length &&
+            curSlots.every(
+              (s, idx) =>
+                s.meal_type === nextSlots[idx].mealType &&
+                (s.local_time ?? null) === (nextSlots[idx].localTime ?? null) &&
+                s.default_meal_version_id === nextSlots[idx].mealVersionId,
+            );
+          if (!slotsEqual) {
+            const hasSlotGap = curSlots.some(
+              (s, idx) => Number(s.position) !== idx,
+            );
+            if (hasSlotGap) {
+              await query(
+                m,
+                `UPDATE meal_slots SET position = position + 10000 WHERE template_day_id = $1 AND deleted_at IS NULL`,
+                [ntDayId],
+              );
+            }
+            const sharedSlots = Math.min(curSlots.length, nextSlots.length);
+            for (let i = 0; i < sharedSlots; i += 1) {
+              const oldSlot = curSlots[i];
+              const inc = nextSlots[i];
+              if (
+                !hasSlotGap &&
+                Number(oldSlot.position) === i &&
+                oldSlot.meal_type === inc.mealType &&
+                (oldSlot.local_time ?? null) === (inc.localTime ?? null) &&
+                oldSlot.default_meal_version_id === inc.mealVersionId
+              ) {
+                continue;
+              }
+              await query(
+                m,
+                `UPDATE meal_slots SET position=$2, meal_type=$3, local_time=$4::time, default_meal_version_id=$5 WHERE id=$1`,
+                [
+                  oldSlot.id,
+                  i,
+                  inc.mealType,
+                  inc.localTime ?? null,
+                  inc.mealVersionId,
+                ],
+              );
+            }
+            for (let i = sharedSlots; i < nextSlots.length; i += 1) {
+              const inc = nextSlots[i];
+              await query(
+                m,
+                `INSERT INTO meal_slots(id,template_day_id,position,meal_type,local_time,default_meal_version_id)
+                 VALUES($1,$2,$3,$4,$5::time,$6)`,
+                [
+                  randomUUID(),
+                  ntDayId,
+                  i,
+                  inc.mealType,
+                  inc.localTime ?? null,
+                  inc.mealVersionId,
+                ],
+              );
+            }
+            for (let i = nextSlots.length; i < curSlots.length; i += 1) {
+              const oldSlot = curSlots[i];
+              if (oldSlot.has_scheduled) {
+                await query(
+                  m,
+                  `UPDATE meal_slots SET deleted_at = now() WHERE id = $1`,
+                  [oldSlot.id],
+                );
+              } else {
+                await query(m, `DELETE FROM meal_slots WHERE id = $1`, [
+                  oldSlot.id,
+                ]);
+              }
+            }
+            changedTemplateDayIds.add(ntDayId);
+          }
+        }
+      }
+    }
+
+    if (changedTemplateDayIds.size > 0) {
+      await this.syncPendingNutritionDays(m, [...changedTemplateDayIds]);
+    }
+  }
+
+  private async syncPendingNutritionDays(
+    m: EntityManager,
+    templateDayIds: string[],
+  ) {
+    // Only refresh today/future materialized nutrition_days where NO meal or item has been logged or user-swapped.
+    const untouchedDays = (await query(
+      m,
+      `SELECT nd.id, nd.template_day_id
+       FROM nutrition_days nd
+       JOIN program_enrollments pe ON pe.id = nd.enrollment_id
+       LEFT JOIN user_profiles up ON up.user_id = pe.user_id
+       WHERE nd.template_day_id = ANY($1::uuid[])
+         AND nd.local_date >= (now() AT TIME ZONE COALESCE(up.timezone, pe.timezone))::date
+         AND NOT EXISTS (
+           SELECT 1 FROM scheduled_meals sm
+           WHERE sm.nutrition_day_id = nd.id
+             AND (
+               sm.status <> 'PENDING'
+               OR sm.selection_version > 1
+               OR EXISTS (
+                 SELECT 1 FROM scheduled_meal_items smi
+                 WHERE smi.scheduled_meal_id = sm.id
+                   AND (smi.status <> 'PENDING' OR smi.selected_exchange_member_id <> smi.original_exchange_member_id)
+               )
+               OR EXISTS (
+                 SELECT 1
+                 FROM meal_item_substitutions mis
+                 JOIN scheduled_meal_items smi ON smi.id = mis.scheduled_meal_item_id
+                 WHERE smi.scheduled_meal_id = sm.id
+               )
+             )
+         )
+       FOR UPDATE OF nd`,
+      [templateDayIds],
+    )) as { id: string; template_day_id: string }[];
+    if (!untouchedDays.length) return;
+
+    const dayIds = untouchedDays.map((d) => d.id);
+    await query(
+      m,
+      `DELETE FROM scheduled_meals WHERE nutrition_day_id = ANY($1::uuid[])`,
+      [dayIds],
+    );
+
+    const activeSlots = (await query(
+      m,
+      `SELECT id, template_day_id, position, meal_type, local_time::text AS local_time, default_meal_version_id
+       FROM meal_slots
+       WHERE template_day_id = ANY($1::uuid[]) AND deleted_at IS NULL
+       ORDER BY template_day_id, position`,
+      [templateDayIds],
+    )) as {
+      id: string;
+      template_day_id: string;
+      position: number;
+      meal_type: string;
+      local_time: string | null;
+      default_meal_version_id: string;
+    }[];
+    if (!activeSlots.length) return;
+
+    const slotsByTemplate = new Map<string, typeof activeSlots>();
+    const mealVersionIds = new Set<string>();
+    for (const slot of activeSlots) {
+      const list = slotsByTemplate.get(slot.template_day_id) ?? [];
+      list.push(slot);
+      slotsByTemplate.set(slot.template_day_id, list);
+      mealVersionIds.add(slot.default_meal_version_id);
+    }
+
+    const templateItems = (await query(
+      m,
+      `SELECT mi.meal_version_id, mi.position, mi.default_exchange_member_id, mi.exchange_units,
+              (mi.exchange_units * fem.portion_g_per_unit) AS portion_g
+       FROM meal_items mi
+       JOIN food_exchange_members fem ON fem.id = mi.default_exchange_member_id
+       WHERE mi.meal_version_id = ANY($1::uuid[])
+       ORDER BY mi.meal_version_id, mi.position`,
+      [[...mealVersionIds]],
+    )) as {
+      meal_version_id: string;
+      position: number;
+      default_exchange_member_id: string;
+      exchange_units: string | number;
+      portion_g: string | number;
+    }[];
+    const itemsByMeal = new Map<string, typeof templateItems>();
+    for (const item of templateItems) {
+      const list = itemsByMeal.get(item.meal_version_id) ?? [];
+      list.push(item);
+      itemsByMeal.set(item.meal_version_id, list);
+    }
+
+    const smIds: string[] = [];
+    const smDayIds: string[] = [];
+    const smSlotIds: string[] = [];
+    const smPos: number[] = [];
+    const smTypes: string[] = [];
+    const smTimes: (string | null)[] = [];
+    const smVersions: string[] = [];
+
+    const smiIds: string[] = [];
+    const smiMealIds: string[] = [];
+    const smiPos: number[] = [];
+    const smiMemberIds: string[] = [];
+    const smiUnits: (string | number)[] = [];
+    const smiPortions: (string | number)[] = [];
+
+    for (const nd of untouchedDays) {
+      const slots = slotsByTemplate.get(nd.template_day_id) ?? [];
+      for (const slot of slots) {
+        const smId = randomUUID();
+        smIds.push(smId);
+        smDayIds.push(nd.id);
+        smSlotIds.push(slot.id);
+        smPos.push(slot.position);
+        smTypes.push(slot.meal_type);
+        smTimes.push(slot.local_time);
+        smVersions.push(slot.default_meal_version_id);
+        for (const item of itemsByMeal.get(slot.default_meal_version_id) ??
+          []) {
+          smiIds.push(randomUUID());
+          smiMealIds.push(smId);
+          smiPos.push(item.position);
+          smiMemberIds.push(item.default_exchange_member_id);
+          smiUnits.push(item.exchange_units);
+          smiPortions.push(item.portion_g);
+        }
+      }
+    }
+
+    if (smIds.length) {
+      await query(
+        m,
+        `INSERT INTO scheduled_meals(
+           id, nutrition_day_id, meal_slot_id, position, meal_type, local_time,
+           original_meal_version_id, selected_meal_version_id, selection_version, version, status
+         )
+         SELECT id, day_id, slot_id, pos, mt, lt::time, mv_id, mv_id, 1, 1, 'PENDING'
+         FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::integer[], $5::text[], $6::text[], $7::uuid[])
+           AS t(id, day_id, slot_id, pos, mt, lt, mv_id)`,
+        [smIds, smDayIds, smSlotIds, smPos, smTypes, smTimes, smVersions],
+      );
+    }
+    if (smiIds.length) {
+      await query(
+        m,
+        `INSERT INTO scheduled_meal_items(
+           id, scheduled_meal_id, selection_version, position,
+           original_exchange_member_id, selected_exchange_member_id,
+           exchange_units, portion_g, version, status
+         )
+         SELECT id, sm_id, 1, pos, member_id, member_id, units, portion_g, 1, 'PENDING'
+         FROM unnest($1::uuid[], $2::uuid[], $3::integer[], $4::uuid[], $5::numeric[], $6::numeric[])
+           AS t(id, sm_id, pos, member_id, units, portion_g)`,
+        [smiIds, smiMealIds, smiPos, smiMemberIds, smiUnits, smiPortions],
+      );
+    }
   }
 
   async publish(actor: Actor, id: string) {
@@ -392,9 +1029,141 @@ export class ProgramService {
         `UPDATE program_versions SET status='PUBLISHED',revision=revision+1 WHERE id=$1`,
         [version.id],
       );
+      await this.cleanupExpiredSupersededVersionsInTx(m, id);
       return id;
     });
     return this.get(resourceId);
+  }
+
+  /**
+   * Automatically removes superseded program versions whose last active trainee
+   * enrollment has completed (+ 48h safety buffer). Versions with zero total
+   * enrollments are hard-deleted; versions with historical enrollments are
+   * soft-deleted (`deleted_at = now()`) so past trainee logs stay 100% intact.
+   */
+  async cleanupExpiredSupersededVersions(
+    targetProgramId?: string,
+  ): Promise<{ cleaned: number; hardDeleted: number; softDeleted: number }> {
+    return this.db.transaction((m) =>
+      this.cleanupExpiredSupersededVersionsInTx(m, targetProgramId),
+    );
+  }
+
+  private async cleanupExpiredSupersededVersionsInTx(
+    m: EntityManager,
+    targetProgramId?: string,
+  ): Promise<{ cleaned: number; hardDeleted: number; softDeleted: number }> {
+    const candidates = (await query(
+      m,
+      `SELECT pv.id, pv.program_id, pv.nutrition_plan_version_id, pv.version
+       FROM program_versions pv
+       WHERE pv.deleted_at IS NULL
+         AND ($1::uuid IS NULL OR pv.program_id = $1::uuid)
+         AND pv.version < COALESCE((
+           SELECT MAX(vp.version)
+           FROM program_versions vp
+           WHERE vp.program_id = pv.program_id
+             AND vp.deleted_at IS NULL
+             AND vp.status = 'PUBLISHED'
+         ), 0)
+       ORDER BY pv.program_id, pv.version ASC
+       FOR UPDATE OF pv SKIP LOCKED`,
+      [targetProgramId ?? null],
+    )) as {
+      id: string;
+      program_id: string;
+      nutrition_plan_version_id: string;
+      version: number;
+    }[];
+
+    if (!candidates.length) {
+      return { cleaned: 0, hardDeleted: 0, softDeleted: 0 };
+    }
+
+    const candidateIds = candidates.map((c) => c.id);
+    const statsMap = await this.getActiveEnrollmentStats(m, candidateIds);
+
+    // Check historical last-activity dates so we still respect the 48h buffer
+    // after the final enrollment's end date before soft-deleting.
+    const bufferCheckRows = (await query(
+      m,
+      `SELECT pe.program_version_id,
+              to_char(
+                MAX(
+                  CASE
+                    WHEN pe.ended_at IS NOT NULL THEN pe.ended_at::date
+                    ELSE LEAST(
+                      GREATEST(
+                        pe.starts_on + GREATEST(npv.duration_days - 1, 0),
+                        COALESCE(
+                          (SELECT MAX(sd.local_date) FROM scheduled_days sd WHERE sd.enrollment_id = pe.id),
+                          pe.starts_on
+                        )
+                      ),
+                      pe.starts_on + GREATEST(npv.duration_days - 1, 0) + ${ENROLLMENT_INACTIVITY_GRACE_DAYS}
+                    )
+                  END
+                ),
+                'YYYY-MM-DD'
+              ) AS last_finished_date
+       FROM program_enrollments pe
+       JOIN program_versions pv ON pv.id = pe.program_version_id
+       JOIN nutrition_plan_versions npv ON npv.id = pv.nutrition_plan_version_id
+       WHERE pe.program_version_id = ANY($1::uuid[])
+       GROUP BY pe.program_version_id`,
+      [candidateIds],
+    )) as { program_version_id: string; last_finished_date: string | null }[];
+    const lastFinishedByVersion = new Map<string, string | null>(
+      bufferCheckRows.map((r) => [r.program_version_id, r.last_finished_date]),
+    );
+    const [nowRow] = await query(
+      m,
+      `SELECT to_char((now() AT TIME ZONE 'UTC')::date - ${AUTO_CLEANUP_BUFFER_DAYS}, 'YYYY-MM-DD') AS cutoff_date`,
+    );
+    const cutoffDate = String(nowRow.cutoff_date);
+
+    let hardDeleted = 0;
+    let softDeleted = 0;
+
+    for (const candidate of candidates) {
+      const stats = statsMap.get(candidate.id) ?? EMPTY_ENROLLMENT_STATS;
+      if (stats.activeEnrollments > 0) continue;
+
+      const inUse = await this.versionsInUse(
+        m,
+        [candidate.id],
+        [candidate.nutrition_plan_version_id],
+      );
+      if (stats.totalEnrollments === 0 && !inUse) {
+        await query(m, `SET LOCAL motion.allow_program_delete = 'on'`);
+        await this.deleteVersionRows(
+          m,
+          [candidate.id],
+          [candidate.nutrition_plan_version_id],
+        );
+        hardDeleted += 1;
+        continue;
+      }
+
+      const lastFinishedStr = lastFinishedByVersion.get(candidate.id);
+      if (lastFinishedStr && lastFinishedStr > cutoffDate) {
+        continue;
+      }
+
+      await query(m, `SET LOCAL motion.allow_program_delete = 'on'`);
+      await query(
+        m,
+        `UPDATE program_versions SET deleted_at = now() WHERE id = $1`,
+        [candidate.id],
+      );
+      softDeleted += 1;
+    }
+
+    return {
+      cleaned: hardDeleted + softDeleted,
+      hardDeleted,
+      softDeleted,
+    };
   }
 
   async archive(actor: Actor, id: string) {
@@ -419,7 +1188,7 @@ export class ProgramService {
   }
 
   private async getActiveEnrollmentStats(
-    m: EntityManager,
+    m: DataSource | EntityManager,
     versionIds: string[],
   ): Promise<Map<string, EnrollmentWindowStats>> {
     const result = new Map<string, EnrollmentWindowStats>();
@@ -473,7 +1242,8 @@ export class ProgramService {
                  0
                ) * 28
              )
-           ) AS expected_end_date
+           ) AS expected_end_date,
+           (pe.starts_on + GREATEST(npv.duration_days - 1, 0) + ${ENROLLMENT_INACTIVITY_GRACE_DAYS}) AS max_lifecycle_end_date
          FROM program_enrollments pe
          LEFT JOIN user_profiles up ON up.user_id = pe.user_id
          JOIN program_versions pv ON pv.id = pe.program_version_id
@@ -484,9 +1254,13 @@ export class ProgramService {
        active_bounds AS (
          SELECT
            *,
-           GREATEST(expected_end_date, local_today + unscheduled_months * 28) AS effective_end_date
+           LEAST(
+             GREATEST(expected_end_date, local_today + unscheduled_months * 28),
+             max_lifecycle_end_date
+           ) AS effective_end_date
          FROM enrollment_bounds
          WHERE ended_at IS NULL
+           AND local_today <= max_lifecycle_end_date
            AND (
              expected_end_date >= local_today
              OR (month_count > 0 AND completed_months < month_count)
@@ -506,7 +1280,7 @@ export class ProgramService {
                WHEN (MAX(((ab.effective_end_date + 1)::timestamp AT TIME ZONE ab.tz)) AT TIME ZONE 'UTC')::time > time '00:00:00'
                THEN 1
                ELSE 0
-             END
+             END + ${AUTO_CLEANUP_BUFFER_DAYS}
            ),
            'YYYY-MM-DD'
          ) AS earliest_deletable_on,
@@ -1690,7 +2464,7 @@ export class ProgramService {
   ) {
     const [shape] = await query(
       m,
-      `SELECT count(DISTINCT mp.id)::integer AS months,count(DISTINCT w.id)::integer AS weeks,count(DISTINCT d.id)::integer AS days,count(DISTINCT nt.id)::integer AS nutrition_days,count(DISTINCT ms.id)::integer AS slots,count(DISTINCT d.id) FILTER(WHERE d.kind='TRAINING')::integer AS training_days FROM monthly_plans mp LEFT JOIN plan_weeks w ON w.monthly_plan_id=mp.id LEFT JOIN plan_days d ON d.week_id=w.id LEFT JOIN nutrition_template_days nt ON nt.id=d.nutrition_template_day_id LEFT JOIN meal_slots ms ON ms.template_day_id=nt.id WHERE mp.program_version_id=$1`,
+      `SELECT count(DISTINCT mp.id)::integer AS months,count(DISTINCT w.id)::integer AS weeks,count(DISTINCT d.id)::integer AS days,count(DISTINCT nt.id)::integer AS nutrition_days,count(DISTINCT ms.id) FILTER(WHERE ms.deleted_at IS NULL)::integer AS slots,count(DISTINCT d.id) FILTER(WHERE d.kind='TRAINING')::integer AS training_days FROM monthly_plans mp LEFT JOIN plan_weeks w ON w.monthly_plan_id=mp.id LEFT JOIN plan_days d ON d.week_id=w.id LEFT JOIN nutrition_template_days nt ON nt.id=d.nutrition_template_day_id LEFT JOIN meal_slots ms ON ms.template_day_id=nt.id AND ms.deleted_at IS NULL WHERE mp.program_version_id=$1`,
       [version.id],
     );
     const expectedDays = shape.months * 28;
@@ -1711,7 +2485,7 @@ export class ProgramService {
       throw new ApiError('PROGRAM_SCHEDULE_INCOMPLETE', 422);
     const [emptyDay] = await query(
       m,
-      `SELECT nt.id FROM nutrition_template_days nt LEFT JOIN meal_slots ms ON ms.template_day_id=nt.id WHERE nt.nutrition_plan_version_id=$1 GROUP BY nt.id HAVING count(ms.id)=0 LIMIT 1`,
+      `SELECT nt.id FROM nutrition_template_days nt LEFT JOIN meal_slots ms ON ms.template_day_id=nt.id AND ms.deleted_at IS NULL WHERE nt.nutrition_plan_version_id=$1 GROUP BY nt.id HAVING count(ms.id)=0 LIMIT 1`,
       [nutrition.id],
     );
     if (emptyDay) throw new ApiError('PROGRAM_SCHEDULE_INCOMPLETE', 422);
@@ -1723,21 +2497,21 @@ export class ProgramService {
     if (invalidWeek.length) throw new ApiError('PROGRAM_WEEK_INVALID', 422);
     const [workouts] = await query(
       m,
-      `SELECT count(*)::integer AS total,count(*) FILTER(WHERE wr.status<>'DRAFT')::integer AS non_draft,count(*) FILTER(WHERE x.exercise_count=0)::integer AS empty FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_revisions wr ON wr.id=d.workout_revision_id LEFT JOIN LATERAL(SELECT count(*)::integer AS exercise_count FROM workout_exercises we WHERE we.workout_revision_id=wr.id) x ON true WHERE mp.program_version_id=$1 AND d.kind='TRAINING'`,
+      `SELECT count(*)::integer AS total,count(*) FILTER(WHERE wr.status<>'DRAFT')::integer AS non_draft,count(*) FILTER(WHERE x.exercise_count=0)::integer AS empty FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_revisions wr ON wr.id=d.workout_revision_id LEFT JOIN LATERAL(SELECT count(*)::integer AS exercise_count FROM workout_exercises we WHERE we.workout_revision_id=wr.id AND we.deleted_at IS NULL) x ON true WHERE mp.program_version_id=$1 AND d.kind='TRAINING'`,
       [version.id],
     );
     if (workouts.total === 0 || workouts.empty > 0 || workouts.non_draft > 0)
       throw new ApiError('PROGRAM_WORKOUTS_INCOMPLETE', 422);
     const [exerciseCheck] = await query(
       m,
-      `SELECT count(*)::integer AS total,count(*) FILTER(WHERE er.status<>'PUBLISHED' OR er.deleted_at IS NOT NULL OR e.archived OR e.deleted_at IS NOT NULL OR length(trim(er.content->>'description'))=0)::integer AS invalid FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_exercises we ON we.workout_revision_id=d.workout_revision_id JOIN exercise_revisions er ON er.id=we.exercise_revision_id JOIN exercises e ON e.id=er.exercise_id WHERE mp.program_version_id=$1`,
+      `SELECT count(*)::integer AS total,count(*) FILTER(WHERE er.status<>'PUBLISHED' OR er.deleted_at IS NOT NULL OR e.archived OR e.deleted_at IS NOT NULL OR length(trim(er.content->>'description'))=0)::integer AS invalid FROM plan_days d JOIN plan_weeks w ON w.id=d.week_id JOIN monthly_plans mp ON mp.id=w.monthly_plan_id JOIN workout_exercises we ON we.workout_revision_id=d.workout_revision_id AND we.deleted_at IS NULL JOIN exercise_revisions er ON er.id=we.exercise_revision_id JOIN exercises e ON e.id=er.exercise_id WHERE mp.program_version_id=$1`,
       [version.id],
     );
     if (exerciseCheck.total === 0 || exerciseCheck.invalid > 0)
       throw new ApiError('PROGRAM_EXERCISE_UNAVAILABLE', 422);
     const [badMeals] = await query(
       m,
-      `SELECT count(*)::integer AS total FROM meal_slots ms JOIN nutrition_template_days nt ON nt.id=ms.template_day_id JOIN meal_versions mv ON mv.id=ms.default_meal_version_id JOIN meals m ON m.id=mv.meal_id JOIN meal_sections sec ON sec.id=mv.section_id WHERE nt.nutrition_plan_version_id=$1 AND (mv.status<>'PUBLISHED' OR mv.deleted_at IS NOT NULL OR mv.availability_status<>'AVAILABLE' OR m.archived OR m.deleted_at IS NOT NULL OR sec.archived OR NOT EXISTS(SELECT 1 FROM meal_items mi WHERE mi.meal_version_id=mv.id) OR EXISTS(SELECT 1 FROM meal_items mi JOIN food_exchange_members fem ON fem.id=mi.default_exchange_member_id JOIN food_exchange_group_versions fgv ON fgv.id=fem.group_version_id JOIN food_exchange_groups fg ON fg.id=fgv.group_id JOIN food_versions fv ON fv.id=fem.food_version_id JOIN foods f ON f.id=fv.food_id WHERE mi.meal_version_id=mv.id AND (fg.archived OR fg.deleted_at IS NOT NULL OR fgv.status<>'PUBLISHED' OR fgv.deleted_at IS NOT NULL OR fv.status<>'PUBLISHED' OR fv.deleted_at IS NOT NULL OR f.archived OR f.deleted_at IS NOT NULL)))`,
+      `SELECT count(*)::integer AS total FROM meal_slots ms JOIN nutrition_template_days nt ON nt.id=ms.template_day_id JOIN meal_versions mv ON mv.id=ms.default_meal_version_id JOIN meals m ON m.id=mv.meal_id JOIN meal_sections sec ON sec.id=mv.section_id WHERE nt.nutrition_plan_version_id=$1 AND ms.deleted_at IS NULL AND (mv.status<>'PUBLISHED' OR mv.deleted_at IS NOT NULL OR mv.availability_status<>'AVAILABLE' OR m.archived OR m.deleted_at IS NOT NULL OR sec.archived OR NOT EXISTS(SELECT 1 FROM meal_items mi WHERE mi.meal_version_id=mv.id) OR EXISTS(SELECT 1 FROM meal_items mi JOIN food_exchange_members fem ON fem.id=mi.default_exchange_member_id JOIN food_exchange_group_versions fgv ON fgv.id=fem.group_version_id JOIN food_exchange_groups fg ON fg.id=fgv.group_id JOIN food_versions fv ON fv.id=fem.food_version_id JOIN foods f ON f.id=fv.food_id WHERE mi.meal_version_id=mv.id AND (fem.deleted_at IS NOT NULL OR fg.archived OR fg.deleted_at IS NOT NULL OR fgv.status<>'PUBLISHED' OR fgv.deleted_at IS NOT NULL OR fv.status<>'PUBLISHED' OR fv.deleted_at IS NOT NULL OR f.archived OR f.deleted_at IS NOT NULL)))`,
       [nutrition.id],
     );
     if (badMeals.total > 0)

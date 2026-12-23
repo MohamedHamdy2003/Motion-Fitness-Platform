@@ -24,5 +24,6 @@ import { RewriterService } from '../../infrastructure/ai/rewriter.service';
     ProgramService,
     RewriterService,
   ],
+  exports: [ProgramService],
 })
 export class ContentModule {}

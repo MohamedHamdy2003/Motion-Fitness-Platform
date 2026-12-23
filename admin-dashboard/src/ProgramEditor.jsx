@@ -52,8 +52,68 @@ import {
 import {
   OutdatedReferencesBanner,
   VersionDeleteDialog,
+  formatActiveTraineesAr,
+  formatIsoDayAr,
   formatOldVersionsAr,
 } from './VersionDeleteDialog';
+
+function sameCodeSet(a = [], b = []) {
+  const sa = new Set(a);
+  const sb = new Set(b);
+  if (sa.size !== sb.size) return false;
+  for (const item of sa) if (!sb.has(item)) return false;
+  return true;
+}
+
+function detectStructuralChangesAr(loaded, form) {
+  if (!loaded || loaded.status !== 'PUBLISHED') return [];
+  const reasons = [];
+  if (loaded.primary_goal !== form.primaryGoal) {
+    reasons.push('الهدف الأساسي');
+  }
+  const origGoals = loaded.supported_goals?.length
+    ? loaded.supported_goals
+    : [loaded.primary_goal].filter(Boolean);
+  if (!sameCodeSet(origGoals, form.supportedGoals || [])) {
+    reasons.push('الأهداف المدعومة');
+  }
+  if (loaded.ideal_level !== form.idealLevel) {
+    reasons.push('المستوى المثالي');
+  }
+  const origLevels = loaded.supported_levels?.length
+    ? loaded.supported_levels
+    : [loaded.ideal_level].filter(Boolean);
+  if (!sameCodeSet(origLevels, form.supportedLevels || [])) {
+    reasons.push('المستويات المدعومة');
+  }
+  if (
+    Number(loaded.training_days_per_week) !== Number(form.trainingDaysPerWeek)
+  ) {
+    reasons.push('عدد أيام التدريب');
+  }
+  const origMonths = loaded.months || [];
+  if (origMonths.length !== (form.months || []).length) {
+    reasons.push('عدد الشهور');
+  } else {
+    let dayKindChanged = false;
+    for (let mi = 0; mi < origMonths.length && !dayKindChanged; mi += 1) {
+      const ow = origMonths[mi]?.weeks || [];
+      const nw = form.months[mi]?.weeks || [];
+      for (let wi = 0; wi < ow.length && !dayKindChanged; wi += 1) {
+        const od = ow[wi]?.days || [];
+        const nd = nw[wi]?.days || [];
+        for (let di = 0; di < od.length; di += 1) {
+          if (od[di]?.kind !== nd[di]?.kind) {
+            dayKindChanged = true;
+            break;
+          }
+        }
+      }
+    }
+    if (dayKindChanged) reasons.push('تحويل يوم تدريب/راحة');
+  }
+  return reasons;
+}
 
 function mapVersionOption(item, getTitle, showVersion = true) {
   const baseTitle = getTitle(item);
@@ -94,7 +154,7 @@ async function initialChoices(api, path, getTitle, selectedIds = []) {
       }),
     ),
   ]);
-  const showVersion = path !== '/admin/exercises';
+  const showVersion = path !== '/admin/exercises' && path !== '/admin/meals';
   const selectedItems = selectedPages.flatMap((page) => page.items || []);
   return mergeOptions(
     selectedItems.map((item) => mapVersionOption(item, getTitle, showVersion)),
@@ -156,7 +216,7 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
         extra: { includeArchived: 'false', preferPublished: 'true' },
       });
       const mapped = res.items.map((item) =>
-        mapVersionOption(item, (entry) => entry.title || entry.slug),
+        mapVersionOption(item, (entry) => entry.title || entry.slug, false),
       );
       setOptions((prev) =>
         prev ? { ...prev, meals: mergeOptions(prev.meals, mapped) } : prev,
@@ -313,7 +373,13 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
         }
       }
       setSuccess(
-        action === 'publish' ? 'تم نشر البرنامج بنجاح.' : 'تم حفظ المسودة.',
+        action === 'publish'
+          ? 'تم نشر البرنامج بنجاح.'
+          : data?.edit_mode === 'IN_PLACE'
+            ? 'تم حفظ التعديلات وتطبيقها مباشرةً على الإصدار الحالي للمتدربين.'
+            : data?.edit_mode === 'NEW_VERSION'
+              ? 'تم إنشاء مسودة إصدار جديد لحماية جداول المتدربين الحاليين. اضغط «نشر البرنامج» لتفعيله للجدد.'
+              : 'تم حفظ المسودة.',
       );
     } catch (reason) {
       setError(reason);
@@ -506,12 +572,25 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
           },
         ]
     : [];
-  const supersededVersionCount = programVersions.filter(
+  const supersededVersions = programVersions.filter(
     (entry) => entry.is_superseded,
-  ).length;
+  );
+  const supersededVersionCount = supersededVersions.length;
+  const retiringActiveCount = supersededVersions.reduce(
+    (sum, entry) => sum + Number(entry.active_enrollment_count || 0),
+    0,
+  );
+  const retiringAutoCleanupOn = supersededVersions.reduce((latest, entry) => {
+    const d = entry.earliest_deletable_on;
+    if (!d) return latest;
+    return !latest || d > latest ? d : latest;
+  }, null);
   const cleanableOldCount = programVersions.filter(
     (entry) => entry.is_superseded && entry.can_delete,
   ).length;
+  const structuralChangesAr = detectStructuralChangesAr(loaded, form);
+  const willCreateNewVersion =
+    loaded?.status === 'PUBLISHED' && structuralChangesAr.length > 0;
 
   return (
     <>
@@ -526,13 +605,25 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
               <div className="editor-meta-line">
                 <Status value={loaded.archived ? 'ARCHIVED' : loaded.status} />
                 <span className="version">الإصدار {loaded.version}</span>
-                {supersededVersionCount > 0 && (
+                {supersededVersionCount > 0 &&
+                retiringActiveCount > 0 &&
+                retiringAutoCleanupOn ? (
                   <span
                     className="version-chip is-old"
-                    title="افتح نافذة الحذف لمراجعة الإصدارات القديمة وتنظيف غير المستخدم منها"
+                    title="سيتم تنظيف الإصدار السابق تلقائياً في الخلفية بعد انتهاء تسجيل آخر متدرب فيه"
                   >
-                    {formatOldVersionsAr(supersededVersionCount)}
+                    إصدار سابق ({formatActiveTraineesAr(retiringActiveCount)}) ·
+                    يُحذف تلقائياً في {formatIsoDayAr(retiringAutoCleanupOn)}
                   </span>
+                ) : (
+                  supersededVersionCount > 0 && (
+                    <span
+                      className="version-chip is-old"
+                      title="افتح نافذة الحذف لمراجعة الإصدارات القديمة وتنظيف غير المستخدم منها"
+                    >
+                      {formatOldVersionsAr(supersededVersionCount)}
+                    </span>
+                  )
                 )}
               </div>
             )}
@@ -572,7 +663,13 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
               disabled={saving || Boolean(loaded && !dirty)}
               onClick={() => perform('save')}
             >
-              {saving && busyAction === 'save' ? 'جارٍ الحفظ…' : 'حفظ المسودة'}
+              {saving && busyAction === 'save'
+                ? 'جارٍ الحفظ…'
+                : loaded?.status === 'PUBLISHED'
+                  ? willCreateNewVersion
+                    ? 'حفظ كإصدار جديد (مسودة)'
+                    : 'حفظ وتطبيق مباشر'
+                  : 'حفظ المسودة'}
             </button>
           )}
           {loaded?.status === 'DRAFT' && !loaded.archived && (
@@ -594,8 +691,9 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
         !loaded.archived &&
         tab !== 'hints' && (
           <p className="inline-help">
-            حفظ التعديلات ينشئ مسودة إصدار جديد مع الإبقاء على الإصدار المنشور
-            الحالي للمتدربين.
+            {willCreateNewVersion
+              ? `قمت بتعديل خاصية أساسية (${structuralChangesAr.join('، ')}). سيتم إنشاء مسودة إصدار جديد لحماية جداول المتدربين الحاليين، وعند نشره سيُؤرشف الإصدار السابق ويُحذف تلقائياً في الخلفية بعد انتهاء آخر متدرب فيه.`
+              : 'تعديلات المحتوى (النصوص، التمارين، المجموعات والعدات، والوجبات) تُحفظ وتُطبّق مباشرةً على الإصدار الحالي للمتدربين في الأيام القادمة والجدد بدون إنشاء إصدار جديد.'}
           </p>
         )}
       {(dirty || hintDirty) && loaded?.status === 'DRAFT' && (
