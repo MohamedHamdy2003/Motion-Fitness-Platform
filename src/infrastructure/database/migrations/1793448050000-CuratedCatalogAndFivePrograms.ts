@@ -29,7 +29,12 @@ export class CuratedCatalogAndFivePrograms1793448050000 implements MigrationInte
     await insertCuratedPrograms(q);
   }
 
-  async down(): Promise<void> {
-    // Destructive data replacement migration; intentionally no-op on down.
+  async down(q: QueryRunner): Promise<void> {
+    await q.query(`
+      DROP TRIGGER IF EXISTS immutable_exercise ON exercise_revisions;
+      CREATE TRIGGER immutable_exercise
+        BEFORE UPDATE OR DELETE ON exercise_revisions
+        FOR EACH ROW EXECUTE FUNCTION protect_published_content();
+    `);
   }
 }

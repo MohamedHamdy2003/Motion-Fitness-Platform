@@ -1,8 +1,5 @@
 import { MigrationInterface, QueryRunner } from 'typeorm';
-import {
-  EXTRA_SEEDED_MEALS,
-  syncCanonicalMealSectionsAndMeals,
-} from '../../../modules/content/meal-sections';
+import { syncCanonicalMealSectionsAndMeals } from '../../../modules/content/meal-sections';
 
 export class FixedMealSectionsAndMeals1793448049000 implements MigrationInterface {
   name = 'FixedMealSectionsAndMeals1793448049000';
@@ -29,18 +26,6 @@ export class FixedMealSectionsAndMeals1793448049000 implements MigrationInterfac
   }
 
   async down(q: QueryRunner): Promise<void> {
-    const extraSlugs = EXTRA_SEEDED_MEALS.map((m) => m.slug);
-    await q.query(
-      `DELETE FROM meals
-       WHERE slug = ANY($1::text[])
-         AND NOT EXISTS (
-           SELECT 1
-           FROM meal_versions mv
-           JOIN meal_slots ms ON ms.default_meal_version_id = mv.id
-           WHERE mv.meal_id = meals.id
-         )`,
-      [extraSlugs],
-    );
     await q.query(`
       UPDATE meal_slots SET local_time = '16:30'::time WHERE local_time IS NULL;
       UPDATE scheduled_meals SET local_time = '16:30'::time WHERE local_time IS NULL;
