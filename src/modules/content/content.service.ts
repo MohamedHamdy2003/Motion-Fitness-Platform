@@ -49,8 +49,7 @@ export class ContentService {
       conditions.push(`NOT i.archived AND v.status = $${params.length}`);
     } else if (
       !hasIds &&
-      (filters.includeArchived === false ||
-        (kind === 'foods' && filters.includeArchived !== true))
+      (filters.includeArchived === false || filters.includeArchived !== true)
     ) {
       conditions.push('NOT i.archived');
     }
@@ -162,7 +161,7 @@ export class ContentService {
         slug,
       ]);
       return this.insertVersion(m, kind, id, 1, content, {
-        publish: kind === 'foods',
+        publish: true,
       });
     });
   }
@@ -289,7 +288,7 @@ export class ContentService {
       if (!v) throw new ApiError('NOT_FOUND', 404);
       if (publish) {
         if (v.status !== 'DRAFT') {
-          if (kind === 'foods' && v.status === 'PUBLISHED') return v;
+          if (v.status === 'PUBLISHED') return v;
           throw new ApiError('ALREADY_PUBLISHED', 409);
         }
         await this.validateReferences(m, v.content, kind);
@@ -309,6 +308,17 @@ export class ContentService {
             m,
             `UPDATE ${versions} SET status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
             [v.id],
+          )
+        )[0];
+      }
+      if (kind === 'exercises') {
+        // Exercises are unversioned in practice: edit in place so linked programs & trainees get updated videos/cues immediately.
+        await this.validateReferences(m, content!, kind);
+        return (
+          await query(
+            m,
+            `UPDATE ${versions} SET content=$2,media_id=$3,status='PUBLISHED',revision=revision+1 WHERE id=$1 RETURNING *`,
+            [v.id, content, content!.mediaId],
           )
         )[0];
       }
@@ -369,36 +379,34 @@ export class ContentService {
         [id],
       );
       if (!item) throw new ApiError('NOT_FOUND', 404);
-      if (kind === 'foods') {
-        const visibleVersions = await query(
-          m,
-          `SELECT id, version, status FROM ${versions} WHERE ${fk}=$1 AND deleted_at IS NULL ORDER BY version DESC FOR UPDATE`,
-          [id],
-        );
-        const enriched = await enrichLibraryVersions(
-          m,
-          'food',
-          Boolean(item.archived),
-          visibleVersions,
-        );
-        const blocking = enriched.find(
-          (row) =>
-            row.active_enrollment_count > 0 || row.referenced_by_count > 0,
-        );
-        if (blocking) {
-          const msg =
-            blocking.active_enrollment_count > 0
-              ? `This food has ${blocking.active_enrollment_count} active trainee enrollment(s) and cannot be archived.`
-              : `This food is still referenced by ${blocking.referenced_by_count} active item(s) and cannot be archived.`;
-          throw new ApiError('CONTENT_VERSION_IN_USE', 409, msg, {
-            blockReason: blocking.block_reason,
-            activeEnrollments: blocking.active_enrollment_count,
-            referencedByCount: blocking.referenced_by_count,
-            referencedBy: blocking.referenced_by,
-            earliestDeletableOn: blocking.earliest_deletable_on,
-            daysRemaining: blocking.days_remaining,
-          });
-        }
+      const visibleVersions = await query(
+        m,
+        `SELECT id, version, status FROM ${versions} WHERE ${fk}=$1 AND deleted_at IS NULL ORDER BY version DESC FOR UPDATE`,
+        [id],
+      );
+      const enriched = await enrichLibraryVersions(
+        m,
+        kind === 'exercises' ? 'exercise' : 'food',
+        Boolean(item.archived),
+        visibleVersions,
+      );
+      const blocking = enriched.find(
+        (row) => row.active_enrollment_count > 0 || row.referenced_by_count > 0,
+      );
+      if (blocking) {
+        const label = kind === 'exercises' ? 'exercise' : 'food';
+        const msg =
+          blocking.active_enrollment_count > 0
+            ? `This ${label} has ${blocking.active_enrollment_count} active trainee enrollment(s) and cannot be archived.`
+            : `This ${label} is still referenced by ${blocking.referenced_by_count} active item(s) and cannot be archived.`;
+        throw new ApiError('CONTENT_VERSION_IN_USE', 409, msg, {
+          blockReason: blocking.block_reason,
+          activeEnrollments: blocking.active_enrollment_count,
+          referencedByCount: blocking.referenced_by_count,
+          referencedBy: blocking.referenced_by,
+          earliestDeletableOn: blocking.earliest_deletable_on,
+          daysRemaining: blocking.days_remaining,
+        });
       }
       await query(m, `UPDATE ${items} SET archived=true WHERE id=$1`, [id]);
       return { id, archived: true };

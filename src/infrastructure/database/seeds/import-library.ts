@@ -146,7 +146,7 @@ export async function importLibrary(db: DataSource, path: string) {
           item.slug,
         ]);
         await service.insertVersion(m, kind, item.id, 1, item.content, {
-          publish: kind === 'foods',
+          publish: true,
         });
       }
     const memberIds = new Map<string, string>();
@@ -191,7 +191,7 @@ export async function importLibrary(db: DataSource, path: string) {
     for (const section of data.mealSections)
       await query(
         m,
-        `INSERT INTO meal_sections(id,slug,title) VALUES($1,$2,$3)`,
+        `INSERT INTO meal_sections(id,slug,title) VALUES($1,$2,$3) ON CONFLICT(slug) DO NOTHING`,
         [section.id, section.slug, section.title],
       );
     for (const meal of data.meals) {

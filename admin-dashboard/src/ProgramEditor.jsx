@@ -20,8 +20,10 @@ import {
 } from 'lucide-react';
 import { fetchPage, getCachedReference } from './api';
 import {
+  MAIN_MEAL_TYPES,
   MEAL_TYPE_OPTIONS,
   dayOrdinal,
+  defaultMealTime,
   emptyExercise,
   emptyMealSlot,
   emptyMonth,
@@ -30,8 +32,10 @@ import {
   extractMonthCustomName,
   formatMonthTitle,
   fromProgram,
+  isTimelessMealType,
   makeAutoSlug,
   monthOrdinalLabel,
+  nextDefaultMealType,
   readableCode,
   validateProgram,
 } from './program';
@@ -51,9 +55,9 @@ import {
   formatOldVersionsAr,
 } from './VersionDeleteDialog';
 
-function mapVersionOption(item, getTitle) {
+function mapVersionOption(item, getTitle, showVersion = true) {
   const baseTitle = getTitle(item);
-  const ver = item.version ? ` (v${item.version})` : '';
+  const ver = showVersion && item.version ? ` (v${item.version})` : '';
   const arch = item.archived ? ' (مؤرشف)' : '';
   return {
     value: item.version_id,
@@ -90,12 +94,13 @@ async function initialChoices(api, path, getTitle, selectedIds = []) {
       }),
     ),
   ]);
+  const showVersion = path !== '/admin/exercises';
   const selectedItems = selectedPages.flatMap((page) => page.items || []);
   return mergeOptions(
-    selectedItems.map((item) => mapVersionOption(item, getTitle)),
+    selectedItems.map((item) => mapVersionOption(item, getTitle, showVersion)),
     recent.items
       .filter((item) => !item.archived)
-      .map((item) => mapVersionOption(item, getTitle)),
+      .map((item) => mapVersionOption(item, getTitle, showVersion)),
   );
 }
 
@@ -126,7 +131,11 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
         extra: { includeArchived: 'false', preferPublished: 'true' },
       });
       const mapped = res.items.map((item) =>
-        mapVersionOption(item, (entry) => entry.content?.title || entry.slug),
+        mapVersionOption(
+          item,
+          (entry) => entry.content?.title || entry.slug,
+          false,
+        ),
       );
       setOptions((prev) =>
         prev
@@ -1825,7 +1834,11 @@ function Schedule({
               type="button"
               disabled={dayData.meals.length >= 10}
               onClick={() =>
-                changeDay((copy) => copy.meals.push(emptyMealSlot()))
+                changeDay((copy) =>
+                  copy.meals.push(
+                    emptyMealSlot(nextDefaultMealType(copy.meals)),
+                  ),
+                )
               }
             >
               <Plus size={16} aria-hidden="true" />
@@ -1972,18 +1985,51 @@ function Schedule({
           >
             {dayData.meals.length > 0 ? (
               <>
+                <p className="inline-help" style={{ marginBottom: 12 }}>
+                  الوجبات الأساسية:{' '}
+                  <strong>
+                    {
+                      new Set(
+                        dayData.meals
+                          .map((m) => m.mealType)
+                          .filter((t) => MAIN_MEAL_TYPES.includes(t)),
+                      ).size
+                    }
+                    /3
+                  </strong>{' '}
+                  · الإضافية (سناك / قبل / بعد التمرين):{' '}
+                  <strong>
+                    {
+                      dayData.meals.filter(
+                        (m) => !MAIN_MEAL_TYPES.includes(m.mealType),
+                      ).length
+                    }
+                  </strong>{' '}
+                  · الإجمالي: <strong>{dayData.meals.length}/10</strong>
+                </p>
                 <div className="repeatable-list">
                   {dayData.meals.map((item, i) => {
+                    const usedMainByOthers = new Set(
+                      dayData.meals
+                        .filter((_, idx) => idx !== i)
+                        .map((m) => m.mealType)
+                        .filter((t) => MAIN_MEAL_TYPES.includes(t)),
+                    );
+                    const availableMealTypeOptions = MEAL_TYPE_OPTIONS.filter(
+                      (opt) =>
+                        opt.value === item.mealType ||
+                        !usedMainByOthers.has(opt.value),
+                    );
                     const mealTypeOptions =
                       item.mealType &&
-                      !MEAL_TYPE_OPTIONS.some(
+                      !availableMealTypeOptions.some(
                         (opt) => opt.value === item.mealType,
                       )
                         ? [
                             { value: item.mealType, label: item.mealType },
-                            ...MEAL_TYPE_OPTIONS,
+                            ...availableMealTypeOptions,
                           ]
-                        : MEAL_TYPE_OPTIONS;
+                        : availableMealTypeOptions;
                     const shortType = mealTypeShortLabel(item.mealType);
                     return (
                       <div key={i} className="repeatable-card">
@@ -2050,39 +2096,58 @@ function Schedule({
                               onChange={(value) =>
                                 changeDay((copy) => {
                                   copy.meals[i].mealType = value;
+                                  if (isTimelessMealType(value)) {
+                                    copy.meals[i].localTime = null;
+                                  } else if (!copy.meals[i].localTime) {
+                                    copy.meals[i].localTime =
+                                      defaultMealTime(value);
+                                  }
                                 })
                               }
                               options={mealTypeOptions}
                             />
                           </Field>
                           <Field label="الموعد">
-                            <input
-                              type="time"
-                              value={item.localTime}
-                              onChange={(event) =>
-                                changeDay((copy) => {
-                                  copy.meals[i].localTime = event.target.value;
-                                })
-                              }
-                            />
+                            {isTimelessMealType(item.mealType) ? (
+                              <div
+                                className="inline-help"
+                                style={{ paddingTop: 10 }}
+                              >
+                                مرتبط بوقت التمرين (بدون موعد ثابت)
+                              </div>
+                            ) : (
+                              <input
+                                type="time"
+                                value={item.localTime || ''}
+                                onChange={(event) =>
+                                  changeDay((copy) => {
+                                    copy.meals[i].localTime =
+                                      event.target.value;
+                                  })
+                                }
+                              />
+                            )}
                           </Field>
                         </div>
                       </div>
                     );
                   })}
                 </div>
-                {dayData.meals.length >= 3 && (
+                {dayData.meals.length < 10 && (
                   <div className="section-actions">
                     <button
                       className="button secondary compact"
                       type="button"
-                      disabled={dayData.meals.length >= 10}
                       onClick={() =>
-                        changeDay((copy) => copy.meals.push(emptyMealSlot()))
+                        changeDay((copy) =>
+                          copy.meals.push(
+                            emptyMealSlot(nextDefaultMealType(copy.meals)),
+                          ),
+                        )
                       }
                     >
                       <Plus size={16} aria-hidden="true" />
-                      <span>إضافة وجبة</span>
+                      <span>إضافة وجبة ({dayData.meals.length}/10)</span>
                     </button>
                   </div>
                 )}
@@ -2098,7 +2163,11 @@ function Schedule({
                   className="button secondary compact"
                   type="button"
                   onClick={() =>
-                    changeDay((copy) => copy.meals.push(emptyMealSlot()))
+                    changeDay((copy) =>
+                      copy.meals.push(
+                        emptyMealSlot(nextDefaultMealType(copy.meals)),
+                      ),
+                    )
                   }
                 >
                   <Plus size={16} aria-hidden="true" />

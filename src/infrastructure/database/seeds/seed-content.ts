@@ -1,6 +1,7 @@
 import { importLibrary } from './import-library';
 import db from '../data-source';
 import { seedContent } from './seed-runner';
+import { syncCanonicalMealSectionsAndMeals } from '../../../modules/content/meal-sections';
 import { resolve } from 'node:path';
 const datasetPath =
   process.env.CONTENT_DATASET_PATH ??
@@ -9,6 +10,7 @@ void db
   .initialize()
   .then(() => seedContent(db))
   .then(() => importLibrary(db, datasetPath))
+  .then(() => db.transaction((m) => syncCanonicalMealSectionsAndMeals(m)))
   .then(() =>
     process.stdout.write(
       `Content dataset imported as drafts: ${datasetPath}\n`,

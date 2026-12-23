@@ -1493,7 +1493,7 @@ export class ProgramService {
     const slotTemplateDayIds: string[] = [];
     const slotPositions: number[] = [];
     const slotMealTypes: string[] = [];
-    const slotLocalTimes: string[] = [];
+    const slotLocalTimes: (string | null)[] = [];
     const slotMealVersionIds: string[] = [];
 
     let ordinal = 0;

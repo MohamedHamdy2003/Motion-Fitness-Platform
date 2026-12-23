@@ -26,7 +26,6 @@ import {
   Boxes,
   Dumbbell,
   Film,
-  FolderKanban,
   KeyRound,
   Layers3,
   Maximize2,
@@ -113,6 +112,11 @@ const AllergensStudio = lazyWithReload(() =>
 const AnalyticsStudio = lazyWithReload(() =>
   import('./AnalyticsStudio').then((m) => ({ default: m.AnalyticsStudio })),
 );
+const IngredientEditorDialog = lazyWithReload(() =>
+  import('./IngredientEditorDialog').then((m) => ({
+    default: m.IngredientEditorDialog,
+  })),
+);
 const LibraryEditor = lazyWithReload(() =>
   import('./LibraryEditor').then((m) => ({ default: m.LibraryEditor })),
 );
@@ -175,13 +179,6 @@ const sections = [
     singular: 'وجبة',
     Icon: Utensils,
     intro: 'تجهيز الوجبات المشتركة من مجموعات التبادل الغذائي والكميات.',
-  },
-  {
-    key: 'meal-sections',
-    label: 'أقسام الوجبات',
-    singular: 'قسم وجبات',
-    Icon: FolderKanban,
-    intro: 'تصنيف الوجبات القابلة للاستبدال الكامل داخل نفس الفئة.',
   },
   {
     key: 'food-sections',
@@ -271,22 +268,8 @@ const columns = {
       label: 'الفيديو',
       value: (item) => (item.content?.mediaId ? 'مرتبط بفيديو' : 'بدون فيديو'),
     },
-    { label: 'الإصدار', value: (item) => <VersionCell item={item} /> },
   ],
   meals: [{ label: 'الإصدار', value: (item) => <VersionCell item={item} /> }],
-  'meal-sections': [
-    {
-      label: 'الوجبات المنشورة',
-      value: (item) =>
-        formatCountAr(
-          item.published_meal_count ?? 0,
-          'وجبة',
-          'وجبتان',
-          'وجبات',
-          'وجبة',
-        ),
-    },
-  ],
   'food-sections': [
     {
       label: 'عدد البدائل',
@@ -958,6 +941,7 @@ function App() {
                   realtimeTick={revisions[section.key] || 0}
                   onOpen={(id) => navigate({ section: section.key, id })}
                   onCreate={() => navigate({ section: section.key, new: true })}
+                  onNotice={setNotice}
                 />
               )}
             </Suspense>
@@ -1486,7 +1470,14 @@ function SignIn({ onSignIn, onExpired, notice }) {
 
 const LIBRARY_PAGE_SIZE = 10;
 
-function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
+function LibraryPage({
+  section,
+  api,
+  realtimeTick = 0,
+  onCreate,
+  onOpen,
+  onNotice,
+}) {
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [summary, setSummary] = useState(null);
@@ -1499,7 +1490,24 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState(null);
   const [reload, setReload] = useState(0);
+  const [ingredientModal, setIngredientModal] = useState(null);
+  const [allergenOptions, setAllergenOptions] = useState([]);
   const loadedOnce = useRef(false);
+
+  useEffect(() => {
+    if (section.key !== 'ingredients') return;
+    let active = true;
+    api('/references/allergens')
+      .then((res) => {
+        if (active) setAllergenOptions(res.items || []);
+      })
+      .catch(() => {
+        if (active) setAllergenOptions([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, section.key, realtimeTick]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -1566,8 +1574,8 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
 
   const statusFilters =
     section.key === 'ingredients' ||
-    section.key === 'meal-sections' ||
-    section.key === 'foods'
+    section.key === 'foods' ||
+    section.key === 'exercises'
       ? []
       : section.key === 'food-sections' || section.key === 'meals'
         ? ['DRAFT', 'PUBLISHED']
@@ -1585,7 +1593,15 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
           <h1>{section.label}</h1>
           <p>{section.intro}</p>
         </div>
-        <button className="button primary" type="button" onClick={onCreate}>
+        <button
+          className="button primary"
+          type="button"
+          onClick={() =>
+            section.key === 'ingredients'
+              ? setIngredientModal({ mode: 'create', item: null })
+              : onCreate()
+          }
+        >
           <Plus size={18} /> إضافة {section.singular}
         </button>
       </header>
@@ -1675,8 +1691,19 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
         columns={columns[section.key]}
         isLoading={loading}
         isFetching={fetching}
-        onCreate={onCreate}
-        onOpen={onOpen}
+        onCreate={() =>
+          section.key === 'ingredients'
+            ? setIngredientModal({ mode: 'create', item: null })
+            : onCreate()
+        }
+        onOpen={(id) => {
+          if (section.key === 'ingredients') {
+            const found = items.find((entry) => entry.id === id) || { id };
+            setIngredientModal({ mode: 'edit', item: found });
+            return;
+          }
+          onOpen(id);
+        }}
         error={error}
         onRetry={() => {
           setError(null);
@@ -1686,6 +1713,30 @@ function LibraryPage({ section, api, realtimeTick = 0, onCreate, onOpen }) {
         statusFilters={statusFilters}
         showStatus={statusFilters.length > 0}
       />
+      {section.key === 'ingredients' && ingredientModal && (
+        <Suspense fallback={null}>
+          <IngredientEditorDialog
+            api={api}
+            item={ingredientModal.item}
+            allergenOptions={allergenOptions}
+            onClose={() => setIngredientModal(null)}
+            onSaved={(_saved, wasEditing) => {
+              setIngredientModal(null);
+              setReload((value) => value + 1);
+              onNotice?.(
+                wasEditing
+                  ? 'تم تحديث بيانات المكوّن بنجاح.'
+                  : 'تمت إضافة المكوّن بنجاح.',
+              );
+            }}
+            onDeleted={() => {
+              setIngredientModal(null);
+              setReload((value) => value + 1);
+              onNotice?.('تم حذف المكوّن نهائياً من النظام.');
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

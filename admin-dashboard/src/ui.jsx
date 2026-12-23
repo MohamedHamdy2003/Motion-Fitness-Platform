@@ -535,7 +535,6 @@ export function SideNav({
         'exercises',
         'videos',
         'meals',
-        'meal-sections',
         'food-sections',
         'foods',
         'ingredients',
