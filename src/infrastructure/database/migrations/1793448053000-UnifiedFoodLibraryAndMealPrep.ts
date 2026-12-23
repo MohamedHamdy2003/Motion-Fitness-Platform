@@ -72,11 +72,10 @@ export class UnifiedFoodLibraryAndMealPrep1793448053000 implements MigrationInte
 
     // 4. Preserve user disliked-food preferences by mapping legacy ingredient IDs -> food IDs.
     await q.query(`
-      INSERT INTO user_disliked_foods (user_id, food_id, created_at)
+      INSERT INTO user_disliked_foods (user_id, food_id)
       SELECT DISTINCT ON (udf.user_id, fv.food_id)
         udf.user_id,
-        fv.food_id,
-        udf.created_at
+        fv.food_id
       FROM user_disliked_foods udf
       JOIN food_reference_items fri ON fri.id = udf.food_id AND fri.kind = 'INGREDIENT'
       JOIN food_ingredients fi ON fi.ingredient_id = udf.food_id
