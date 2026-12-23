@@ -1578,7 +1578,8 @@ it('creates and publishes an admin food section and a meal from published foods'
   expect(display.body.items[0].category).toBe('PROTEIN');
   expect(display.body.items[0]).toMatchObject({
     kind: 'FOOD',
-    description: 'Food display details',
+    description: null,
+    category: 'PROTEIN',
   });
   const section = await api
     .post(prefix + '/admin/food-sections')
