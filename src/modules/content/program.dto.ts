@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { uuid } from '../../common/http';
 import { slug } from './content.dto';
+import {
+  ALLOWED_MEAL_TYPES,
+  MAIN_MEAL_TYPE_SET,
+  TIMELESS_MEAL_TYPE_SET,
+} from './meal-sections';
 
 const text = z.string().trim().min(1).max(4000);
 const level = z
@@ -48,23 +53,54 @@ const workout = z
 
 const mealSlot = z
   .object({
-    mealType: z.string().trim().min(1).max(40),
-    localTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+    mealType: z.enum(ALLOWED_MEAL_TYPES),
+    localTime: z
+      .string()
+      .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+      .nullable()
+      .optional()
+      .default(null),
     mealVersionId: uuid,
   })
-  .strict();
+  .strict()
+  .transform((slot) =>
+    TIMELESS_MEAL_TYPE_SET.has(slot.mealType)
+      ? { ...slot, localTime: null }
+      : slot,
+  )
+  .refine(
+    (slot) =>
+      TIMELESS_MEAL_TYPE_SET.has(slot.mealType) || slot.localTime !== null,
+    'BREAKFAST, LUNCH, DINNER, and SNACK must include a valid HH:MM localTime',
+  );
+
+function uniqueMainMealTypes(meals: { mealType: string }[]) {
+  const seen = new Set<string>();
+  for (const meal of meals) {
+    if (!MAIN_MEAL_TYPE_SET.has(meal.mealType)) continue;
+    if (seen.has(meal.mealType)) return false;
+    seen.add(meal.mealType);
+  }
+  return true;
+}
+
+const dayMeals = z
+  .array(mealSlot)
+  .max(10)
+  .refine(
+    uniqueMainMealTypes,
+    'BREAKFAST, LUNCH, and DINNER can each appear at most once per day',
+  );
 
 const day = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('TRAINING'),
       workout,
-      meals: z.array(mealSlot).max(10),
+      meals: dayMeals,
     })
     .strict(),
-  z
-    .object({ kind: z.literal('REST'), meals: z.array(mealSlot).max(10) })
-    .strict(),
+  z.object({ kind: z.literal('REST'), meals: dayMeals }).strict(),
 ]);
 
 const week = z.object({ days: z.array(day).length(7) }).strict();

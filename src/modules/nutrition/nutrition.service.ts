@@ -420,7 +420,7 @@ export class UserNutritionService {
       const smSlotIds: string[] = [];
       const smPositions: number[] = [];
       const smMealTypes: string[] = [];
-      const smLocalTimes: string[] = [];
+      const smLocalTimes: (string | null)[] = [];
       const smMealVersionIds: string[] = [];
       const mealIdBySlot = new Map<string, string>();
 
@@ -788,7 +788,7 @@ export class UserNutritionService {
         mealSlotId: mealRow.mealSlotId,
         position: mealRow.position,
         mealType: mealRow.mealType,
-        localTime: mealRow.localTime.slice(0, 5),
+        localTime: mealRow.localTime ? mealRow.localTime.slice(0, 5) : null,
         status: mealRow.status,
         completedAt: mealRow.completedAt,
         originalMealVersionId: mealRow.originalMealVersionId,

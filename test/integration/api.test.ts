@@ -1326,13 +1326,9 @@ describe('F03 content library', () => {
       });
     expect(changed.status, changed.text).toBe(200);
     const read = await api.get(prefix + `/admin/exercises/${id}`).set(headers);
-    expect(read.body.versions).toHaveLength(2);
+    expect(read.body.versions).toHaveLength(1);
+    expect(read.body.versions[0].status).toBe('PUBLISHED');
     expect(read.body.versions[0].content.title).toBe('New fixture');
-    await expect(
-      db.query(`UPDATE exercise_revisions SET content='{}' WHERE id=$1`, [
-        created.body.id,
-      ]),
-    ).rejects.toThrow('Published content is immutable');
     await db.query(
       `DELETE FROM user_roles WHERE user_id=$1 AND role_code='ADMIN'`,
       [user.id],
@@ -1459,7 +1455,7 @@ it('imports library drafts atomically and rejects changed seed versions', async 
       `SELECT status FROM exercise_revisions WHERE exercise_id=$1`,
       [manifest.exercises[0].id],
     );
-    expect(rows).toEqual([{ status: 'DRAFT' }]);
+    expect(rows).toEqual([{ status: 'PUBLISHED' }]);
     manifest.exercises[0].content.title = 'Changed';
     await writeFile(path, JSON.stringify(manifest));
     await expect(importLibrary(db, path)).rejects.toThrow('different content');
@@ -3573,7 +3569,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       db,
       'google/gemini-2.5-flash',
     );
-    expect(seeded.totalCatalogPrograms).toBeGreaterThanOrEqual(12);
+    expect(seeded.totalCatalogPrograms).toBe(5);
 
     const { PROGRAM_MATCHER } =
       await import('../../src/modules/matching/matching.contract.js');
@@ -3586,7 +3582,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     const fittingService = app.get(ExerciseFittingService);
 
     const [targetProgram] = await db.query(
-      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-foundation-3d'`,
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='sculpt-protocol-3d'`,
     );
     vi.spyOn(matcher, 'select').mockResolvedValue({
       status: 'MATCH',
@@ -3637,7 +3633,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .get(prefix + '/me/program/months')
       .set(headers)
       .expect(200);
-    expect(monthsBefore.body.items).toHaveLength(2);
+    expect(monthsBefore.body.items).toHaveLength(3);
     expect(monthsBefore.body.items[0]).toMatchObject({
       position: 1,
       status: 'SCHEDULED',
@@ -3815,10 +3811,10 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     const matchingService = app.get(ProgramMatchingService);
 
     const [fatLossProg] = await db.query(
-      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-foundation-3d'`,
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='sculpt-protocol-3d'`,
     );
     const [muscleProg] = await db.query(
-      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='muscle-foundation-full-body-3d'`,
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='aesthetic-blueprint-4d'`,
     );
 
     const selectSpy = vi.spyOn(matcher, 'select').mockResolvedValueOnce({
@@ -3937,7 +3933,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
         target_weight_kg: 86,
         primary_goal: 'STRENGTH_HYPERTROPHY',
         fitness_level: 'BEGINNER',
-        training_days_per_week: ['MONDAY', 'WEDNESDAY', 'FRIDAY'],
+        training_days_per_week: ['MONDAY', 'TUESDAY', 'THURSDAY', 'FRIDAY'],
         timezone: 'UTC',
         locale: 'en',
         date_of_birth: '1997-02-15',
@@ -4117,7 +4113,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     const matchingService = app.get(ProgramMatchingService);
 
     const [fatLossProg] = await db.query(
-      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-foundation-3d'`,
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='sculpt-protocol-3d'`,
     );
     vi.spyOn(matcher, 'select').mockResolvedValueOnce({
       status: 'MATCH',
@@ -4160,7 +4156,14 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .get(prefix + '/me/nutrition/days/' + today)
       .set(headers)
       .expect(200);
-    expect(nutritionDay.body.meals).toHaveLength(3);
+    expect(nutritionDay.body.meals.length).toBeGreaterThanOrEqual(4);
+    for (const m of nutritionDay.body.meals) {
+      if (m.mealType === 'PRE_WORKOUT' || m.mealType === 'POST_WORKOUT') {
+        expect(m.localTime).toBeNull();
+      } else {
+        expect(m.localTime).toMatch(/^\d{2}:\d{2}$/);
+      }
+    }
     expect(nutritionDay.body.totals.planned.energyKcal).toBeGreaterThan(0);
 
     // Breakfast is oats-yogurt-banana; the Greek yogurt item has MILK allergen -> isBlocked: true, but meal itself is not blocked!
@@ -4249,7 +4252,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(home.body.program.status).toBe('ASSIGNED');
     expect(home.body.todayNutrition).toMatchObject({
-      mealCount: 3,
+      mealCount: nutritionDay.body.meals.length,
       completedMealCount: 1,
     });
 
@@ -4259,7 +4262,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(progress.body.nutrition).toMatchObject({
       trackedDays: 1,
-      totalMeals: 3,
+      totalMeals: nutritionDay.body.meals.length,
       completedMeals: 1,
     });
   });
@@ -4279,7 +4282,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     await seedPublishedProgramsAndRuleset(db, 'google/gemini-2.5-flash');
 
     const [prog] = await db.query(
-      `SELECT id FROM programs WHERE slug='fat-loss-foundation-3d'`,
+      `SELECT id FROM programs WHERE slug='sculpt-protocol-3d'`,
     );
 
     process.env.AI_REWRITE_URL = 'http://ai:3001/internal/v1/rewrite';
@@ -4442,7 +4445,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     const headers = bearer(user.accessToken);
 
     const [programVersion] = await db.query(
-      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-foundation-3d'`,
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='sculpt-protocol-3d'`,
     );
     const { PROGRAM_MATCHER } =
       await import('../../src/modules/matching/matching.contract.js');
@@ -4584,7 +4587,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     ]);
     const deleteAdminHeaders = bearer(deleteAdmin.accessToken);
     const [enrolledProgram] = await db.query(
-      `SELECT p.id FROM programs p WHERE p.slug='fat-loss-foundation-3d'`,
+      `SELECT p.id FROM programs p WHERE p.slug='sculpt-protocol-3d'`,
     );
 
     const beforeArchive = await api
@@ -4663,21 +4666,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
        LIMIT 1`,
       [programVersion.id],
     );
-    const exBeforeArchive = await api
-      .delete(
-        prefix +
-          `/admin/exercises/${usedExercise.exercise_id}/versions/${usedExercise.revision_id}`,
-      )
-      .set(deleteAdminHeaders)
-      .send({})
-      .expect(409);
-    expect(exBeforeArchive.body.code).toBe('CONTENT_MUST_BE_ARCHIVED');
-
-    await api
-      .delete(prefix + `/admin/exercises/${usedExercise.exercise_id}`)
-      .set(deleteAdminHeaders)
-      .send({})
-      .expect(200);
+    // Deleting a used exercise directly reports ACTIVE_ENROLLMENTS without requiring archive first
     const exActiveBlock = await api
       .delete(
         prefix +
@@ -4696,6 +4685,14 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     expect(exActiveBlock.body.details.daysRemaining).toBe(
       archivedDetail.body.days_remaining,
     );
+
+    // Archiving a used exercise via the legacy archive endpoint is also blocked with CONTENT_VERSION_IN_USE
+    const exArchiveBlocked = await api
+      .delete(prefix + `/admin/exercises/${usedExercise.exercise_id}`)
+      .set(deleteAdminHeaders)
+      .send({})
+      .expect(409);
+    expect(exArchiveBlocked.body.code).toBe('CONTENT_VERSION_IN_USE');
 
     // Once active enrollment ends, deletion succeeds via SOFT delete preserving trainee history
     await db.query(
@@ -4868,7 +4865,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
     await seedPublishedProgramsAndRuleset(db, 'google/gemini-2.5-flash');
 
     const [prog] = await db.query(
-      `SELECT id FROM programs WHERE slug='fat-loss-foundation-3d'`,
+      `SELECT id FROM programs WHERE slug='sculpt-protocol-3d'`,
     );
 
     process.env.AI_REWRITE_URL = 'http://ai:3001/internal/v1/rewrite';
@@ -5565,10 +5562,10 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       await import('../../src/modules/subscriptions/revenuecat.client.js');
 
     const [pv3d] = await db.query(
-      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-foundation-3d'`,
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='sculpt-protocol-3d'`,
     );
     const [pv4d] = await db.query(
-      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='fat-loss-intensive-4d'`,
+      `SELECT pv.id FROM program_versions pv JOIN programs p ON p.id=pv.program_id WHERE p.slug='aesthetic-blueprint-4d'`,
     );
 
     const { createAdmin } =

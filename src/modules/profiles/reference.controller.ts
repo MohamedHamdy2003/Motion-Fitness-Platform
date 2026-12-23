@@ -175,7 +175,7 @@ export class ReferenceController {
                    AND (gv.deleted_at IS NOT NULL OR gv.status<>'PUBLISHED' OR g.archived OR g.deleted_at IS NOT NULL OR fv.deleted_at IS NOT NULL OR fv.status<>'PUBLISHED' OR f.archived OR f.deleted_at IS NOT NULL)
                )
            )
-         ORDER BY s.slug`,
+         ORDER BY CASE s.slug WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 WHEN 'dinner' THEN 3 WHEN 'snack' THEN 4 WHEN 'pre-workout' THEN 5 WHEN 'post-workout' THEN 6 ELSE 99 END, s.slug`,
       ),
     };
   }
