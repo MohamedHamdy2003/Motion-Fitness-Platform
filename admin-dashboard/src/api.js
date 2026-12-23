@@ -347,6 +347,7 @@ async function requestOnce(
       : null;
 
   let res;
+  let data;
   try {
     res = await fetch(`/api/v1${path}`, {
       method,
@@ -357,6 +358,10 @@ async function requestOnce(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store',
       signal: controller.signal,
+    });
+    data = await res.json().catch((jsonErr) => {
+      if (didTimeout || controller.signal.aborted) throw jsonErr;
+      return null;
     });
   } catch (err) {
     if (didTimeout) {
@@ -376,7 +381,6 @@ async function requestOnce(
     if (timer) clearTimeout(timer);
     signal?.removeEventListener('abort', onExternalAbort);
   }
-  const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, data);
   if (data === null && res.status !== 204)
     throw new Error('استجاب الخادم ببيانات غير متوقعة.');
@@ -579,6 +583,7 @@ function createSession({
       const run = async () => {
         if (typeof navigator !== 'undefined' && navigator.locks?.request) {
           const lockController = new AbortController();
+          let lockAcquired = false;
           const lockTimer = setTimeout(
             () => lockController.abort(),
             REFRESH_LOCK_TIMEOUT_MS,
@@ -587,11 +592,15 @@ function createSession({
             return await navigator.locks.request(
               'motion-admin-refresh',
               { signal: lockController.signal },
-              () => performRefreshLocked(oldAccessToken),
+              () => {
+                lockAcquired = true;
+                clearTimeout(lockTimer);
+                return performRefreshLocked(oldAccessToken);
+              },
             );
           } catch (lockError) {
-            if (lockController.signal.aborted) {
-              // Fall back cleanly if another stalled tab held the Web Lock past timeout.
+            if (!lockAcquired && lockController.signal.aborted) {
+              // Fall back cleanly only when waiting to acquire the Web Lock timed out.
               return await performRefreshLocked(oldAccessToken);
             }
             throw lockError;
