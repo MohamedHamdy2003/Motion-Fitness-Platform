@@ -67,7 +67,7 @@ function isChunkLoadError(error) {
   const msg = String(error?.message || error || '');
   return (
     error?.name === 'ChunkLoadError' ||
-    /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk .* failed|Unable to preload CSS/i.test(
+    /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Loading chunk .* failed|Unable to preload CSS|Expected a JavaScript-or-Wasm module script/i.test(
       msg,
     )
   );
@@ -95,11 +95,18 @@ if (typeof window !== 'undefined') {
 
 function lazyWithReload(factory) {
   return lazy(() =>
-    factory().catch((error) => {
-      if (isChunkLoadError(error) && reloadOnceForNewDeploy()) {
-        return new Promise(() => {});
+    factory().catch(async (firstError) => {
+      // Retry once after a short delay to survive brief network blips or container restarts.
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      try {
+        return await factory();
+      } catch (retryError) {
+        const finalError = retryError || firstError;
+        if (isChunkLoadError(finalError) && reloadOnceForNewDeploy()) {
+          return new Promise(() => {});
+        }
+        throw finalError;
       }
-      throw error;
     }),
   );
 }
@@ -961,7 +968,14 @@ class WorkspaceErrorBoundary extends Component {
             <button
               type="button"
               className="button primary"
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                try {
+                  window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+                } catch {
+                  // Ignore storage errors.
+                }
+                window.location.reload();
+              }}
             >
               تحديث الصفحة الآن
             </button>
@@ -1415,6 +1429,13 @@ function LibraryPage({
     reload,
     realtimeTick,
   ]);
+
+  useEffect(() => {
+    if (!error) return;
+    const retryOnline = () => setReload((value) => value + 1);
+    window.addEventListener('online', retryOnline);
+    return () => window.removeEventListener('online', retryOnline);
+  }, [error]);
 
   const statusFilters =
     section.key === 'programs' ? ['DRAFT', 'PUBLISHED', 'ARCHIVED'] : [];

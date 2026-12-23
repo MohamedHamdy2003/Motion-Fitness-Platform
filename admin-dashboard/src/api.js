@@ -289,8 +289,65 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { body, method = 'GET', token, signal } = {}) {
+const DEFAULT_REQUEST_TIMEOUT_MS = 20_000;
+const REFRESH_REQUEST_TIMEOUT_MS = 12_000;
+const REFRESH_LOCK_TIMEOUT_MS = 15_000;
+const TRANSIENT_RETRY_DELAY_MS = 450;
+const TRANSIENT_RETRY_STATUSES = new Set([502, 503, 504]);
+
+function waitMs(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      reject(err);
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      reject(err);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function requestOnce(
+  path,
+  {
+    body,
+    method = 'GET',
+    token,
+    signal,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  } = {},
+) {
+  const controller = new AbortController();
+  let didTimeout = false;
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          didTimeout = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
   let res;
+  let data;
   try {
     res = await fetch(`/api/v1${path}`, {
       method,
@@ -300,19 +357,59 @@ async function request(path, { body, method = 'GET', token, signal } = {}) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       cache: 'no-store',
-      signal,
+      signal: controller.signal,
+    });
+    data = await res.json().catch((jsonErr) => {
+      if (didTimeout || controller.signal.aborted) throw jsonErr;
+      return null;
     });
   } catch (err) {
-    if (err?.name === 'AbortError') throw err;
-    throw new Error(
+    if (didTimeout) {
+      const timeoutErr = new Error(
+        'استغرق الاتصال بخادم Motion API وقتاً أطول من المعتاد. يرجى إعادة المحاولة.',
+      );
+      timeoutErr.isTransient = true;
+      throw timeoutErr;
+    }
+    if (err?.name === 'AbortError' || signal?.aborted) throw err;
+    const netErr = new Error(
       'تعذر الاتصال بخادم Motion API. تحقق من الاتصال وحاول مرة أخرى.',
     );
+    netErr.isTransient = true;
+    throw netErr;
+  } finally {
+    if (timer) clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
   }
-  const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, data);
   if (data === null && res.status !== 204)
     throw new Error('استجاب الخادم ببيانات غير متوقعة.');
   return data;
+}
+
+async function request(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const maxRetries =
+    typeof options.retries === 'number'
+      ? options.retries
+      : method === 'GET'
+        ? 1
+        : 0;
+
+  let attempt = 0;
+  for (;;) {
+    try {
+      return await requestOnce(path, options);
+    } catch (error) {
+      if (error?.name === 'AbortError' || options.signal?.aborted) throw error;
+      const retryable =
+        Boolean(error?.isTransient) ||
+        TRANSIENT_RETRY_STATUSES.has(Number(error?.status));
+      if (!retryable || attempt >= maxRetries) throw error;
+      attempt += 1;
+      await waitMs(TRANSIENT_RETRY_DELAY_MS * attempt, options.signal);
+    }
+  }
 }
 
 const STORAGE_KEY = 'motion.admin.session.v1';
@@ -441,6 +538,8 @@ function createSession({
       const next = await request('/auth/refresh', {
         method: 'POST',
         body: { refreshToken: activeRefreshToken },
+        timeoutMs: REFRESH_REQUEST_TIMEOUT_MS,
+        retries: 0,
       });
       if (closed) return;
       tokens = {
@@ -481,12 +580,36 @@ function createSession({
       return;
     }
     if (!refresh) {
-      const run = () =>
-        typeof navigator !== 'undefined' && navigator.locks?.request
-          ? navigator.locks.request('motion-admin-refresh', () =>
-              performRefreshLocked(oldAccessToken),
-            )
-          : performRefreshLocked(oldAccessToken);
+      const run = async () => {
+        if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+          const lockController = new AbortController();
+          let lockAcquired = false;
+          const lockTimer = setTimeout(
+            () => lockController.abort(),
+            REFRESH_LOCK_TIMEOUT_MS,
+          );
+          try {
+            return await navigator.locks.request(
+              'motion-admin-refresh',
+              { signal: lockController.signal },
+              () => {
+                lockAcquired = true;
+                clearTimeout(lockTimer);
+                return performRefreshLocked(oldAccessToken);
+              },
+            );
+          } catch (lockError) {
+            if (!lockAcquired && lockController.signal.aborted) {
+              // Fall back cleanly only when waiting to acquire the Web Lock timed out.
+              return await performRefreshLocked(oldAccessToken);
+            }
+            throw lockError;
+          } finally {
+            clearTimeout(lockTimer);
+          }
+        }
+        return await performRefreshLocked(oldAccessToken);
+      };
       refresh = run().finally(() => {
         refresh = undefined;
       });
