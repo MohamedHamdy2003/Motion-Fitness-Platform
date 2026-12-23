@@ -23,6 +23,31 @@ export const MUSCLE_GROUP_OPTIONS = [
   { code: 'CORE', label: 'البطن والجذع (Core)' },
 ];
 
+export const MAIN_MEAL_TYPES = ['BREAKFAST', 'LUNCH', 'DINNER'];
+export const FLEXIBLE_MEAL_TYPES = ['SNACK', 'PRE_WORKOUT', 'POST_WORKOUT'];
+export const TIMELESS_MEAL_TYPES = ['PRE_WORKOUT', 'POST_WORKOUT'];
+
+export const isTimelessMealType = (mealType) =>
+  TIMELESS_MEAL_TYPES.includes(mealType);
+
+export function defaultMealTime(mealType) {
+  switch (mealType) {
+    case 'BREAKFAST':
+      return '08:00';
+    case 'LUNCH':
+      return '13:00';
+    case 'DINNER':
+      return '20:30';
+    case 'SNACK':
+      return '16:30';
+    case 'PRE_WORKOUT':
+    case 'POST_WORKOUT':
+      return null;
+    default:
+      return '12:00';
+  }
+}
+
 export const MEAL_TYPE_OPTIONS = [
   { value: 'BREAKFAST', label: 'الإفطار (BREAKFAST)' },
   { value: 'LUNCH', label: 'الغداء (LUNCH)' },
@@ -31,6 +56,14 @@ export const MEAL_TYPE_OPTIONS = [
   { value: 'PRE_WORKOUT', label: 'قبل التمرين (PRE_WORKOUT)' },
   { value: 'POST_WORKOUT', label: 'بعد التمرين (POST_WORKOUT)' },
 ];
+
+export function nextDefaultMealType(existingMeals = []) {
+  const used = new Set(existingMeals.map((m) => m.mealType));
+  for (const main of MAIN_MEAL_TYPES) {
+    if (!used.has(main)) return main;
+  }
+  return 'SNACK';
+}
 
 const GYM_EQUIPMENT_MAP = Object.fromEntries(
   GYM_EQUIPMENT_OPTIONS.map((item) => [item.code, item.label]),
@@ -116,8 +149,12 @@ export function emptyWorkout() {
   return { title: '', description: '', exercises: [emptyExercise()] };
 }
 
-export function emptyMealSlot() {
-  return { mealType: 'LUNCH', localTime: '12:00', mealVersionId: '' };
+export function emptyMealSlot(mealType = 'LUNCH') {
+  return {
+    mealType,
+    localTime: defaultMealTime(mealType),
+    mealVersionId: '',
+  };
 }
 
 export const ARABIC_MONTH_ORDINALS = [
@@ -250,7 +287,10 @@ export function fromProgram(data) {
         days: week.days.map((day) => {
           const meals = day.meals.map((meal) => ({
             mealType: meal.meal_type,
-            localTime: meal.local_time.slice(0, 5),
+            localTime:
+              isTimelessMealType(meal.meal_type) || !meal.local_time
+                ? null
+                : meal.local_time.slice(0, 5),
             mealVersionId: meal.default_meal_version_id,
           }));
           if (day.kind === 'REST') return { kind: 'REST', meals };
@@ -370,7 +410,9 @@ export function validateProgram(form) {
         if (
           day.meals.some(
             (meal) =>
-              !meal.mealVersionId || !meal.mealType.trim() || !meal.localTime,
+              !meal.mealVersionId ||
+              !meal.mealType.trim() ||
+              (!isTimelessMealType(meal.mealType) && !meal.localTime),
           )
         ) {
           return {
@@ -378,6 +420,24 @@ export function validateProgram(form) {
             day: dayIndex,
             section: 'meals',
             message: `أكمل بيانات الوجبات في اليوم ${dayIndex + 1}.`,
+          };
+        }
+        const seenMainMeals = new Set();
+        const duplicateMain = day.meals.find((meal) => {
+          if (!MAIN_MEAL_TYPES.includes(meal.mealType)) return false;
+          if (seenMainMeals.has(meal.mealType)) return true;
+          seenMainMeals.add(meal.mealType);
+          return false;
+        });
+        if (duplicateMain) {
+          const dupLabel =
+            MEAL_TYPE_OPTIONS.find((o) => o.value === duplicateMain.mealType)
+              ?.label || duplicateMain.mealType;
+          return {
+            ...where,
+            day: dayIndex,
+            section: 'meals',
+            message: `لا يمكن تكرار ${dupLabel} أكثر من مرة في اليوم ${dayIndex + 1}. يمكنك إضافة عدد مفتوح من الوجبات الخفيفة أو قبل/بعد التمرين (حتى 10 وجبات يومياً).`,
           };
         }
       }

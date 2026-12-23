@@ -552,7 +552,7 @@ export async function enrichLibraryVersions<
       referencedBy: refs,
       referencedByCount: refs.length,
       hasPhysicalRefs: physicalSet.has(v.id),
-      requireArchiveBeforeDelete: kind === 'exercise',
+      requireArchiveBeforeDelete: false,
     });
     return { ...v, ...meta };
   });
