@@ -47,6 +47,13 @@ function formatActiveEnrollmentError(code, rawDetails) {
   ) {
     return null;
   }
+  if (
+    code === 'CONTENT_VERSION_IN_USE' &&
+    Array.isArray(rawDetails.meals) &&
+    rawDetails.meals.length > 0
+  ) {
+    return `لا يمكن إزالة الطعام من هذا القسم لأنه مستخدم حالياً في الوجبات: ${rawDetails.meals.join('، ')}.`;
+  }
   const target = code === 'PROGRAM_IN_USE' ? 'هذا البرنامج' : 'هذا الإصدار';
   const refCount = Number(rawDetails.referencedByCount || 0);
   const refSuffix =
@@ -232,6 +239,7 @@ export class ApiError extends Error {
       LOOKUP_VALUE_PROTECTED: 'لا يمكن تعديل هذه القائمة المحمية.',
       INVALID_LOOKUP_FIELD: 'الحقل المرسل غير مدعوم لهذه القائمة.',
       FOOD_VERSION_NOT_FOUND: 'إصدار الطعام المحدد غير موجود أو تم حذفه.',
+      FOOD_SECTION_NOT_FOUND: 'قسم التبادل الغذائي المحدد غير موجود أو مؤرشف.',
       FOOD_SECTION_NEEDS_ALTERNATIVES:
         'لا يمكن نشر قسم التبادل قبل إضافة بديلين غذائيين على الأقل.',
       FOOD_SECTION_FOOD_NOT_PUBLISHED:

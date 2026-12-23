@@ -90,6 +90,11 @@ function FoodMultiSelect({
         String(item.slug || '')
           .toLowerCase()
           .includes(q) ||
+        (item.exchange_groups || []).some((g) =>
+          String(g.title || '')
+            .toLowerCase()
+            .includes(q),
+        ) ||
         String(foodCategoryLabel(item.category) || '')
           .toLowerCase()
           .includes(q)
@@ -249,11 +254,17 @@ function FoodMultiSelect({
                   <span className="ing-option-body">
                     <span className="ing-option-main">
                       <strong dir="auto">{item.title}</strong>
-                      {item.category && (
+                      {(item.exchange_groups || []).length > 0 ? (
+                        item.exchange_groups.slice(0, 2).map((g) => (
+                          <span key={g.group_id} className="ing-allergen-mini">
+                            {g.title}
+                          </span>
+                        ))
+                      ) : item.category ? (
                         <span className="ing-allergen-mini">
                           {foodCategoryLabel(item.category)}
                         </span>
-                      )}
+                      ) : null}
                     </span>
                     {otherAllergens.length > 0 && (
                       <span className="ing-option-meta">
@@ -518,6 +529,7 @@ export function AllergensStudio({ api, realtimeTick = 0 }) {
               slug: f.slug,
               title: f.content?.title || f.slug,
               category: f.category,
+              exchange_groups: f.exchange_groups || [],
               allergen_codes: f.allergen_codes || [],
             })),
           );

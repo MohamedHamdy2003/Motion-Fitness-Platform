@@ -1812,6 +1812,178 @@ it('creates and publishes an admin food section and a meal from published foods'
     image_url: null,
   });
 
+  // Dynamic bidirectional sync between Food Exchange Groups and Foods Library:
+  // 1. Admin can create an empty exchange section and see it immediately in GET /admin/foods summary & /references/food-categories
+  const customSection = await api
+    .post(prefix + '/admin/food-sections')
+    .set(headers)
+    .send({
+      slug: 'f08-custom-condiments',
+      title: 'F08 Custom Condiments',
+      members: [],
+    })
+    .expect(201);
+  expect(customSection.body.status).toBe('PUBLISHED');
+
+  const foodsSummaryBefore = await api
+    .get(prefix + '/admin/foods')
+    .set(headers)
+    .expect(200);
+  expect(foodsSummaryBefore.body.summary.sections).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: customSection.body.id,
+        slug: 'f08-custom-condiments',
+        title: 'F08 Custom Condiments',
+        food_count: 0,
+      }),
+    ]),
+  );
+
+  const dynamicCategories = await api
+    .get(prefix + '/references/food-categories')
+    .set(headers)
+    .expect(200);
+  expect(dynamicCategories.body.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: customSection.body.id,
+        slug: 'f08-custom-condiments',
+        label: 'F08 Custom Condiments',
+      }),
+    ]),
+  );
+
+  // 2. Creating a food with exchangeMembers (and no hardcoded category) auto-populates food_exchange_members
+  const dynamicFoodPayload = {
+    ...foodContent('F08 Dynamic Tahini'),
+    category: undefined,
+    exchangeMembers: [
+      {
+        groupId: customSection.body.id,
+        portionGPerUnit: 30,
+        displayPortion: '2 tbsp (30 g)',
+      },
+    ],
+  };
+  const dynamicFood = await api
+    .post(prefix + '/admin/foods')
+    .set(headers)
+    .send({
+      slug: 'f08-dynamic-tahini',
+      content: dynamicFoodPayload,
+    })
+    .expect(201);
+  expect(dynamicFood.body.exchange_groups).toHaveLength(1);
+  expect(dynamicFood.body.exchange_groups[0]).toMatchObject({
+    group_id: customSection.body.id,
+    slug: 'f08-custom-condiments',
+    title: 'F08 Custom Condiments',
+    display_portion: '2 tbsp (30 g)',
+  });
+  const initialMemberId = dynamicFood.body.exchange_groups[0].member_id;
+
+  const customSectionDetail = await api
+    .get(prefix + `/admin/food-sections/${customSection.body.id}`)
+    .set(headers)
+    .expect(200);
+  expect(customSectionDetail.body.versions[0].members).toHaveLength(1);
+  expect(customSectionDetail.body.versions[0].members[0]).toMatchObject({
+    id: initialMemberId,
+    food_title: 'F08 Dynamic Tahini',
+    display_portion: '2 tbsp (30 g)',
+  });
+
+  const filteredAdminFoods = await api
+    .get(prefix + `/admin/foods?foodSectionId=${customSection.body.id}`)
+    .set(headers)
+    .expect(200);
+  expect(filteredAdminFoods.body.items).toHaveLength(1);
+  expect(filteredAdminFoods.body.items[0].slug).toBe('f08-dynamic-tahini');
+  expect(filteredAdminFoods.body.summary.sections).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: customSection.body.id,
+        food_count: 1,
+      }),
+    ]),
+  );
+
+  const filteredRefFoods = await api
+    .get(prefix + `/references/foods?foodSectionId=${customSection.body.id}`)
+    .set(headers)
+    .expect(200);
+  expect(filteredRefFoods.body.items).toHaveLength(1);
+  expect(filteredRefFoods.body.items[0].name).toBe('F08 Dynamic Tahini');
+
+  const exchangeMembersLookup = await api
+    .get(prefix + '/admin/food-exchange-members?search=Tahini')
+    .set(headers)
+    .expect(200);
+  expect(exchangeMembersLookup.body.items).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: initialMemberId,
+        food_title: 'F08 Dynamic Tahini',
+        group_title: 'F08 Custom Condiments',
+      }),
+    ]),
+  );
+
+  // 3. Updating portion via PATCH /admin/foods/:id updates member in-place keeping the same member_id
+  const dynamicFoodUpdated = await api
+    .patch(prefix + `/admin/foods/${dynamicFood.body.food_id}`)
+    .set(headers)
+    .send({
+      content: {
+        ...dynamicFoodPayload,
+        exchangeMembers: [
+          {
+            groupId: customSection.body.id,
+            portionGPerUnit: 45,
+            displayPortion: '3 tbsp (45 g)',
+          },
+        ],
+      },
+    })
+    .expect(200);
+  expect(dynamicFoodUpdated.body.exchange_groups[0]).toMatchObject({
+    member_id: initialMemberId,
+    display_portion: '3 tbsp (45 g)',
+  });
+  expect(
+    Number(dynamicFoodUpdated.body.exchange_groups[0].portion_g_per_unit),
+  ).toBe(45);
+
+  // 4. Attempting to unlink foodA from section while referenced in active meal is blocked with 409
+  const blockedUnlink = await api
+    .patch(prefix + `/admin/foods/${foodA.body.food_id}`)
+    .set(headers)
+    .send({
+      content: {
+        ...foodContent('F08 food one updated'),
+        exchangeMembers: [],
+      },
+    })
+    .expect(409);
+  expect(blockedUnlink.body.code).toBe('CONTENT_VERSION_IN_USE');
+  expect(blockedUnlink.body.details).toMatchObject({
+    meals: expect.arrayContaining(['Fixture meal updated']),
+  });
+
+  // 5. Unlinking unused dynamicFood succeeds cleanly
+  const unlinkedFood = await api
+    .patch(prefix + `/admin/foods/${dynamicFood.body.food_id}`)
+    .set(headers)
+    .send({
+      content: {
+        ...dynamicFoodPayload,
+        exchangeMembers: [],
+      },
+    })
+    .expect(200);
+  expect(unlinkedFood.body.exchange_groups).toEqual([]);
+
   // Last-version food deletion checks user_disliked_foods (SOFT delete) and allows slug reuse via partial unique index
   const singleFood = await api
     .post(prefix + '/admin/foods')

@@ -3,10 +3,7 @@ import { Controller, Get, Inject, Param, Query } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { z } from 'zod';
 import { ApiError, escapeLike, parse, uuid } from '../../common/http';
-import {
-  FOOD_CATEGORIES,
-  FOOD_CATEGORY_CODES,
-} from '../content/food-categories';
+import { FOOD_CATEGORIES } from '../content/food-categories';
 import { MediaService } from '../media/media.service';
 import { listQuery, TrainingWeekday } from './profile.dto';
 import { minimumAge } from './profile.policy';
@@ -64,7 +61,48 @@ export class ReferenceController {
       ),
     };
   }
-  @Get('food-categories') foodCategories() {
+  @Get('food-categories') async foodCategories() {
+    const groups = await query(
+      this.db,
+      `SELECT g.id,
+              g.slug,
+              gv.title AS label,
+              (
+                SELECT count(DISTINCT f.id)::integer
+                FROM food_exchange_members fem
+                JOIN food_versions fv ON fv.id = fem.food_version_id AND fv.deleted_at IS NULL AND fv.status = 'PUBLISHED'
+                JOIN foods f ON f.id = fv.food_id AND f.deleted_at IS NULL AND NOT f.archived
+                WHERE fem.group_version_id = gv.id
+                  AND fem.deleted_at IS NULL
+              ) AS food_count
+       FROM food_exchange_groups g
+       JOIN LATERAL (
+         SELECT id, title
+         FROM food_exchange_group_versions
+         WHERE group_id = g.id AND deleted_at IS NULL AND status = 'PUBLISHED'
+         ORDER BY version DESC
+         LIMIT 1
+       ) gv ON true
+       WHERE g.deleted_at IS NULL AND NOT g.archived
+       ORDER BY gv.title ASC, g.slug ASC`,
+    );
+    if (groups.length > 0) {
+      return {
+        items: groups.map(
+          (
+            g: { id: string; slug: string; label: string; food_count: number },
+            idx: number,
+          ) => ({
+            id: g.id,
+            slug: g.slug,
+            code: g.slug.toUpperCase().replace(/[^A-Z0-9]+/g, '_'),
+            label: g.label,
+            food_count: Number(g.food_count ?? 0),
+            display_order: idx + 1,
+          }),
+        ),
+      };
+    }
     return {
       items: FOOD_CATEGORIES.map((c) => ({
         code: c.code,
@@ -78,7 +116,8 @@ export class ReferenceController {
     const q = parse(
       listQuery.extend({
         search: z.string().max(100).default(''),
-        category: z.enum(FOOD_CATEGORY_CODES).optional(),
+        category: z.string().trim().min(1).max(100).optional(),
+        foodSectionId: uuid.optional(),
       }),
       input,
     );
@@ -94,6 +133,27 @@ export class ReferenceController {
     if (q.category) {
       params.push(q.category);
       conditions.push(`f.category = $${params.length}`);
+    }
+    if (q.foodSectionId) {
+      params.push(q.foodSectionId);
+      conditions.push(
+        `EXISTS (
+          SELECT 1
+          FROM food_versions fv
+          JOIN food_exchange_members fem ON fem.food_version_id = fv.id AND fem.deleted_at IS NULL
+          JOIN food_exchange_group_versions gv ON gv.id = fem.group_version_id AND gv.deleted_at IS NULL AND gv.status = 'PUBLISHED'
+          JOIN food_exchange_groups g ON g.id = gv.group_id AND g.deleted_at IS NULL AND NOT g.archived
+          WHERE fv.food_id = f.id
+            AND fv.deleted_at IS NULL
+            AND fv.status = 'PUBLISHED'
+            AND g.id = $${params.length}::uuid
+            AND gv.id = (
+              SELECT lv.id FROM food_exchange_group_versions lv
+              WHERE lv.group_id = g.id AND lv.deleted_at IS NULL AND lv.status = 'PUBLISHED'
+              ORDER BY lv.version DESC LIMIT 1
+            )
+        )`,
+      );
     }
     const whereClause = conditions.length
       ? `WHERE ${conditions.join(' AND ')}`

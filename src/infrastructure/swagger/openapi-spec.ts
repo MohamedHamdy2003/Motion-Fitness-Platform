@@ -387,7 +387,8 @@ const ROUTES: RouteDoc[] = [
     path: '/references/food-categories',
     audience: 'customer',
     tag: '02. References & Lookups',
-    summary: 'List canonical evidence-based food categories',
+    summary:
+      'List dynamic food sections sourced from active food exchange groups',
     auth: 'none',
   },
   {
@@ -400,7 +401,11 @@ const ROUTES: RouteDoc[] = [
     params: [
       ...paginationParams(),
       queryParam('search', 'Filter by food name'),
-      queryParam('category', 'Optional canonical food category code'),
+      queryParam('category', 'Optional food category code'),
+      queryParam(
+        'foodSectionId',
+        'Optional Food Exchange Group UUID to filter foods belonging to that section',
+      ),
     ],
   },
   {
@@ -1642,6 +1647,10 @@ const ROUTES: RouteDoc[] = [
       queryParam(
         'hasVideo',
         'For exercises only: filter by video attachment (true | false)',
+      ),
+      queryParam(
+        'foodSectionId',
+        'For foods only: filter by Food Exchange Group UUID',
       ),
     ],
   },

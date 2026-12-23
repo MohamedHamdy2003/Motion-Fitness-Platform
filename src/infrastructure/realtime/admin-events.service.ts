@@ -69,7 +69,7 @@ export function routeToRealtimeTopics(
     return ['meal-sections'];
   }
   if (path.startsWith('/api/v1/admin/food-sections')) {
-    return ['food-sections', 'meals'];
+    return ['food-sections', 'foods', 'meals'];
   }
   if (path.startsWith('/api/v1/admin/foods')) {
     return ['foods', 'allergens', 'food-sections', 'meals'];
