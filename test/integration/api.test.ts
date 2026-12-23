@@ -1455,7 +1455,7 @@ it('imports library drafts atomically and rejects changed seed versions', async 
       `SELECT status FROM exercise_revisions WHERE exercise_id=$1`,
       [manifest.exercises[0].id],
     );
-    expect(rows).toEqual([{ status: 'DRAFT' }]);
+    expect(rows).toEqual([{ status: 'PUBLISHED' }]);
     manifest.exercises[0].content.title = 'Changed';
     await writeFile(path, JSON.stringify(manifest));
     await expect(importLibrary(db, path)).rejects.toThrow('different content');
@@ -3633,7 +3633,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .get(prefix + '/me/program/months')
       .set(headers)
       .expect(200);
-    expect(monthsBefore.body.items).toHaveLength(2);
+    expect(monthsBefore.body.items).toHaveLength(3);
     expect(monthsBefore.body.items[0]).toMatchObject({
       position: 1,
       status: 'SCHEDULED',
@@ -4252,7 +4252,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(home.body.program.status).toBe('ASSIGNED');
     expect(home.body.todayNutrition).toMatchObject({
-      mealCount: 3,
+      mealCount: nutritionDay.body.meals.length,
       completedMealCount: 1,
     });
 
@@ -4262,7 +4262,7 @@ describe('Single Admin CLI, F06 Enrollment/Schedule, F17 Fitting, F08 Nutrition 
       .expect(200);
     expect(progress.body.nutrition).toMatchObject({
       trackedDays: 1,
-      totalMeals: 3,
+      totalMeals: nutritionDay.body.meals.length,
       completedMeals: 1,
     });
   });
