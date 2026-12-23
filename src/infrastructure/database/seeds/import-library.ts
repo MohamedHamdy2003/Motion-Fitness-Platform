@@ -191,7 +191,7 @@ export async function importLibrary(db: DataSource, path: string) {
     for (const section of data.mealSections)
       await query(
         m,
-        `INSERT INTO meal_sections(id,slug,title) VALUES($1,$2,$3) ON CONFLICT(slug) DO NOTHING`,
+        `INSERT INTO meal_sections(id,slug,title) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
         [section.id, section.slug, section.title],
       );
     for (const meal of data.meals) {
