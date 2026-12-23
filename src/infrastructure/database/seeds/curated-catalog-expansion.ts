@@ -1354,7 +1354,7 @@ export async function syncCuratedCatalogExpansion(
         await exec(
           `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
            VALUES($1, $2, $3, $4, $5)
-           ON CONFLICT (group_version_id, food_version_id) DO NOTHING`,
+           ON CONFLICT DO NOTHING`,
           [memberId, latestVer.id, fvId, f.portionGPerUnit, f.displayPortion],
         );
       }
@@ -1384,7 +1384,7 @@ export async function syncCuratedCatalogExpansion(
       await exec(
         `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
          VALUES($1, $2, $3, $4, $5)
-         ON CONFLICT (group_version_id, food_version_id) DO NOTHING`,
+         ON CONFLICT DO NOTHING`,
         [
           memberId,
           nextVersionId,
@@ -1404,7 +1404,7 @@ export async function syncCuratedCatalogExpansion(
       await exec(
         `INSERT INTO food_exchange_members(id, group_version_id, food_version_id, portion_g_per_unit, display_portion)
          VALUES($1, $2, $3, $4, $5)
-         ON CONFLICT (group_version_id, food_version_id) DO NOTHING`,
+         ON CONFLICT DO NOTHING`,
         [memberId, nextVersionId, fvId, f.portionGPerUnit, f.displayPortion],
       );
     }
