@@ -46,7 +46,7 @@ describe('routeToRealtimeTopics', () => {
     ).toEqual(['foods', 'allergens', 'food-sections', 'meals']);
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/food-sections/123/publish'),
-    ).toEqual(['food-sections', 'meals']);
+    ).toEqual(['food-sections', 'foods', 'meals']);
     expect(
       routeToRealtimeTopics('POST', '/api/v1/admin/exercises/123/publish'),
     ).toEqual(['exercises', 'programs', 'analytics']);
