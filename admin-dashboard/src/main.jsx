@@ -26,7 +26,6 @@ import {
   Boxes,
   Dumbbell,
   Film,
-  KeyRound,
   Layers3,
   Maximize2,
   Menu,
@@ -37,7 +36,6 @@ import {
   Users,
   Utensils,
   Wheat,
-  X,
 } from 'lucide-react';
 import {
   fetchPage,
@@ -175,7 +173,7 @@ const sections = [
   },
   {
     key: 'meals',
-    label: 'الوجبات',
+    label: 'مكتبة الوجبات',
     singular: 'وجبة',
     Icon: Utensils,
     intro: 'تجهيز الوجبات المشتركة من مجموعات التبادل الغذائي والكميات.',
@@ -422,7 +420,6 @@ function App() {
   const [route, setRoute] = useState(() => readRouteFromLocation());
   const [signedOut, setSignedOut] = useState('');
   const [logoutOpen, setLogoutOpen] = useState(false);
-  const [passwordOpen, setPasswordOpen] = useState(false);
   const [notice, setNotice] = useState('');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -777,27 +774,6 @@ function App() {
         />
       )}
 
-      {passwordOpen && (
-        <ChangePasswordDialog
-          api={session.api}
-          onClose={() => setPasswordOpen(false)}
-          onChanged={(message, requiresLogin) => {
-            setPasswordOpen(false);
-            if (requiresLogin) {
-              session?.destroy?.();
-              setDirty(false);
-              setSession(null);
-              setRoute({ section: 'analytics' });
-              clearRoutePath();
-              setNotice('');
-              setSignedOut(message);
-            } else {
-              setNotice(message);
-            }
-          }}
-        />
-      )}
-
       <main
         className="workspace"
         id="main"
@@ -851,15 +827,6 @@ function App() {
                   : 'جارٍ الاتصال…'}
             </span>
             <span>{formatTodayCairo()}</span>
-            <button
-              type="button"
-              className="button secondary compact"
-              title="تغيير كلمة المرور"
-              onClick={() => setPasswordOpen(true)}
-            >
-              <KeyRound size={14} aria-hidden="true" />
-              <span>كلمة المرور</span>
-            </button>
           </div>
         </header>
 
@@ -1005,143 +972,6 @@ class WorkspaceErrorBoundary extends Component {
     }
     return this.props.children;
   }
-}
-
-function ChangePasswordDialog({ api, onClose, onChanged }) {
-  const dialogRef = useRef(null);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    const node = dialogRef.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
-
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (saving) return;
-    setError(null);
-    if (newPassword !== confirmPassword) {
-      setError(new Error('كلمتا المرور الجديدتان غير متطابقتين.'));
-      return;
-    }
-    if (
-      newPassword.length < 8 ||
-      !/\d/.test(newPassword) ||
-      !/[^A-Za-z0-9]/.test(newPassword)
-    ) {
-      setError(
-        new Error(
-          'يجب أن تحتوي كلمة المرور الجديدة على 8 أحرف على الأقل وتتضمن رقماً ورمزاً واحداً على الأقل.',
-        ),
-      );
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await api('/auth/change-password', {
-        method: 'POST',
-        body: { currentPassword, newPassword, confirmPassword },
-      });
-      const requiresLogin = res?.requiresLogin !== false;
-      onChanged(
-        requiresLogin
-          ? 'تم تغيير كلمة المرور بنجاح وإلغاء جميع الجلسات. يرجى تسجيل الدخول مجدداً بكلمة المرور الجديدة.'
-          : 'تم تغيير كلمة المرور بنجاح.',
-        requiresLogin,
-      );
-    } catch (reason) {
-      setError(reason);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      className="confirm"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!saving) onClose();
-      }}
-    >
-      <div className="modal-head">
-        <div>
-          <h2>تغيير كلمة المرور</h2>
-          <p className="inline-help">
-            يجب أن تحتوي كلمة المرور الجديدة على 8 أحرف على الأقل وتتضمن رقماً
-            ورمزاً (مثل @ أو #). سيتم إنهاء جميع الجلسات النشطة بعد الحفظ.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="إغلاق"
-          disabled={saving}
-          onClick={onClose}
-        >
-          <X size={19} />
-        </button>
-      </div>
-      <ErrorNotice error={error} />
-      <form onSubmit={handleSubmit} className="form-stack panel-spaced-sm">
-        <Field label="كلمة المرور الحالية">
-          <input
-            type="password"
-            dir="ltr"
-            autoComplete="current-password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            required
-          />
-        </Field>
-        <Field label="كلمة المرور الجديدة">
-          <input
-            type="password"
-            dir="ltr"
-            minLength="8"
-            maxLength="128"
-            autoComplete="new-password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            required
-          />
-        </Field>
-        <Field label="تأكيد كلمة المرور الجديدة">
-          <input
-            type="password"
-            dir="ltr"
-            minLength="8"
-            maxLength="128"
-            autoComplete="new-password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            required
-          />
-        </Field>
-        <div className="actions">
-          <button
-            type="button"
-            className="button secondary"
-            disabled={saving}
-            onClick={onClose}
-          >
-            إلغاء
-          </button>
-          <button type="submit" className="button primary" disabled={saving}>
-            <ButtonContent busy={saving}>
-              <span>حفظ كلمة المرور</span>
-            </ButtonContent>
-          </button>
-        </div>
-      </form>
-    </dialog>
-  );
 }
 
 function SignIn({ onSignIn, onExpired, notice }) {

@@ -32,6 +32,7 @@ import { SubscriptionsAndTrialReminders1793448047000 } from './migrations/179344
 import { AuditHardeningAndIndexes1793448048000 } from './migrations/1793448048000-AuditHardeningAndIndexes';
 import { FixedMealSectionsAndMeals1793448049000 } from './migrations/1793448049000-FixedMealSectionsAndMeals';
 import { CuratedCatalogAndFivePrograms1793448050000 } from './migrations/1793448050000-CuratedCatalogAndFivePrograms';
+import { FixMealSectionUuids1793448051000 } from './migrations/1793448051000-FixMealSectionUuids';
 import { RemoveIdempotency1793448016000 } from './migrations/1793448016000-RemoveIdempotency';
 import { FoodDisplay1793448015000 } from './migrations/1793448015000-FoodDisplay';
 import { readFileSync } from 'node:fs';
@@ -132,6 +133,7 @@ export function databaseOptions(): DataSourceOptions {
       AuditHardeningAndIndexes1793448048000,
       FixedMealSectionsAndMeals1793448049000,
       CuratedCatalogAndFivePrograms1793448050000,
+      FixMealSectionUuids1793448051000,
     ],
     synchronize: false,
     migrationsRun: false,

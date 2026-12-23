@@ -628,7 +628,7 @@ export function ProgramEditor({ id, api, onBack, onDirty, onCreated }) {
               aria-pressed={tab === 'schedule'}
               onClick={() => setTab('schedule')}
             >
-              الجدول والتدريبات والوجبات
+              التدريبات والوجبات
             </button>
             {loaded && (
               <button
