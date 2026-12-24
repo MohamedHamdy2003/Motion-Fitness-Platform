@@ -116,6 +116,9 @@ const AllergensStudio = lazyWithReload(() =>
 const AnalyticsStudio = lazyWithReload(() =>
   import('./AnalyticsStudio').then((m) => ({ default: m.AnalyticsStudio })),
 );
+const FoodSectionDialog = lazyWithReload(() =>
+  import('./FoodSectionDialog').then((m) => ({ default: m.FoodSectionDialog })),
+);
 const LibraryEditor = lazyWithReload(() =>
   import('./LibraryEditor').then((m) => ({ default: m.LibraryEditor })),
 );
@@ -1354,6 +1357,7 @@ function LibraryPage({
   const [filter, setFilter] = useState('');
   const [videoFilter, setVideoFilter] = useState('');
   const [foodSectionFilter, setFoodSectionFilter] = useState('');
+  const [foodSectionModal, setFoodSectionModal] = useState(null);
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
   const [error, setError] = useState(null);
@@ -1445,6 +1449,14 @@ function LibraryPage({
   const statusFilters =
     section.key === 'programs' ? ['DRAFT', 'PUBLISHED', 'ARCHIVED'] : [];
 
+  const isFoodSections = section.key === 'food-sections';
+  const handleCreate = isFoodSections
+    ? () => setFoodSectionModal({ mode: 'create' })
+    : onCreate;
+  const handleOpen = isFoodSections
+    ? (itemId) => setFoodSectionModal({ mode: 'edit', id: itemId })
+    : onOpen;
+
   const exerciseCoveragePercent =
     section.key === 'exercises' && summary?.totalActive > 0
       ? Math.round((summary.withVideo / summary.totalActive) * 100)
@@ -1457,7 +1469,7 @@ function LibraryPage({
           <h1>{section.label}</h1>
           <p>{section.intro}</p>
         </div>
-        <button className="button primary" type="button" onClick={onCreate}>
+        <button className="button primary" type="button" onClick={handleCreate}>
           <Plus size={18} /> إضافة {section.singular}
         </button>
       </header>
@@ -1581,8 +1593,8 @@ function LibraryPage({
         columns={columns[section.key]}
         isLoading={loading}
         isFetching={fetching}
-        onCreate={onCreate}
-        onOpen={onOpen}
+        onCreate={handleCreate}
+        onOpen={handleOpen}
         error={error}
         onRetry={() => {
           setError(null);
@@ -1592,6 +1604,27 @@ function LibraryPage({
         statusFilters={statusFilters}
         showStatus={statusFilters.length > 0}
       />
+      {isFoodSections && foodSectionModal && (
+        <Suspense fallback={null}>
+          <FoodSectionDialog
+            api={api}
+            sectionId={
+              foodSectionModal.mode === 'edit' ? foodSectionModal.id : null
+            }
+            onClose={() => setFoodSectionModal(null)}
+            onSaved={(message) => {
+              setFoodSectionModal(null);
+              setReload((value) => value + 1);
+              onNotice?.(message);
+            }}
+            onDeleted={(message) => {
+              setFoodSectionModal(null);
+              setReload((value) => value + 1);
+              onNotice?.(message);
+            }}
+          />
+        </Suspense>
+      )}
     </>
   );
 }
