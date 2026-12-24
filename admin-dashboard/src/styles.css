@@ -4329,6 +4329,169 @@ tbody tr:hover {
   border-top: 1px solid var(--brand-border);
 }
 
+/* Food Exchange Section Modal Dialog */
+.food-section-dialog {
+  max-width: 760px;
+  width: min(760px, calc(100vw - 32px));
+}
+
+.food-section-dialog-form {
+  display: grid;
+  gap: 18px;
+}
+
+.food-section-dialog-head {
+  margin-bottom: 0;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--brand-border);
+}
+
+.food-section-dialog-title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.food-section-dialog-title-group h2 {
+  margin: 0 0 4px;
+}
+
+.food-section-dialog-title-group .inline-help {
+  margin: 0;
+}
+
+.food-section-dialog-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--brand-badge-bg);
+  border: 1px solid var(--brand-badge-border);
+  color: var(--brand-badge-ink);
+  box-shadow: var(--brand-badge-shadow);
+}
+
+.food-section-dialog-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 16px;
+  color: var(--brand-muted);
+  font-size: 14.5px;
+}
+
+.food-section-dialog-error {
+  display: grid;
+  gap: 14px;
+}
+
+.food-section-members-box {
+  display: grid;
+  gap: 12px;
+}
+
+.food-section-members-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.food-section-members-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.food-section-members-title h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--brand-text);
+}
+
+.food-section-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid var(--brand-border);
+  background: var(--surface-subtle);
+  color: var(--brand-muted);
+}
+
+.food-section-status-pill.is-ready {
+  background: var(--brand-success-bg);
+  border-color: var(--brand-success-border);
+  color: var(--brand-success);
+}
+
+.food-section-status-pill.is-warn {
+  background: var(--brand-warning-bg);
+  border-color: var(--brand-warning-border);
+  color: var(--brand-warning);
+}
+
+.food-section-members-empty {
+  padding: 18px 16px;
+  border-radius: 14px;
+  border: 1.5px dashed var(--brand-border);
+  background: var(--surface-subtle);
+}
+
+.food-section-members-empty p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--brand-muted);
+}
+
+.food-section-members-list {
+  display: grid;
+  gap: 10px;
+}
+
+.food-section-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  padding-top: 14px;
+  border-top: 1px solid var(--brand-border);
+}
+
+.food-section-dialog-footer .actions {
+  margin-top: 0;
+}
+
+@media (max-width: 640px) {
+  .food-section-dialog .exchange-member-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .food-section-dialog-footer {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .food-section-dialog-footer .actions {
+    justify-content: stretch;
+  }
+  .food-section-dialog-footer .actions > button {
+    flex: 1;
+  }
+}
+
 /* Ingredient Multi-Select */
 .ing-multiselect {
   display: grid;
