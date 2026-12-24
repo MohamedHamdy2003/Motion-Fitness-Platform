@@ -943,6 +943,7 @@ export function VersionSelect({
   onChange,
   allowClear = false,
   clearLabel = 'بدون اختيار',
+  disabled = false,
 }) {
   const loadOptionsRef = useRef(loadOptions);
   loadOptionsRef.current = loadOptions;
@@ -986,6 +987,7 @@ export function VersionSelect({
       placeholder="اختر عنصراً…"
       options={selectOptions}
       loadOptions={loadOptions ? asyncLoader : undefined}
+      disabled={disabled}
     />
   );
 }
