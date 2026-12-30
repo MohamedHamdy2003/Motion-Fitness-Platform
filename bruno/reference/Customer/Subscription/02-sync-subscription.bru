@@ -23,6 +23,15 @@ tests {
 }
 
 docs {
-  Triggers an authoritative server-to-server sync with RevenueCat REST API v1 after In-App Purchase or Restore Purchases.
-  Never commit populated credentials or runtime tokens.
+  Contract version: v1 / 0.4.0.
+  Triggers an authoritative server-to-server sync with RevenueCat REST API v1 and returns the updated SubscriptionSummary (HTTP 200).
+  Call this immediately after RevenueCat SDK `purchasePackage(...)` or `restorePurchases()` succeeds.
+
+  Mobile integration rules:
+  - Body MUST be `{}` (empty JSON object). Do NOT send store receipts, tokens, or CustomerInfo — strict schema validation rejects extra fields with HTTP 400.
+  - Call `Purchases.logIn(user.id)` (Motion user UUID) immediately after auth, and `Purchases.logOut()` on sign-out, so RevenueCat `app_user_id` matches the backend user ID.
+  - RevenueCat catalog IDs: Offering `default` (Current) -> Package `$rc_monthly` (`offerings.current.monthly`), Entitlement `premium`, Product `motion_premium_monthly` (Google Play Base Plan `monthly-base`).
+  - Rate limit: 15 requests per 15 minutes per user.
+  - Mobile apps NEVER call `POST /webhooks/revenuecat` (server-to-server webhook only).
+  - Never commit populated credentials or runtime tokens.
 }
