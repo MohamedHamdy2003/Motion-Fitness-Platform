@@ -20,6 +20,15 @@ tests {
 }
 
 docs {
-  Returns the authoritative 7-day free trial and Motion Premium monthly subscription status.
-  Never commit populated credentials or runtime tokens.
+  Contract version: v1 / 0.4.0.
+  Returns the authoritative server-computed 7-day free trial and Motion Premium monthly subscription status.
+  This route is never blocked by HTTP 402. The same `subscription` summary is also embedded in `GET /me` and `GET /me/dashboard`.
+
+  Mobile integration rules:
+  - 7-day free trial starts automatically on first `PUT /me/onboarding` (no separate start-trial call; one-time per email/social identity).
+  - Use `hasAccess` as the single source of truth to unlock app features (`true` when `status` is `TRIALING`, `ACTIVE`, or `GRACE_PERIOD`).
+  - Possible `status` values: `NONE`, `TRIALING`, `ACTIVE`, `GRACE_PERIOD`, `EXPIRED`, `REVOKED`.
+  - When `hasAccess` is `false`, gated workout/nutrition/fitting/schedule/check-in endpoints return HTTP 402 with `code: "SUBSCRIPTION_REQUIRED"` and `details` containing this SubscriptionSummary — intercept 402 globally to open the Paywall.
+  - Use `managementUrl` (when non-null) to deep-link users to Apple App Store or Google Play subscription management.
+  - Never commit populated credentials or runtime tokens.
 }
